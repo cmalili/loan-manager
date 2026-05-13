@@ -115,7 +115,8 @@ function LoansContent() {
       return;
     }
 
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     setIsSaving(true);
     setError(null);
     setSuccess(null);
@@ -139,7 +140,7 @@ function LoansContent() {
         setBorrowerLoans((current) => [loan, ...current]);
         setSelectedLoanId(loan.id);
       }
-      event.currentTarget.reset();
+      formElement.reset();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Loan creation failed");
     } finally {

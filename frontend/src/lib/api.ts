@@ -114,6 +114,20 @@ export function createBorrower(
   });
 }
 
+export type UpdateBorrowerPayload = Partial<CreateBorrowerPayload>;
+
+export function updateBorrower(
+  token: string,
+  borrowerId: string,
+  payload: UpdateBorrowerPayload
+): Promise<Borrower> {
+  return apiRequest<Borrower>(`/borrowers/${borrowerId}`, {
+    method: "PATCH",
+    token,
+    body: payload
+  });
+}
+
 export function deactivateBorrower(
   token: string,
   borrowerId: string

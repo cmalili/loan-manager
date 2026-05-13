@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, RotateCw } from "lucide-react";
+import { Plus, RotateCw, Save, UserX } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { EmptyState } from "@/components/EmptyState";
@@ -13,7 +13,8 @@ import {
   createBorrower,
   deactivateBorrower,
   listBorrowerLoans,
-  listBorrowers
+  listBorrowers,
+  updateBorrower
 } from "@/lib/api";
 import { formatDate, formatMoney } from "@/lib/format";
 import type { Borrower, Loan } from "@/lib/types";
@@ -33,6 +34,7 @@ function BorrowersContent() {
   const [selectedLoans, setSelectedLoans] = useState<Loan[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isUpdating, setIsUpdating] = useState(false);
   const [isDeactivating, setIsDeactivating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -67,7 +69,8 @@ function BorrowersContent() {
       return;
     }
 
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     setIsSaving(true);
     setError(null);
     setSuccess(null);
@@ -81,13 +84,44 @@ function BorrowersContent() {
         notes: emptyToNull(form.get("notes")),
         status: "active"
       });
-      event.currentTarget.reset();
+      formElement.reset();
       setBorrowers((current) => [borrower, ...current]);
       setSuccess(`Borrower created: ${borrower.full_name}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Borrower creation failed");
     } finally {
       setIsSaving(false);
+    }
+  }
+
+  async function handleUpdateBorrower(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || !selectedBorrower) {
+      return;
+    }
+
+    const form = new FormData(event.currentTarget);
+    setIsUpdating(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const borrower = await updateBorrower(token, selectedBorrower.id, {
+        full_name: String(form.get("full_name") ?? ""),
+        phone_number: emptyToNull(form.get("phone_number")),
+        external_id_number: emptyToNull(form.get("external_id_number")),
+        address: emptyToNull(form.get("address")),
+        notes: emptyToNull(form.get("notes")),
+        status: String(form.get("status") ?? "active") as "active" | "inactive"
+      });
+      setBorrowers((current) =>
+        current.map((item) => (item.id === borrower.id ? borrower : item))
+      );
+      setSuccess(`Borrower updated: ${borrower.full_name}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Borrower update failed");
+    } finally {
+      setIsUpdating(false);
     }
   }
 
@@ -234,85 +268,131 @@ function BorrowersContent() {
             <EmptyState message="Choose a borrower to review profile details." />
           ) : (
             <>
-              <div className="detail-list borrower-profile-grid">
-                <div>
-                  <span>Full name</span>
-                  <strong>{selectedBorrower.full_name}</strong>
-                </div>
-                <div>
-                  <span>Status</span>
-                  <StatusBadge status={selectedBorrower.status} />
-                </div>
-                <div>
-                  <span>Phone</span>
-                  <strong>{selectedBorrower.phone_number ?? "Not set"}</strong>
-                </div>
-                <div>
-                  <span>External ID</span>
-                  <strong>{selectedBorrower.external_id_number ?? "Not set"}</strong>
-                </div>
-                <div>
-                  <span>Created</span>
-                  <strong>{formatDate(selectedBorrower.created_at.slice(0, 10))}</strong>
-                </div>
-                <div>
-                  <span>Loans</span>
-                  <strong>{selectedLoans.length}</strong>
-                </div>
-              </div>
+              <form
+                className="borrower-edit-form"
+                key={selectedBorrower.id}
+                onSubmit={handleUpdateBorrower}
+              >
+                <div className="field-grid">
+                  <label>
+                    <span>Full name</span>
+                    <input
+                      defaultValue={selectedBorrower.full_name}
+                      name="full_name"
+                      required
+                    />
+                  </label>
 
-              <div className="profile-actions">
-                <button
-                  className="secondary-button"
-                  disabled={isDeactivating || selectedBorrower.status === "inactive"}
-                  onClick={handleDeactivateBorrower}
-                  type="button"
-                >
-                  {isDeactivating ? "Deactivating" : "Deactivate borrower"}
-                </button>
-              </div>
+                  <label>
+                    <span>Status</span>
+                    <select defaultValue={selectedBorrower.status} name="status">
+                      <option value="active">Active</option>
+                      <option value="inactive">Inactive</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="field-grid">
+                  <label>
+                    <span>Phone</span>
+                    <input
+                      defaultValue={selectedBorrower.phone_number ?? ""}
+                      name="phone_number"
+                    />
+                  </label>
+
+                  <label>
+                    <span>External ID</span>
+                    <input
+                      defaultValue={selectedBorrower.external_id_number ?? ""}
+                      name="external_id_number"
+                    />
+                  </label>
+                </div>
+
+                <label>
+                  <span>Address</span>
+                  <input defaultValue={selectedBorrower.address ?? ""} name="address" />
+                </label>
+
+                <label>
+                  <span>Notes</span>
+                  <textarea
+                    defaultValue={selectedBorrower.notes ?? ""}
+                    name="notes"
+                    rows={3}
+                  />
+                </label>
+
+                <div className="detail-list borrower-profile-grid compact-profile-grid">
+                  <div>
+                    <span>Created</span>
+                    <strong>{formatDate(selectedBorrower.created_at.slice(0, 10))}</strong>
+                  </div>
+                  <div>
+                    <span>Loans</span>
+                    <strong>{selectedLoans.length}</strong>
+                  </div>
+                </div>
+
+                <div className="profile-actions">
+                  <button className="secondary-button" disabled={isUpdating} type="submit">
+                    <Save aria-hidden="true" size={16} />
+                    {isUpdating ? "Saving" : "Save changes"}
+                  </button>
+                  <button
+                    className="secondary-button danger-button"
+                    disabled={isDeactivating || selectedBorrower.status === "inactive"}
+                    onClick={handleDeactivateBorrower}
+                    type="button"
+                  >
+                    <UserX aria-hidden="true" size={16} />
+                    {isDeactivating ? "Deactivating" : "Deactivate borrower"}
+                  </button>
+                </div>
+              </form>
             </>
           )}
         </section>
 
         <section className="panel">
-        <div className="section-heading">
-          <h2>Loan History</h2>
-          <p>{selectedBorrower?.full_name ?? "Select a borrower"}</p>
-        </div>
-
-        {!selectedBorrower ? (
-          <EmptyState message="Choose a borrower to view loan history." />
-        ) : selectedLoans.length === 0 ? (
-          <EmptyState message="No loans found for this borrower." />
-        ) : (
-          <div className="table-wrap compact-table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Start</th>
-                  <th>Principal</th>
-                  <th>Frequency</th>
-                  <th>Status</th>
-                  <th>End</th>
-                </tr>
-              </thead>
-              <tbody>
-                {selectedLoans.map((loan) => (
-                  <tr key={loan.id}>
-                    <td>{formatDate(loan.start_date)}</td>
-                    <td>{formatMoney(loan.principal_amount)}</td>
-                    <td>{loan.repayment_frequency}</td>
-                    <td>
-                      <StatusBadge status={loan.status} />
-                    </td>
-                    <td>{formatDate(loan.end_date)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="section-heading">
+            <h2>Loan History</h2>
+            <p>{selectedBorrower?.full_name ?? "Select a borrower"}</p>
           </div>
-        )}
+
+          {!selectedBorrower ? (
+            <EmptyState message="Choose a borrower to view loan history." />
+          ) : selectedLoans.length === 0 ? (
+            <EmptyState message="No loans found for this borrower." />
+          ) : (
+            <div className="table-wrap compact-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Start</th>
+                    <th>Principal</th>
+                    <th>Frequency</th>
+                    <th>Status</th>
+                    <th>End</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selectedLoans.map((loan) => (
+                    <tr key={loan.id}>
+                      <td>{formatDate(loan.start_date)}</td>
+                      <td>{formatMoney(loan.principal_amount)}</td>
+                      <td>{loan.repayment_frequency}</td>
+                      <td>
+                        <StatusBadge status={loan.status} />
+                      </td>
+                      <td>{formatDate(loan.end_date)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       </section>
     </div>

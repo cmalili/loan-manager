@@ -3,7 +3,7 @@
 This file tracks the current actionable tasks for the Loan Manager project.
 
 ## Current Focus
-Refine the first frontend screens, then use visual concepts for the main UI direction.
+Continue Phase 10 hardening: deployment configuration, formatting policy, and broader integration coverage.
 
 ## Immediate Tasks
 - [x] Implement user authentication
@@ -14,18 +14,22 @@ Refine the first frontend screens, then use visual concepts for the main UI dire
 
 ## Near-Term Tasks
 - [x] Frontend Phase 9A: set up application structure, routing, auth state, and API client
-- [ ] Generate visual concepts for the core internal tool screens
-- [ ] Frontend Phase 9B: complete borrower detail/edit/deactivation flows
-- [ ] Frontend Phase 9C: build loan detail and repayment schedule views
-- [ ] Frontend Phase 9D: browser-test payment entry and recent payment views
-- [ ] Frontend Phase 9E: browser-test overdue and dashboard reporting views
-- [ ] Frontend Phase 9F: integration polish, protected routes, and UI flow testing
+- [x] Generate visual concepts for the core internal tool screens
+- [x] Frontend Phase 9B: complete borrower detail/edit/deactivation flows
+- [x] Frontend Phase 9C: build loan detail and repayment schedule views
+- [x] Frontend Phase 9D: browser-test payment entry and recent payment views
+- [x] Frontend Phase 9E: browser-test overdue and dashboard reporting views
+- [x] Frontend Phase 9F: integration polish, protected routes, and UI flow testing
 
 ## Project Hygiene
 - [x] Commit current database milestone
 - [x] Push current progress to GitHub
-- [ ] Add PostgreSQL and Alembic setup notes to README
+- [x] Add PostgreSQL and Alembic setup notes to README
 - [x] Add required backend dependencies to a project dependency file
+- [x] Add Docker Compose setup for local PostgreSQL
+- [x] Add PostgreSQL API workflow integration test
+- [x] Add API usage examples
+- [x] Add deployment notes
 
 ## Notes
 - The PostgreSQL database is running locally.
@@ -39,4 +43,7 @@ Refine the first frontend screens, then use visual concepts for the main UI dire
 - Phase 7 audit logging and reporting is now implemented and tested.
 - Phase 8 authentication and authorization is now implemented and tested.
 - Phase 9A frontend foundation is implemented.
-- The next major goal is visual concept work for the core screens before UI polish.
+- The hybrid UI direction is selected and implemented: Branch Desk for core workflows, Ledger Console for reporting density, and Collections Board for overdue work.
+- Borrower edit/deactivation, loan detail/schedule, payment allocation result, overdue queue, and dashboard reporting screens are wired into the frontend.
+- Chrome was updated to 148.0.7778.167 and end-to-end browser QA passed for login, borrower create/edit, loan creation/schedule, payment allocation, dashboard, overdue, and mobile overflow checks.
+- The next major goal is completing Phase 10 deployment configuration, formatting policy, and broader integration coverage.

@@ -118,7 +118,8 @@ function PaymentsContent() {
       return;
     }
 
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     setIsSaving(true);
     setError(null);
     setSuccess(null);
@@ -137,7 +138,7 @@ function PaymentsContent() {
       });
       setLastPayment(payment);
       setSuccess("Payment recorded");
-      event.currentTarget.reset();
+      formElement.reset();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Payment recording failed");
     } finally {

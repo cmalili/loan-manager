@@ -304,6 +304,15 @@ textarea:focus {
   color: var(--accent-strong);
 }
 
+.danger-button {
+  color: var(--danger);
+}
+
+.danger-button:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 .icon-button {
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
@@ -598,9 +607,19 @@ textarea:focus {
   margin-bottom: 14px;
 }
 
+.borrower-edit-form {
+  display: grid;
+  gap: 14px;
+}
+
+.compact-profile-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .profile-actions {
   border-top: 1px solid var(--border);
   display: flex;
+  gap: 10px;
   justify-content: flex-end;
   padding-top: 14px;
 }

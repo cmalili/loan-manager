@@ -62,43 +62,43 @@
 
 ## Phase 9B — Borrower UI
 - [x] Build borrower list page
-- [ ] Build borrower detail page
+- [x] Build borrower detail page
 - [x] Build borrower create/edit flows
-- [ ] Support borrower deactivation flow
-- [ ] Test borrower UI flows with a browser
+- [x] Support borrower deactivation flow
+- [x] Test borrower UI flows with a browser
 
 ## Phase 9C — Loan UI
 - [x] Build loan creation page
-- [ ] Build loan detail page
-- [ ] Display repayment schedule on loan detail views
-- [ ] Test loan creation and loan detail flows with a browser
+- [x] Build loan detail page
+- [x] Display repayment schedule on loan detail views
+- [x] Test loan creation and loan detail flows with a browser
 
 ## Phase 9D — Payment UI
 - [x] Build payment entry page
 - [x] Show allocation and validation feedback
 - [x] Build recent payments view
-- [ ] Test payment entry flows with a browser
+- [x] Test payment entry flows with a browser
 
 ## Phase 9E — Overdue and Reporting UI
 - [x] Build overdue loans page
 - [x] Build dashboard summary view
 - [x] Surface borrower loan history in the UI
-- [ ] Test overdue and reporting flows with a browser
+- [x] Test overdue and reporting flows with a browser
 
 ## Phase 9F — Frontend Integration and QA
 - [x] Connect all frontend views to backend API
 - [x] Validate role-based route protection in the UI
-- [ ] Test core end-to-end UI flows
-- [ ] Fix integration polish issues across mobile and desktop
+- [x] Test core end-to-end UI flows
+- [x] Fix integration polish issues across mobile and desktop
 
 ## Phase 10 — Quality, Deployment, and Documentation
 - [ ] Add unit tests
-- [ ] Add integration tests
+- [x] Add integration tests
 - [ ] Add linting and formatting
-- [ ] Add Docker setup
+- [x] Add Docker setup
 - [ ] Add deployment configuration
-- [ ] Add developer setup instructions to README
-- [ ] Add API usage examples
+- [x] Add developer setup instructions to README
+- [x] Add API usage examples
 
 ## Milestone Rule
 A phase should only be marked complete when the related code, tests, and documentation for that phase are in a usable state.
