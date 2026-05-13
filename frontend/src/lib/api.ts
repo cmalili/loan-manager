@@ -4,7 +4,8 @@ import type {
   Loan,
   LoginResponse,
   OverdueLoan,
-  Payment
+  Payment,
+  RepaymentScheduleItem
 } from "@/lib/types";
 
 const API_BASE_URL =
@@ -113,11 +114,28 @@ export function createBorrower(
   });
 }
 
+export function deactivateBorrower(
+  token: string,
+  borrowerId: string
+): Promise<Borrower> {
+  return apiRequest<Borrower>(`/borrowers/${borrowerId}/deactivate`, {
+    method: "POST",
+    token
+  });
+}
+
 export function listBorrowerLoans(
   token: string,
   borrowerId: string
 ): Promise<Loan[]> {
   return apiRequest<Loan[]>(`/borrowers/${borrowerId}/loans`, { token });
+}
+
+export function listLoanSchedule(
+  token: string,
+  loanId: string
+): Promise<RepaymentScheduleItem[]> {
+  return apiRequest<RepaymentScheduleItem[]>(`/loans/${loanId}/schedule`, { token });
 }
 
 export type CreateLoanPayload = {

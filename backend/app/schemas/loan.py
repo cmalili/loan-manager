@@ -56,3 +56,22 @@ class LoanRead(BaseModel):
     notes: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class RepaymentScheduleItemRead(BaseModel):
+    """Repayment schedule item response payload."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    loan_id: UUID
+    installment_number: int
+    due_date: date
+    principal_due: Decimal
+    interest_due: Decimal
+    principal_paid: Decimal
+    interest_paid: Decimal
+    waived_amount: Decimal
+    status: Literal["pending", "partially_paid", "paid", "overdue", "waived"]
+    created_at: datetime
+    updated_at: datetime

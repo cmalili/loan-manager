@@ -82,11 +82,11 @@ function DashboardContent() {
 
   return (
     <div className="page-stack">
-      <PageHeader eyebrow="Today" title="Dashboard" />
+      <PageHeader eyebrow="Operations ledger" title="Dashboard" />
 
       {error ? <Notice tone="error">{error}</Notice> : null}
 
-      <section className="metric-grid" aria-label="Dashboard metrics">
+      <section className="metric-grid ledger-metric-grid" aria-label="Dashboard metrics">
         {metrics.map((metric, index) => {
           const Icon = metricIcons[index];
           return (
@@ -104,40 +104,68 @@ function DashboardContent() {
         })}
       </section>
 
-      <section className="panel">
-        <div className="section-heading">
-          <h2>Recent Payments</h2>
-          <p>Latest recorded repayment activity</p>
-        </div>
-
-        {recentPayments.length === 0 && !isLoading ? (
-          <EmptyState message="No payments have been recorded yet." />
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Payment date</th>
-                  <th>Amount</th>
-                  <th>Method</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {recentPayments.map((payment) => (
-                  <tr key={payment.id}>
-                    <td>{formatDate(payment.payment_date)}</td>
-                    <td>{formatMoney(payment.amount)}</td>
-                    <td>{payment.payment_method ?? "Not set"}</td>
-                    <td>
-                      <StatusBadge status={payment.status} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <section className="dashboard-workspace">
+        <section className="panel ledger-panel">
+          <div className="section-heading">
+            <div>
+              <h2>Recent Payments</h2>
+              <p>Latest recorded repayment activity</p>
+            </div>
+            <span className="table-density-pill">Ledger view</span>
           </div>
-        )}
+
+          {recentPayments.length === 0 && !isLoading ? (
+            <EmptyState message="No payments have been recorded yet." />
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Payment date</th>
+                    <th>Amount</th>
+                    <th>Method</th>
+                    <th>Status</th>
+                    <th>Reference</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentPayments.map((payment) => (
+                    <tr key={payment.id}>
+                      <td>{formatDate(payment.payment_date)}</td>
+                      <td>{formatMoney(payment.amount)}</td>
+                      <td>{payment.payment_method ?? "Not set"}</td>
+                      <td>
+                        <StatusBadge status={payment.status} />
+                      </td>
+                      <td>{payment.reference_code ?? payment.id.slice(0, 8)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <aside className="panel exposure-panel">
+          <div className="section-heading">
+            <h2>Collections Exposure</h2>
+            <p>Current overdue position</p>
+          </div>
+          <div className="exposure-stack">
+            <div>
+              <span>Total overdue</span>
+              <strong>{formatMoney(summary?.total_overdue_balance)}</strong>
+            </div>
+            <div>
+              <span>Overdue loans</span>
+              <strong>{summary?.overdue_loan_count ?? 0}</strong>
+            </div>
+            <div>
+              <span>Active portfolio</span>
+              <strong>{summary?.active_loan_count ?? 0}</strong>
+            </div>
+          </div>
+        </aside>
       </section>
     </div>
   );

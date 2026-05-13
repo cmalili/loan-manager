@@ -2,22 +2,44 @@
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import require_admin_user
+from app.api.dependencies import get_current_user, require_admin_user
 from app.db.session import get_db
+from app.models.repayment_schedule_item import RepaymentScheduleItem
 from app.models.user import User
-from app.schemas.loan import LoanCreate, LoanRead
+from app.schemas.loan import LoanCreate, LoanRead, RepaymentScheduleItemRead
 from app.services.loan import (
     ActiveLoanConflictError,
     LoanBorrowerNotFoundError,
     LoanCreatorNotFoundError,
+    LoanNotFoundError,
     LoanValidationError,
     create_loan,
+    list_loan_schedule_items,
 )
 
 router = APIRouter(prefix="/loans", tags=["loans"])
+
+
+@router.get("/{loan_id}/schedule", response_model=list[RepaymentScheduleItemRead])
+def list_loan_schedule_endpoint(
+    loan_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[RepaymentScheduleItem]:
+    """Return the persisted repayment schedule for one loan."""
+
+    try:
+        return list_loan_schedule_items(db, loan_id)
+    except LoanNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
 
 
 @router.post("/", response_model=LoanRead, status_code=status.HTTP_201_CREATED)

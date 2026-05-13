@@ -11,12 +11,13 @@ from fastapi import HTTPException, status
 
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
-from app.api.routes.loans import create_loan_endpoint  # noqa: E402
+from app.api.routes.loans import create_loan_endpoint, list_loan_schedule_endpoint  # noqa: E402
 from app.schemas.loan import LoanCreate  # noqa: E402
 from app.services.loan import (  # noqa: E402
     ActiveLoanConflictError,
     LoanBorrowerNotFoundError,
     LoanCreatorNotFoundError,
+    LoanNotFoundError,
     LoanValidationError,
 )
 
@@ -138,6 +139,36 @@ class LoanRouteTests(unittest.TestCase):
             exc_info.exception.detail,
             "Authenticated user must match created_by_user_id",
         )
+
+    def test_list_loan_schedule_returns_items(self) -> None:
+        loan_id = uuid4()
+        schedule_items = [object(), object()]
+
+        with patch(
+            "app.api.routes.loans.list_loan_schedule_items",
+            return_value=schedule_items,
+        ) as mock_list_schedule:
+            result = list_loan_schedule_endpoint(
+                loan_id,
+                self.fake_db,
+                self.current_user,
+            )
+
+        self.assertIs(result, schedule_items)
+        mock_list_schedule.assert_called_once_with(self.fake_db, loan_id)
+
+    def test_list_loan_schedule_returns_404_when_loan_missing(self) -> None:
+        loan_id = uuid4()
+
+        with patch(
+            "app.api.routes.loans.list_loan_schedule_items",
+            side_effect=LoanNotFoundError("Loan not found"),
+        ):
+            with self.assertRaises(HTTPException) as exc_info:
+                list_loan_schedule_endpoint(loan_id, self.fake_db, self.current_user)
+
+        self.assertEqual(exc_info.exception.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(exc_info.exception.detail, "Loan not found")
 
 
 if __name__ == "__main__":

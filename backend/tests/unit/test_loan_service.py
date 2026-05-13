@@ -19,6 +19,7 @@ from app.services.loan import (  # noqa: E402
     calculate_end_date,
     create_loan,
     get_periodic_interest_rate,
+    list_loan_schedule_items,
 )
 from app.schemas.loan import LoanCreate  # noqa: E402
 
@@ -120,6 +121,24 @@ class LoanServiceTests(unittest.TestCase):
         loan = create_loan(self.db, self.make_payload(status="draft"))
 
         self.assertEqual(loan.status, "draft")
+
+    def test_list_loan_schedule_items_requires_existing_loan(self) -> None:
+        missing_loan_id = uuid4()
+
+        with self.assertRaisesRegex(LookupError, "was not found"):
+            list_loan_schedule_items(self.db, missing_loan_id)
+
+    def test_list_loan_schedule_items_returns_installments(self) -> None:
+        loan_id = uuid4()
+        loan = MagicMock(id=loan_id)
+        schedule_items = [MagicMock(), MagicMock()]
+        self.db.get.side_effect = lambda model, object_id: loan if object_id == loan_id else None
+        self.db.scalars.return_value = schedule_items
+
+        result = list_loan_schedule_items(self.db, loan_id)
+
+        self.assertEqual(result, schedule_items)
+        self.db.scalars.assert_called_once()
 
 
 if __name__ == "__main__":

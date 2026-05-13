@@ -9,9 +9,14 @@ import { Notice } from "@/components/Notice";
 import { PageHeader } from "@/components/PageHeader";
 import { ProtectedPage } from "@/components/ProtectedPage";
 import { StatusBadge } from "@/components/StatusBadge";
-import { createLoan, listBorrowerLoans, listBorrowers } from "@/lib/api";
+import {
+  createLoan,
+  listBorrowerLoans,
+  listBorrowers,
+  listLoanSchedule
+} from "@/lib/api";
 import { formatDate, formatMoney, todayIsoDate } from "@/lib/format";
-import type { Borrower, Loan } from "@/lib/types";
+import type { Borrower, Loan, RepaymentScheduleItem } from "@/lib/types";
 
 export default function LoansPage() {
   return (
@@ -26,7 +31,10 @@ function LoansContent() {
   const [borrowers, setBorrowers] = useState<Borrower[]>([]);
   const [borrowerLoans, setBorrowerLoans] = useState<Loan[]>([]);
   const [selectedBorrowerId, setSelectedBorrowerId] = useState("");
+  const [selectedLoanId, setSelectedLoanId] = useState("");
+  const [scheduleItems, setScheduleItems] = useState<RepaymentScheduleItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -45,7 +53,9 @@ function LoansContent() {
         setBorrowers(result);
         if (result[0]) {
           setSelectedBorrowerId(result[0].id);
-          setBorrowerLoans(await listBorrowerLoans(authToken, result[0].id));
+          const loans = await listBorrowerLoans(authToken, result[0].id);
+          setBorrowerLoans(loans);
+          setSelectedLoanId(loans[0]?.id ?? "");
         }
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : "Borrowers load failed");
@@ -57,15 +67,43 @@ function LoansContent() {
     void loadBorrowers();
   }, [token]);
 
+  const selectedLoan = borrowerLoans.find((loan) => loan.id === selectedLoanId) ?? null;
+
+  useEffect(() => {
+    if (!token || !selectedLoanId) {
+      setScheduleItems([]);
+      return;
+    }
+    const authToken = token;
+    const loanId = selectedLoanId;
+
+    async function loadSchedule() {
+      setIsScheduleLoading(true);
+      try {
+        setScheduleItems(await listLoanSchedule(authToken, loanId));
+      } catch (caught) {
+        setScheduleItems([]);
+        setError(caught instanceof Error ? caught.message : "Schedule load failed");
+      } finally {
+        setIsScheduleLoading(false);
+      }
+    }
+
+    void loadSchedule();
+  }, [selectedLoanId, token]);
+
   async function handleBorrowerChange(borrowerId: string) {
     setSelectedBorrowerId(borrowerId);
     setBorrowerLoans([]);
+    setSelectedLoanId("");
     if (!token || !borrowerId) {
       return;
     }
 
     try {
-      setBorrowerLoans(await listBorrowerLoans(token, borrowerId));
+      const loans = await listBorrowerLoans(token, borrowerId);
+      setBorrowerLoans(loans);
+      setSelectedLoanId(loans[0]?.id ?? "");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Loan history load failed");
     }
@@ -99,6 +137,7 @@ function LoansContent() {
       setSuccess("Loan created");
       if (loan.borrower_id === selectedBorrowerId) {
         setBorrowerLoans((current) => [loan, ...current]);
+        setSelectedLoanId(loan.id);
       }
       event.currentTarget.reset();
     } catch (caught) {
@@ -208,7 +247,14 @@ function LoansContent() {
           ) : (
             <div className="record-list">
               {borrowerLoans.map((loan) => (
-                <article className="record-row" key={loan.id}>
+                <button
+                  className={
+                    loan.id === selectedLoanId ? "record-row selected-card" : "record-row"
+                  }
+                  key={loan.id}
+                  onClick={() => setSelectedLoanId(loan.id)}
+                  type="button"
+                >
                   <div className="record-icon">
                     <CalendarDays aria-hidden="true" size={18} />
                   </div>
@@ -219,8 +265,94 @@ function LoansContent() {
                     </span>
                   </div>
                   <StatusBadge status={loan.status} />
-                </article>
+                </button>
               ))}
+            </div>
+          )}
+        </section>
+      </section>
+
+      <section className="loan-detail-desk">
+        <section className="panel">
+          <div className="section-heading">
+            <h2>Loan Detail</h2>
+            <p>{selectedLoan ? "Selected borrower loan" : "No loan selected"}</p>
+          </div>
+
+          {!selectedLoan ? (
+            <EmptyState message="Select a loan to view details." />
+          ) : (
+            <div className="detail-list loan-detail-grid">
+              <div>
+                <span>Principal</span>
+                <strong>{formatMoney(selectedLoan.principal_amount)}</strong>
+              </div>
+              <div>
+                <span>Status</span>
+                <StatusBadge status={selectedLoan.status} />
+              </div>
+              <div>
+                <span>Frequency</span>
+                <strong>{selectedLoan.repayment_frequency}</strong>
+              </div>
+              <div>
+                <span>Periodic rate</span>
+                <strong>{selectedLoan.periodic_interest_rate}%</strong>
+              </div>
+              <div>
+                <span>Start</span>
+                <strong>{formatDate(selectedLoan.start_date)}</strong>
+              </div>
+              <div>
+                <span>End</span>
+                <strong>{formatDate(selectedLoan.end_date)}</strong>
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="section-heading">
+            <h2>Repayment Schedule</h2>
+            <p>
+              {isScheduleLoading
+                ? "Loading schedule"
+                : `${scheduleItems.length} installments`}
+            </p>
+          </div>
+
+          {scheduleItems.length === 0 && !isScheduleLoading ? (
+            <EmptyState message="No schedule rows returned for the selected loan." />
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>No.</th>
+                    <th>Due date</th>
+                    <th>Principal due</th>
+                    <th>Interest due</th>
+                    <th>Principal paid</th>
+                    <th>Interest paid</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {scheduleItems.map((item) => (
+                    <tr key={item.id}>
+                      <td>{item.installment_number}</td>
+                      <td>{formatDate(item.due_date)}</td>
+                      <td>{formatMoney(item.principal_due)}</td>
+                      <td>{formatMoney(item.interest_due)}</td>
+                      <td>{formatMoney(item.principal_paid)}</td>
+                      <td>{formatMoney(item.interest_paid)}</td>
+                      <td>
+                        <StatusBadge status={item.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </section>

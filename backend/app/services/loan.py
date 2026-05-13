@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models.borrower import Borrower
 from app.models.loan import Loan
+from app.models.repayment_schedule_item import RepaymentScheduleItem
 from app.models.user import User
 from app.schemas.loan import LoanCreate
 from app.services.audit import record_audit_log, snapshot_model
@@ -36,6 +37,32 @@ class LoanCreatorNotFoundError(LookupError):
 
 class ActiveLoanConflictError(ValueError):
     """Raised when the borrower already has an active loan."""
+
+
+class LoanNotFoundError(LookupError):
+    """Raised when a requested loan does not exist."""
+
+
+def get_loan(db: Session, loan_id) -> Loan:
+    """Return one loan by ID."""
+
+    loan = db.get(Loan, loan_id)
+    if loan is None:
+        raise LoanNotFoundError(f"Loan {loan_id} was not found")
+    return loan
+
+
+def list_loan_schedule_items(db: Session, loan_id) -> list[RepaymentScheduleItem]:
+    """Return repayment schedule items for one loan in installment order."""
+
+    get_loan(db, loan_id)
+    return list(
+        db.scalars(
+            select(RepaymentScheduleItem)
+            .where(RepaymentScheduleItem.loan_id == loan_id)
+            .order_by(RepaymentScheduleItem.installment_number)
+        )
+    )
 
 
 def calculate_end_date(start_date: date, repayment_frequency: str, term_length: int) -> date:

@@ -5,13 +5,17 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Banknote,
+  Bell,
+  CalendarDays,
   LayoutDashboard,
   LogOut,
   Receipt,
+  Search,
   Users
 } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
+import { formatDate, todayIsoDate } from "@/lib/format";
 
 const navigation = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -79,7 +83,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <main className="main-surface">{children}</main>
+      <main className="main-surface">
+        <header className="topbar" aria-label="Workspace controls">
+          <label className="global-search">
+            <Search aria-hidden="true" size={16} />
+            <span className="sr-only">Search</span>
+            <input placeholder="Search borrowers, loans, receipts" />
+          </label>
+
+          <div className="topbar-meta">
+            <div className="business-date">
+              <CalendarDays aria-hidden="true" size={16} />
+              <span>{formatDate(todayIsoDate())}</span>
+            </div>
+            <button className="topbar-icon-button" aria-label="Notifications" type="button">
+              <Bell aria-hidden="true" size={17} />
+            </button>
+          </div>
+        </header>
+
+        {children}
+      </main>
     </div>
   );
 }

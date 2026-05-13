@@ -58,6 +58,28 @@ export type Loan = {
   updated_at: string;
 };
 
+export type RepaymentScheduleItemStatus =
+  | "pending"
+  | "partially_paid"
+  | "paid"
+  | "overdue"
+  | "waived";
+
+export type RepaymentScheduleItem = {
+  id: string;
+  loan_id: string;
+  installment_number: number;
+  due_date: string;
+  principal_due: string;
+  interest_due: string;
+  principal_paid: string;
+  interest_paid: string;
+  waived_amount: string;
+  status: RepaymentScheduleItemStatus;
+  created_at: string;
+  updated_at: string;
+};
+
 export type PaymentAllocationType =
   | "late_charge_interest"
   | "late_charge_principal"

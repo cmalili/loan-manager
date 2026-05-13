@@ -11,6 +11,7 @@ import { ProtectedPage } from "@/components/ProtectedPage";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   createBorrower,
+  deactivateBorrower,
   listBorrowerLoans,
   listBorrowers
 } from "@/lib/api";
@@ -32,6 +33,7 @@ function BorrowersContent() {
   const [selectedLoans, setSelectedLoans] = useState<Loan[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeactivating, setIsDeactivating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -103,6 +105,27 @@ function BorrowersContent() {
     }
   }
 
+  async function handleDeactivateBorrower() {
+    if (!token || !selectedBorrower || selectedBorrower.status === "inactive") {
+      return;
+    }
+
+    setIsDeactivating(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const borrower = await deactivateBorrower(token, selectedBorrower.id);
+      setBorrowers((current) =>
+        current.map((item) => (item.id === borrower.id ? borrower : item))
+      );
+      setSuccess(`Borrower deactivated: ${borrower.full_name}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Borrower deactivation failed");
+    } finally {
+      setIsDeactivating(false);
+    }
+  }
+
   return (
     <div className="page-stack">
       <PageHeader
@@ -166,7 +189,7 @@ function BorrowersContent() {
           {borrowers.length === 0 && !isLoading ? (
             <EmptyState message="No borrowers found." />
           ) : (
-            <div className="table-wrap">
+            <div className="table-wrap compact-table-wrap">
               <table>
                 <thead>
                   <tr>
@@ -200,7 +223,59 @@ function BorrowersContent() {
         </section>
       </section>
 
-      <section className="panel">
+      <section className="borrower-desk">
+        <section className="panel borrower-profile-panel">
+          <div className="section-heading">
+            <h2>Borrower Profile</h2>
+            <p>{selectedBorrower?.full_name ?? "Select a borrower"}</p>
+          </div>
+
+          {!selectedBorrower ? (
+            <EmptyState message="Choose a borrower to review profile details." />
+          ) : (
+            <>
+              <div className="detail-list borrower-profile-grid">
+                <div>
+                  <span>Full name</span>
+                  <strong>{selectedBorrower.full_name}</strong>
+                </div>
+                <div>
+                  <span>Status</span>
+                  <StatusBadge status={selectedBorrower.status} />
+                </div>
+                <div>
+                  <span>Phone</span>
+                  <strong>{selectedBorrower.phone_number ?? "Not set"}</strong>
+                </div>
+                <div>
+                  <span>External ID</span>
+                  <strong>{selectedBorrower.external_id_number ?? "Not set"}</strong>
+                </div>
+                <div>
+                  <span>Created</span>
+                  <strong>{formatDate(selectedBorrower.created_at.slice(0, 10))}</strong>
+                </div>
+                <div>
+                  <span>Loans</span>
+                  <strong>{selectedLoans.length}</strong>
+                </div>
+              </div>
+
+              <div className="profile-actions">
+                <button
+                  className="secondary-button"
+                  disabled={isDeactivating || selectedBorrower.status === "inactive"}
+                  onClick={handleDeactivateBorrower}
+                  type="button"
+                >
+                  {isDeactivating ? "Deactivating" : "Deactivate borrower"}
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="panel">
         <div className="section-heading">
           <h2>Loan History</h2>
           <p>{selectedBorrower?.full_name ?? "Select a borrower"}</p>
@@ -211,7 +286,7 @@ function BorrowersContent() {
         ) : selectedLoans.length === 0 ? (
           <EmptyState message="No loans found for this borrower." />
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap compact-table-wrap">
             <table>
               <thead>
                 <tr>
@@ -238,6 +313,7 @@ function BorrowersContent() {
             </table>
           </div>
         )}
+        </section>
       </section>
     </div>
   );
