@@ -154,7 +154,9 @@ function BorrowersContent() {
       );
       setSuccess(`Borrower deactivated: ${borrower.full_name}`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Borrower deactivation failed");
+      setError(
+        caught instanceof Error ? caught.message : "Borrower deactivation failed"
+      );
     } finally {
       setIsDeactivating(false);
     }
@@ -327,7 +329,9 @@ function BorrowersContent() {
                 <div className="detail-list borrower-profile-grid compact-profile-grid">
                   <div>
                     <span>Created</span>
-                    <strong>{formatDate(selectedBorrower.created_at.slice(0, 10))}</strong>
+                    <strong>
+                      {formatDate(selectedBorrower.created_at.slice(0, 10))}
+                    </strong>
                   </div>
                   <div>
                     <span>Loans</span>
@@ -336,7 +340,11 @@ function BorrowersContent() {
                 </div>
 
                 <div className="profile-actions">
-                  <button className="secondary-button" disabled={isUpdating} type="submit">
+                  <button
+                    className="secondary-button"
+                    disabled={isUpdating}
+                    type="submit"
+                  >
                     <Save aria-hidden="true" size={16} />
                     {isUpdating ? "Saving" : "Save changes"}
                   </button>

@@ -96,7 +96,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <CalendarDays aria-hidden="true" size={16} />
               <span>{formatDate(todayIsoDate())}</span>
             </div>
-            <button className="topbar-icon-button" aria-label="Notifications" type="button">
+            <button
+              className="topbar-icon-button"
+              aria-label="Notifications"
+              type="button"
+            >
               <Bell aria-hidden="true" size={17} />
             </button>
           </div>

@@ -86,7 +86,10 @@ function DashboardContent() {
 
       {error ? <Notice tone="error">{error}</Notice> : null}
 
-      <section className="metric-grid ledger-metric-grid" aria-label="Dashboard metrics">
+      <section
+        className="metric-grid ledger-metric-grid"
+        aria-label="Dashboard metrics"
+      >
         {metrics.map((metric, index) => {
           const Icon = metricIcons[index];
           return (

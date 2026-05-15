@@ -27,7 +27,9 @@ class LoanRouteTests(unittest.TestCase):
         self.fake_db = object()
         self.borrower_id = uuid4()
         self.user_id = uuid4()
-        self.current_user = type("UserStub", (), {"id": self.user_id, "role": "admin"})()
+        self.current_user = type(
+            "UserStub", (), {"id": self.user_id, "role": "admin"}
+        )()
         self.loan_payload = {
             "id": uuid4(),
             "borrower_id": self.borrower_id,
@@ -109,7 +111,9 @@ class LoanRouteTests(unittest.TestCase):
                 create_loan_endpoint(payload, self.fake_db, self.current_user)
 
         self.assertEqual(exc_info.exception.status_code, status.HTTP_409_CONFLICT)
-        self.assertEqual(exc_info.exception.detail, "Borrower already has an active loan")
+        self.assertEqual(
+            exc_info.exception.detail, "Borrower already has an active loan"
+        )
 
     def test_create_loan_returns_400_on_rule_violation(self) -> None:
         payload = self.make_payload()
@@ -127,7 +131,9 @@ class LoanRouteTests(unittest.TestCase):
             "Grace period must be 7 days in Version 1",
         )
 
-    def test_create_loan_returns_403_when_authenticated_user_mismatches_creator(self) -> None:
+    def test_create_loan_returns_403_when_authenticated_user_mismatches_creator(
+        self,
+    ) -> None:
         payload = self.make_payload()
         other_user = type("UserStub", (), {"id": uuid4(), "role": "admin"})()
 

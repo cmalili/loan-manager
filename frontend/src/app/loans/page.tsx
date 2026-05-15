@@ -126,9 +126,9 @@ function LoansContent() {
         borrower_id: String(form.get("borrower_id") ?? ""),
         created_by_user_id: user.id,
         principal_amount: String(form.get("principal_amount") ?? ""),
-        repayment_frequency: String(
-          form.get("repayment_frequency") ?? "weekly"
-        ) as "weekly" | "monthly",
+        repayment_frequency: String(form.get("repayment_frequency") ?? "weekly") as
+          | "weekly"
+          | "monthly",
         term_length: Number(form.get("term_length") ?? 1),
         start_date: String(form.get("start_date") ?? todayIsoDate()),
         status: String(form.get("status") ?? "draft") as "draft" | "active",
@@ -250,7 +250,9 @@ function LoansContent() {
               {borrowerLoans.map((loan) => (
                 <button
                   className={
-                    loan.id === selectedLoanId ? "record-row selected-card" : "record-row"
+                    loan.id === selectedLoanId
+                      ? "record-row selected-card"
+                      : "record-row"
                   }
                   key={loan.id}
                   onClick={() => setSelectedLoanId(loan.id)}

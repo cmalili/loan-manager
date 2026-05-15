@@ -6,7 +6,19 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, Text, UniqueConstraint, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -18,8 +30,13 @@ class LateCharge(Base):
 
     __tablename__ = "late_charges"
     __table_args__ = (
-        CheckConstraint("base_unpaid_amount >= 0", name="ck_late_charges_base_unpaid_amount_nonnegative"),
-        CheckConstraint("charge_rate >= 0", name="ck_late_charges_charge_rate_nonnegative"),
+        CheckConstraint(
+            "base_unpaid_amount >= 0",
+            name="ck_late_charges_base_unpaid_amount_nonnegative",
+        ),
+        CheckConstraint(
+            "charge_rate >= 0", name="ck_late_charges_charge_rate_nonnegative"
+        ),
         CheckConstraint(
             "charge_principal_amount >= 0",
             name="ck_late_charges_charge_principal_amount_nonnegative",
@@ -28,9 +45,15 @@ class LateCharge(Base):
             "accrued_interest_amount >= 0",
             name="ck_late_charges_accrued_interest_amount_nonnegative",
         ),
-        CheckConstraint("principal_paid >= 0", name="ck_late_charges_principal_paid_nonnegative"),
-        CheckConstraint("interest_paid >= 0", name="ck_late_charges_interest_paid_nonnegative"),
-        CheckConstraint("waived_amount >= 0", name="ck_late_charges_waived_amount_nonnegative"),
+        CheckConstraint(
+            "principal_paid >= 0", name="ck_late_charges_principal_paid_nonnegative"
+        ),
+        CheckConstraint(
+            "interest_paid >= 0", name="ck_late_charges_interest_paid_nonnegative"
+        ),
+        CheckConstraint(
+            "waived_amount >= 0", name="ck_late_charges_waived_amount_nonnegative"
+        ),
         CheckConstraint(
             "interest_periods_accrued >= 0",
             name="ck_late_charges_interest_periods_accrued_nonnegative",
@@ -67,18 +90,32 @@ class LateCharge(Base):
     trigger_date: Mapped[date] = mapped_column(Date, nullable=False)
     base_unpaid_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     charge_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
-    charge_principal_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    charge_principal_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False
+    )
     accrued_interest_amount: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default=text("0")
+        Numeric(12, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0"),
     )
     principal_paid: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default=text("0")
+        Numeric(12, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0"),
     )
     interest_paid: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default=text("0")
+        Numeric(12, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0"),
     )
     waived_amount: Mapped[Decimal] = mapped_column(
-        Numeric(12, 2), nullable=False, default=Decimal("0.00"), server_default=text("0")
+        Numeric(12, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0"),
     )
     interest_periods_accrued: Mapped[int] = mapped_column(
         Integer,
@@ -92,7 +129,10 @@ class LateCharge(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
     loan: Mapped["Loan"] = relationship("Loan", back_populates="late_charges")

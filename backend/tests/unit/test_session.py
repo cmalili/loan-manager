@@ -28,7 +28,9 @@ class SessionModuleTests(unittest.TestCase):
     def test_get_db_yields_session_and_closes_it(self) -> None:
         unload_session_module()
 
-        with patch.dict(os.environ, {"DATABASE_URL": "sqlite+pysqlite:///:memory:"}, clear=True):
+        with patch.dict(
+            os.environ, {"DATABASE_URL": "sqlite+pysqlite:///:memory:"}, clear=True
+        ):
             session_module = importlib.import_module(MODULE_NAME)
 
         fake_session = MagicMock()

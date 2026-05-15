@@ -9,7 +9,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 PaymentStatus = Literal["recorded", "voided", "reversed"]
 PaymentAllocationType = Literal[
     "late_charge_interest",

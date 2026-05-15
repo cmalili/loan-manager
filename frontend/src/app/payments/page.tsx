@@ -67,8 +67,7 @@ function PaymentsContent() {
     [loans, selectedLoanId]
   );
   const selectedBorrower = useMemo(
-    () =>
-      borrowers.find((borrower) => borrower.id === selectedBorrowerId) ?? null,
+    () => borrowers.find((borrower) => borrower.id === selectedBorrowerId) ?? null,
     [borrowers, selectedBorrowerId]
   );
 
@@ -425,9 +424,7 @@ function PaymentsContent() {
                           <td>{titleCase(allocation.allocation_type)}</td>
                           <td>{formatMoney(allocation.amount)}</td>
                           <td>
-                            {allocation.late_charge_id
-                              ? "Late charge"
-                              : "Installment"}
+                            {allocation.late_charge_id ? "Late charge" : "Installment"}
                           </td>
                         </tr>
                       ))}

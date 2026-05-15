@@ -33,13 +33,16 @@ class AuthRouteTests(unittest.TestCase):
     def test_login_returns_token_and_user(self) -> None:
         payload = LoginRequest(email="admin@example.com", password="secret-pass")
 
-        with patch(
-            "app.api.routes.auth.authenticate_user",
-            return_value=self.user,
-        ) as mock_authenticate, patch(
-            "app.api.routes.auth.issue_access_token_for_user",
-            return_value="signed-token",
-        ) as mock_issue:
+        with (
+            patch(
+                "app.api.routes.auth.authenticate_user",
+                return_value=self.user,
+            ) as mock_authenticate,
+            patch(
+                "app.api.routes.auth.issue_access_token_for_user",
+                return_value="signed-token",
+            ) as mock_issue,
+        ):
             result = login_endpoint(payload, self.fake_db)
 
         self.assertEqual(result.access_token, "signed-token")

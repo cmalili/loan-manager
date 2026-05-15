@@ -47,17 +47,23 @@ def _money(value: Decimal) -> Decimal:
 
 
 def list_schedule_items_for_loan(db: Session, loan_id) -> list[RepaymentScheduleItem]:
-    statement = select(RepaymentScheduleItem).where(
-        RepaymentScheduleItem.loan_id == loan_id
-    ).order_by(RepaymentScheduleItem.installment_number.asc())
+    statement = (
+        select(RepaymentScheduleItem)
+        .where(RepaymentScheduleItem.loan_id == loan_id)
+        .order_by(RepaymentScheduleItem.installment_number.asc())
+    )
     return list(db.scalars(statement).all())
 
 
 def list_late_charges_for_loan(db: Session, loan_id) -> list[LateCharge]:
-    statement = select(LateCharge).where(
-        LateCharge.loan_id == loan_id,
-        LateCharge.status != "voided",
-    ).order_by(LateCharge.trigger_date.asc(), LateCharge.created_at.asc())
+    statement = (
+        select(LateCharge)
+        .where(
+            LateCharge.loan_id == loan_id,
+            LateCharge.status != "voided",
+        )
+        .order_by(LateCharge.trigger_date.asc(), LateCharge.created_at.asc())
+    )
     return list(db.scalars(statement).all())
 
 
@@ -277,11 +283,15 @@ def record_payment(db: Session, payment_in: PaymentCreate) -> Payment:
 
     borrower = db.get(Borrower, payment_in.borrower_id)
     if borrower is None:
-        raise PaymentBorrowerNotFoundError(f"Borrower {payment_in.borrower_id} was not found")
+        raise PaymentBorrowerNotFoundError(
+            f"Borrower {payment_in.borrower_id} was not found"
+        )
 
     recorder = db.get(User, payment_in.recorded_by_user_id)
     if recorder is None:
-        raise PaymentRecorderNotFoundError(f"User {payment_in.recorded_by_user_id} was not found")
+        raise PaymentRecorderNotFoundError(
+            f"User {payment_in.recorded_by_user_id} was not found"
+        )
 
     today = date.today()
     if payment_in.payment_date < today and recorder.role != "admin":

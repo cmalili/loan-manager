@@ -17,7 +17,6 @@ from app.services.audit import record_audit_log, snapshot_model
 from app.services.money import ONE_HUNDRED, ZERO, quantize_money
 from app.services.repayment_schedule import add_months
 
-
 LATE_CHARGE_RATE = Decimal("10.00")
 
 
@@ -247,19 +246,25 @@ def list_loans_for_overdue_processing(db: Session) -> list[Loan]:
 def list_schedule_items_for_loan(db: Session, loan_id) -> list[RepaymentScheduleItem]:
     """Return schedule items ordered by installment number."""
 
-    statement = select(RepaymentScheduleItem).where(
-        RepaymentScheduleItem.loan_id == loan_id
-    ).order_by(RepaymentScheduleItem.installment_number.asc())
+    statement = (
+        select(RepaymentScheduleItem)
+        .where(RepaymentScheduleItem.loan_id == loan_id)
+        .order_by(RepaymentScheduleItem.installment_number.asc())
+    )
     return list(db.scalars(statement).all())
 
 
 def list_late_charges_for_loan(db: Session, loan_id) -> list[LateCharge]:
     """Return non-voided late charges ordered by trigger time."""
 
-    statement = select(LateCharge).where(
-        LateCharge.loan_id == loan_id,
-        LateCharge.status != "voided",
-    ).order_by(LateCharge.trigger_date.asc(), LateCharge.created_at.asc())
+    statement = (
+        select(LateCharge)
+        .where(
+            LateCharge.loan_id == loan_id,
+            LateCharge.status != "voided",
+        )
+        .order_by(LateCharge.trigger_date.asc(), LateCharge.created_at.asc())
+    )
     return list(db.scalars(statement).all())
 
 

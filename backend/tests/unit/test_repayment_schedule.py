@@ -56,7 +56,9 @@ class RepaymentScheduleTests(unittest.TestCase):
         self.assertEqual(schedule[1].due_date, date(2026, 4, 25))
         self.assertEqual(schedule[2].due_date, date(2026, 5, 2))
         self.assertEqual(schedule[3].due_date, date(2026, 5, 9))
-        self.assertEqual(sum(item.principal_due for item in schedule), Decimal("1000.00"))
+        self.assertEqual(
+            sum(item.principal_due for item in schedule), Decimal("1000.00")
+        )
         self.assertEqual(sum(item.interest_due for item in schedule), Decimal("200.00"))
         self.assertEqual(schedule[0].interest_due, Decimal("80.00"))
         self.assertEqual(schedule[-1].interest_due, Decimal("20.00"))
@@ -79,7 +81,9 @@ class RepaymentScheduleTests(unittest.TestCase):
         self.assertEqual(schedule[0].principal_due, Decimal("333.33"))
         self.assertEqual(schedule[1].principal_due, Decimal("333.33"))
         self.assertEqual(schedule[2].principal_due, Decimal("333.34"))
-        self.assertEqual(sum(item.principal_due for item in schedule), Decimal("1000.00"))
+        self.assertEqual(
+            sum(item.principal_due for item in schedule), Decimal("1000.00")
+        )
         self.assertEqual(sum(item.interest_due for item in schedule), Decimal("600.00"))
 
     def test_build_schedule_items_returns_pending_orm_rows(self) -> None:

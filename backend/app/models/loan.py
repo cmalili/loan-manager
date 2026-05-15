@@ -6,7 +6,18 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, Text, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -18,19 +29,28 @@ class Loan(Base):
 
     __tablename__ = "loans"
     __table_args__ = (
-        CheckConstraint("principal_amount > 0", name="ck_loans_principal_amount_positive"),
+        CheckConstraint(
+            "principal_amount > 0", name="ck_loans_principal_amount_positive"
+        ),
         CheckConstraint(
             "repayment_frequency IN ('weekly', 'monthly')",
             name="ck_loans_repayment_frequency",
         ),
-        CheckConstraint("periodic_interest_rate >= 0", name="ck_loans_periodic_interest_rate_nonnegative"),
+        CheckConstraint(
+            "periodic_interest_rate >= 0",
+            name="ck_loans_periodic_interest_rate_nonnegative",
+        ),
         CheckConstraint("term_length > 0", name="ck_loans_term_length_positive"),
         CheckConstraint(
             "status IN ('draft', 'active', 'closed', 'overdue', 'defaulted', 'restructured', 'cancelled')",
             name="ck_loans_status",
         ),
-        CheckConstraint("grace_period_days >= 0", name="ck_loans_grace_period_days_nonnegative"),
-        CheckConstraint("end_date >= start_date", name="ck_loans_end_date_after_start_date"),
+        CheckConstraint(
+            "grace_period_days >= 0", name="ck_loans_grace_period_days_nonnegative"
+        ),
+        CheckConstraint(
+            "end_date >= start_date", name="ck_loans_end_date_after_start_date"
+        ),
         Index("idx_loans_borrower_id", "borrower_id"),
         Index("idx_loans_status", "status"),
         Index("idx_loans_start_date", "start_date"),
@@ -60,7 +80,9 @@ class Loan(Base):
     )
     principal_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     repayment_frequency: Mapped[str] = mapped_column(Text, nullable=False)
-    periodic_interest_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    periodic_interest_rate: Mapped[Decimal] = mapped_column(
+        Numeric(5, 2), nullable=False
+    )
     term_length: Mapped[int] = mapped_column(Integer, nullable=False)
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
@@ -76,7 +98,10 @@ class Loan(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
     borrower: Mapped["Borrower"] = relationship("Borrower", back_populates="loans")

@@ -76,9 +76,7 @@ def main() -> int:
             if existing_user.role == "admin" and existing_user.is_active:
                 print(f"Admin user already exists: {email}")
                 return 0
-            raise SystemExit(
-                f"User already exists but is not an active admin: {email}"
-            )
+            raise SystemExit(f"User already exists but is not an active admin: {email}")
 
         user = User(
             full_name=full_name,

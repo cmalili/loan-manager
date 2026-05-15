@@ -8,7 +8,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 BorrowerStatus = Literal["active", "inactive"]
 
 

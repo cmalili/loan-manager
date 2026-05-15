@@ -73,7 +73,9 @@ class AuthServiceTests(unittest.TestCase):
 
     def test_authenticate_user_rejects_invalid_credentials(self) -> None:
         with patch("app.services.auth.get_user_by_email", return_value=self.user):
-            with self.assertRaisesRegex(AuthenticationError, "Invalid email or password"):
+            with self.assertRaisesRegex(
+                AuthenticationError, "Invalid email or password"
+            ):
                 authenticate_user(
                     self.db,
                     email="admin@example.com",

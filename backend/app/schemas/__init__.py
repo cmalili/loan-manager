@@ -1,4 +1,3 @@
-"""Validation schemas package."""
 """API schemas package."""
 
 from app.schemas.auth import AuthenticatedUserRead, LoginRequest, LoginResponse

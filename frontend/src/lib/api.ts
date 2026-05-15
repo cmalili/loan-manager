@@ -73,10 +73,7 @@ export function getDashboardSummary(
   );
 }
 
-export function listRecentPayments(
-  token: string,
-  limit = 10
-): Promise<Payment[]> {
+export function listRecentPayments(token: string, limit = 10): Promise<Payment[]> {
   return apiRequest<Payment[]>(`/reports/recent-payments?limit=${limit}`, { token });
 }
 
@@ -84,10 +81,9 @@ export function listOverdueLoans(
   token: string,
   asOfDate: string
 ): Promise<OverdueLoan[]> {
-  return apiRequest<OverdueLoan[]>(
-    `/reports/overdue-loans?as_of_date=${asOfDate}`,
-    { token }
-  );
+  return apiRequest<OverdueLoan[]>(`/reports/overdue-loans?as_of_date=${asOfDate}`, {
+    token
+  });
 }
 
 export function listBorrowers(token: string): Promise<Borrower[]> {
@@ -138,10 +134,7 @@ export function deactivateBorrower(
   });
 }
 
-export function listBorrowerLoans(
-  token: string,
-  borrowerId: string
-): Promise<Loan[]> {
+export function listBorrowerLoans(token: string, borrowerId: string): Promise<Loan[]> {
   return apiRequest<Loan[]>(`/borrowers/${borrowerId}/loans`, { token });
 }
 
@@ -164,10 +157,7 @@ export type CreateLoanPayload = {
   notes?: string | null;
 };
 
-export function createLoan(
-  token: string,
-  payload: CreateLoanPayload
-): Promise<Loan> {
+export function createLoan(token: string, payload: CreateLoanPayload): Promise<Loan> {
   return apiRequest<Loan>("/loans/", {
     method: "POST",
     token,

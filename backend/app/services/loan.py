@@ -16,7 +16,6 @@ from app.schemas.loan import LoanCreate
 from app.services.audit import record_audit_log, snapshot_model
 from app.services.repayment_schedule import add_months, build_schedule_items
 
-
 WEEKLY_RATE = Decimal("8.00")
 MONTHLY_RATE = Decimal("30.00")
 ALLOWED_CREATE_STATUSES = {"draft", "active"}
@@ -65,7 +64,9 @@ def list_loan_schedule_items(db: Session, loan_id) -> list[RepaymentScheduleItem
     )
 
 
-def calculate_end_date(start_date: date, repayment_frequency: str, term_length: int) -> date:
+def calculate_end_date(
+    start_date: date, repayment_frequency: str, term_length: int
+) -> date:
     """Calculate the loan end date from term and repayment frequency."""
 
     if repayment_frequency == "weekly":
@@ -96,7 +97,9 @@ def create_loan(db: Session, loan_in: LoanCreate) -> Loan:
 
     creator = db.get(User, loan_in.created_by_user_id)
     if creator is None:
-        raise LoanCreatorNotFoundError(f"User {loan_in.created_by_user_id} was not found")
+        raise LoanCreatorNotFoundError(
+            f"User {loan_in.created_by_user_id} was not found"
+        )
 
     if loan_in.status not in ALLOWED_CREATE_STATUSES:
         raise LoanValidationError(

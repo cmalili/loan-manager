@@ -80,7 +80,7 @@ From the backend directory:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 # Edit .env before sourcing it.
 set -a
@@ -109,6 +109,13 @@ Run backend tests:
 python3 -m unittest discover -s tests/unit -v
 ```
 
+Run backend lint and format checks:
+
+```bash
+python3 -m ruff check app tests scripts
+python3 -m ruff format --check app tests scripts
+```
+
 Optional PostgreSQL integration tests use a real disposable database URL:
 
 ```bash
@@ -130,6 +137,7 @@ Run frontend checks:
 
 ```bash
 npm run lint
+npm run format:check
 npm run typecheck
 npm run build
 ```

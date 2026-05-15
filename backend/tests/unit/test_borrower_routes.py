@@ -43,7 +43,9 @@ class BorrowerRouteTests(unittest.TestCase):
             "app.api.routes.borrowers.get_borrower",
             return_value=self.borrower_payload,
         ) as mock_get_borrower:
-            result = get_borrower_endpoint(self.borrower_id, self.fake_db, self.current_user)
+            result = get_borrower_endpoint(
+                self.borrower_id, self.fake_db, self.current_user
+            )
 
         self.assertEqual(result["id"], self.borrower_id)
         mock_get_borrower.assert_called_once_with(self.fake_db, self.borrower_id)
@@ -73,7 +75,9 @@ class BorrowerRouteTests(unittest.TestCase):
             "app.api.routes.borrowers.create_borrower",
             return_value=self.borrower_payload,
         ) as mock_create_borrower:
-            result = create_borrower_endpoint(borrower_in, self.fake_db, self.current_user)
+            result = create_borrower_endpoint(
+                borrower_in, self.fake_db, self.current_user
+            )
 
         self.assertEqual(result["full_name"], "Jane Doe")
         mock_create_borrower.assert_called_once_with(

@@ -14,12 +14,13 @@ from app.services.auth import (
     issue_access_token_for_user,
 )
 
-
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/login", response_model=LoginResponse)
-def login_endpoint(login_in: LoginRequest, db: Session = Depends(get_db)) -> LoginResponse:
+def login_endpoint(
+    login_in: LoginRequest, db: Session = Depends(get_db)
+) -> LoginResponse:
     """Authenticate one internal user and return a bearer token."""
 
     try:

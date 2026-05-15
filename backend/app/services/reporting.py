@@ -10,7 +10,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.borrower import Borrower
 from app.models.loan import Loan
 from app.models.payment import Payment
 from app.services.borrower import get_borrower

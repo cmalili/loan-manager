@@ -35,9 +35,9 @@ NEXT_PUBLIC_API_BASE_URL=https://loan-manager-api.example.internal/api/v1
 
 ## Release Checklist
 
-1. Run backend unit tests.
+1. Run backend unit tests, lint checks, and format checks.
 2. Run PostgreSQL integration tests against a disposable database.
-3. Run frontend typecheck, lint, and production build.
+3. Run frontend typecheck, lint, format check, and production build.
 4. Apply Alembic migrations with `alembic upgrade head`.
 5. Verify one admin user exists and inactive/default credentials are not present.
 6. Verify `CORS_ALLOWED_ORIGINS` lists only trusted frontend origins.
@@ -52,6 +52,8 @@ explicit data-retention decision.
 
 ## Current Gaps
 
+- Frontend `npm audit --omit=dev` reports Next.js advisories that require a
+  planned framework upgrade before production deployment.
 - No secrets manager integration is defined.
 - No centralized logging or metrics are configured.
 - No automated deployment pipeline is configured.

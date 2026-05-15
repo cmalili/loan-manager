@@ -51,7 +51,9 @@ def build_repayment_schedule(loan: Loan) -> list[ScheduleInstallment]:
     """Generate a repayment schedule from a loan's core financial terms."""
 
     periodic_rate = loan.periodic_interest_rate / ONE_HUNDRED
-    base_principal_installment = quantize_money(loan.principal_amount / loan.term_length)
+    base_principal_installment = quantize_money(
+        loan.principal_amount / loan.term_length
+    )
     remaining_principal = loan.principal_amount
     installments: list[ScheduleInstallment] = []
 

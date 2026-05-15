@@ -13,7 +13,6 @@ from app.db.session import get_db
 from app.models.user import User
 from app.services.auth import get_user_by_id
 
-
 bearer_scheme = HTTPBearer(auto_error=False)
 
 

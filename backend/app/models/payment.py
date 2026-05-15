@@ -6,7 +6,18 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, Text, func, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Numeric,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -19,7 +30,9 @@ class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_payments_amount_positive"),
-        CheckConstraint("status IN ('recorded', 'voided', 'reversed')", name="ck_payments_status"),
+        CheckConstraint(
+            "status IN ('recorded', 'voided', 'reversed')", name="ck_payments_status"
+        ),
         Index("idx_payments_loan_id", "loan_id"),
         Index("idx_payments_borrower_id", "borrower_id"),
         Index("idx_payments_payment_date", "payment_date"),
@@ -66,7 +79,10 @@ class Payment(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
     loan: Mapped["Loan"] = relationship("Loan", back_populates="payments")

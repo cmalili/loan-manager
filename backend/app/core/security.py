@@ -12,7 +12,6 @@ from datetime import datetime, timedelta, timezone
 
 from app.core.config import settings
 
-
 PBKDF2_ITERATIONS = 100_000
 
 
@@ -77,7 +76,9 @@ def create_access_token(
     """Create a signed bearer token with an expiry timestamp."""
 
     now = datetime.now(timezone.utc)
-    expiry = now + (expires_delta or timedelta(minutes=settings.access_token_expire_minutes))
+    expiry = now + (
+        expires_delta or timedelta(minutes=settings.access_token_expire_minutes)
+    )
     payload = {
         "sub": subject,
         "role": role,

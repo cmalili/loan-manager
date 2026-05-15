@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -113,16 +113,22 @@ class PaymentServiceTests(unittest.TestCase):
         schedule_item = self.make_schedule_item()
         late_charge = self.make_late_charge()
 
-        with patch(
-            "app.services.payment.process_loan_overdue_state",
-        ) as mock_process_overdue, patch(
-            "app.services.payment.list_schedule_items_for_loan",
-            return_value=[schedule_item],
-        ), patch(
-            "app.services.payment.list_late_charges_for_loan",
-            return_value=[late_charge],
+        with (
+            patch(
+                "app.services.payment.process_loan_overdue_state",
+            ) as mock_process_overdue,
+            patch(
+                "app.services.payment.list_schedule_items_for_loan",
+                return_value=[schedule_item],
+            ),
+            patch(
+                "app.services.payment.list_late_charges_for_loan",
+                return_value=[late_charge],
+            ),
         ):
-            payment = record_payment(self.db, self.make_payment(amount=Decimal("50.00")))
+            payment = record_payment(
+                self.db, self.make_payment(amount=Decimal("50.00"))
+            )
 
         self.assertEqual(payment.status, "recorded")
         self.assertEqual(late_charge.interest_paid, Decimal("2.00"))
@@ -159,14 +165,18 @@ class PaymentServiceTests(unittest.TestCase):
             charge_principal_amount=Decimal("10.00"),
         )
 
-        with patch(
-            "app.services.payment.process_loan_overdue_state",
-        ), patch(
-            "app.services.payment.list_schedule_items_for_loan",
-            return_value=[schedule_item],
-        ), patch(
-            "app.services.payment.list_late_charges_for_loan",
-            return_value=[first_charge, second_charge],
+        with (
+            patch(
+                "app.services.payment.process_loan_overdue_state",
+            ),
+            patch(
+                "app.services.payment.list_schedule_items_for_loan",
+                return_value=[schedule_item],
+            ),
+            patch(
+                "app.services.payment.list_late_charges_for_loan",
+                return_value=[first_charge, second_charge],
+            ),
         ):
             record_payment(self.db, self.make_payment(amount=Decimal("6.00")))
 
@@ -201,14 +211,18 @@ class PaymentServiceTests(unittest.TestCase):
             interest_due=Decimal("20.00"),
         )
 
-        with patch(
-            "app.services.payment.process_loan_overdue_state",
-        ), patch(
-            "app.services.payment.list_schedule_items_for_loan",
-            return_value=[first_item, second_item],
-        ), patch(
-            "app.services.payment.list_late_charges_for_loan",
-            return_value=[],
+        with (
+            patch(
+                "app.services.payment.process_loan_overdue_state",
+            ),
+            patch(
+                "app.services.payment.list_schedule_items_for_loan",
+                return_value=[first_item, second_item],
+            ),
+            patch(
+                "app.services.payment.list_late_charges_for_loan",
+                return_value=[],
+            ),
         ):
             record_payment(self.db, self.make_payment(amount=Decimal("35.00")))
 
@@ -228,7 +242,9 @@ class PaymentServiceTests(unittest.TestCase):
         )
 
     def test_record_payment_full_payoff_closes_loan(self) -> None:
-        schedule_item = self.make_schedule_item(principal_due=Decimal("100.00"), interest_due=Decimal("20.00"))
+        schedule_item = self.make_schedule_item(
+            principal_due=Decimal("100.00"), interest_due=Decimal("20.00")
+        )
         overdue_calls = {"count": 0}
 
         def fake_process_overdue(*args, **kwargs):
@@ -236,17 +252,23 @@ class PaymentServiceTests(unittest.TestCase):
             if overdue_calls["count"] == 2:
                 self.loan.status = "closed"
 
-        with patch(
-            "app.services.payment.process_loan_overdue_state",
-            side_effect=fake_process_overdue,
-        ) as mock_process_overdue, patch(
-            "app.services.payment.list_schedule_items_for_loan",
-            return_value=[schedule_item],
-        ), patch(
-            "app.services.payment.list_late_charges_for_loan",
-            return_value=[],
+        with (
+            patch(
+                "app.services.payment.process_loan_overdue_state",
+                side_effect=fake_process_overdue,
+            ) as mock_process_overdue,
+            patch(
+                "app.services.payment.list_schedule_items_for_loan",
+                return_value=[schedule_item],
+            ),
+            patch(
+                "app.services.payment.list_late_charges_for_loan",
+                return_value=[],
+            ),
         ):
-            payment = record_payment(self.db, self.make_payment(amount=Decimal("120.00")))
+            payment = record_payment(
+                self.db, self.make_payment(amount=Decimal("120.00"))
+            )
 
         self.assertEqual(payment.amount, Decimal("120.00"))
         self.assertEqual(schedule_item.status, "paid")
@@ -259,18 +281,26 @@ class PaymentServiceTests(unittest.TestCase):
         self.assertEqual(mock_process_overdue.call_count, 2)
 
     def test_record_payment_rejects_overpayment(self) -> None:
-        schedule_item = self.make_schedule_item(principal_due=Decimal("50.00"), interest_due=Decimal("10.00"))
+        schedule_item = self.make_schedule_item(
+            principal_due=Decimal("50.00"), interest_due=Decimal("10.00")
+        )
 
-        with patch(
-            "app.services.payment.process_loan_overdue_state",
-        ), patch(
-            "app.services.payment.list_schedule_items_for_loan",
-            return_value=[schedule_item],
-        ), patch(
-            "app.services.payment.list_late_charges_for_loan",
-            return_value=[],
+        with (
+            patch(
+                "app.services.payment.process_loan_overdue_state",
+            ),
+            patch(
+                "app.services.payment.list_schedule_items_for_loan",
+                return_value=[schedule_item],
+            ),
+            patch(
+                "app.services.payment.list_late_charges_for_loan",
+                return_value=[],
+            ),
         ):
-            with self.assertRaisesRegex(PaymentValidationError, "exceeds outstanding balance"):
+            with self.assertRaisesRegex(
+                PaymentValidationError, "exceeds outstanding balance"
+            ):
                 record_payment(self.db, self.make_payment(amount=Decimal("70.00")))
 
     def test_record_payment_rejects_cancelled_loan(self) -> None:
@@ -296,7 +326,9 @@ class PaymentServiceTests(unittest.TestCase):
 
         self.db.get.side_effect = fake_get
 
-        with self.assertRaisesRegex(PaymentValidationError, "must match the loan borrower"):
+        with self.assertRaisesRegex(
+            PaymentValidationError, "must match the loan borrower"
+        ):
             record_payment(
                 self.db,
                 self.make_payment(borrower_id=wrong_borrower_id),

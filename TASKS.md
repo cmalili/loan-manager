@@ -3,7 +3,7 @@
 This file tracks the current actionable tasks for the Loan Manager project.
 
 ## Current Focus
-Prepare the MVP release candidate and run a clean environment rehearsal.
+Phase 10 is complete. Run the clean MVP release rehearsal next.
 
 ## Immediate Tasks
 - [x] Implement user authentication
@@ -33,6 +33,8 @@ Prepare the MVP release candidate and run a clean environment rehearsal.
 - [x] Add backend and frontend Dockerfiles
 - [x] Add first-admin bootstrap script
 - [x] Add MVP release candidate runbook
+- [x] Add backend unit coverage for the admin bootstrap script
+- [x] Add backend and frontend linting/formatting checks
 
 ## Notes
 - The PostgreSQL database is running locally.
@@ -49,4 +51,5 @@ Prepare the MVP release candidate and run a clean environment rehearsal.
 - The hybrid UI direction is selected and implemented: Branch Desk for core workflows, Ledger Console for reporting density, and Collections Board for overdue work.
 - Borrower edit/deactivation, loan detail/schedule, payment allocation result, overdue queue, and dashboard reporting screens are wired into the frontend.
 - Chrome was updated to 148.0.7778.167 and end-to-end browser QA passed for login, borrower create/edit, loan creation/schedule, payment allocation, dashboard, overdue, and mobile overflow checks.
+- Phase 10 quality, deployment, and documentation work is complete.
 - The next major goal is running the clean Compose-based MVP release rehearsal and fixing any packaging issues found there.

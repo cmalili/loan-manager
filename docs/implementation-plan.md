@@ -92,9 +92,9 @@
 - [x] Fix integration polish issues across mobile and desktop
 
 ## Phase 10 — Quality, Deployment, and Documentation
-- [ ] Add unit tests
+- [x] Add unit tests
 - [x] Add integration tests
-- [ ] Add linting and formatting
+- [x] Add linting and formatting
 - [x] Add Docker setup
 - [x] Add deployment configuration
 - [x] Add developer setup instructions to README

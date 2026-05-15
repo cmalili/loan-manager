@@ -20,7 +20,7 @@ Keep business logic in `app/services/`; route handlers should stay thin.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 # Edit .env before sourcing it.
 set -a
@@ -46,4 +46,11 @@ Run tests with:
 
 ```bash
 python3 -m unittest discover -s tests/unit -v
+```
+
+Run lint and format checks with:
+
+```bash
+python3 -m ruff check app tests scripts
+python3 -m ruff format --check app tests scripts
 ```

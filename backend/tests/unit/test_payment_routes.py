@@ -117,7 +117,9 @@ class PaymentRouteTests(unittest.TestCase):
 
         with patch(
             "app.api.routes.payments.record_payment",
-            side_effect=PaymentValidationError("Payment amount exceeds outstanding balance"),
+            side_effect=PaymentValidationError(
+                "Payment amount exceeds outstanding balance"
+            ),
         ):
             with self.assertRaises(HTTPException) as exc_info:
                 record_payment_endpoint(payload, self.fake_db, self.current_user)

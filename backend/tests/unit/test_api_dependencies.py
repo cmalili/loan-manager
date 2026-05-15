@@ -29,12 +29,15 @@ class ApiDependencyTests(unittest.TestCase):
     def test_get_current_user_returns_user_for_valid_token(self) -> None:
         credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
 
-        with patch(
-            "app.api.dependencies.decode_access_token",
-            return_value={"sub": str(self.user.id), "role": "admin"},
-        ), patch(
-            "app.api.dependencies.get_user_by_id",
-            return_value=self.user,
+        with (
+            patch(
+                "app.api.dependencies.decode_access_token",
+                return_value={"sub": str(self.user.id), "role": "admin"},
+            ),
+            patch(
+                "app.api.dependencies.get_user_by_id",
+                return_value=self.user,
+            ),
         ):
             user = get_current_user(credentials, self.db)
 

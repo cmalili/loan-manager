@@ -21,7 +21,6 @@ from app.services.reporting import (
     list_recent_payments,
 )
 
-
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 

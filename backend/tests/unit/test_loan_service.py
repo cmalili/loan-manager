@@ -132,7 +132,9 @@ class LoanServiceTests(unittest.TestCase):
         loan_id = uuid4()
         loan = MagicMock(id=loan_id)
         schedule_items = [MagicMock(), MagicMock()]
-        self.db.get.side_effect = lambda model, object_id: loan if object_id == loan_id else None
+        self.db.get.side_effect = lambda model, object_id: (
+            loan if object_id == loan_id else None
+        )
         self.db.scalars.return_value = schedule_items
 
         result = list_loan_schedule_items(self.db, loan_id)

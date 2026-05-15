@@ -83,16 +83,23 @@ class OverdueServiceTests(unittest.TestCase):
             setattr(charge, name, value)
         return charge
 
-    def test_process_loan_marks_schedule_item_overdue_and_creates_one_late_charge(self) -> None:
+    def test_process_loan_marks_schedule_item_overdue_and_creates_one_late_charge(
+        self,
+    ) -> None:
         loan = self.make_loan()
         item = self.make_schedule_item()
 
-        with patch(
-            "app.services.overdue.list_schedule_items_for_loan",
-            return_value=[item],
-        ), patch(
-            "app.services.overdue.list_late_charges_for_loan",
-            side_effect=lambda db, loan_id: [item.late_charge] if item.late_charge else [],
+        with (
+            patch(
+                "app.services.overdue.list_schedule_items_for_loan",
+                return_value=[item],
+            ),
+            patch(
+                "app.services.overdue.list_late_charges_for_loan",
+                side_effect=lambda db, loan_id: (
+                    [item.late_charge] if item.late_charge else []
+                ),
+            ),
         ):
             result = process_loan_overdue_state(
                 self.db,
@@ -113,18 +120,23 @@ class OverdueServiceTests(unittest.TestCase):
         self.assertEqual(self.db.add.call_count, 3)
         self.db.flush.assert_called_once()
 
-    def test_process_loan_accrues_late_charge_interest_by_completed_periods(self) -> None:
+    def test_process_loan_accrues_late_charge_interest_by_completed_periods(
+        self,
+    ) -> None:
         loan = self.make_loan()
         item = self.make_schedule_item(status="overdue")
         charge = self.make_late_charge(schedule_item_id=item.id)
         item.late_charge = charge
 
-        with patch(
-            "app.services.overdue.list_schedule_items_for_loan",
-            return_value=[item],
-        ), patch(
-            "app.services.overdue.list_late_charges_for_loan",
-            return_value=[charge],
+        with (
+            patch(
+                "app.services.overdue.list_schedule_items_for_loan",
+                return_value=[item],
+            ),
+            patch(
+                "app.services.overdue.list_late_charges_for_loan",
+                return_value=[charge],
+            ),
         ):
             result = process_loan_overdue_state(
                 self.db,
@@ -140,7 +152,9 @@ class OverdueServiceTests(unittest.TestCase):
         audit_logs = [call.args[0] for call in self.db.add.call_args_list]
         self.assertIn("interest_accrual", [log.action_type for log in audit_logs])
 
-    def test_process_loan_cures_overdue_status_when_overdue_items_are_fully_settled(self) -> None:
+    def test_process_loan_cures_overdue_status_when_overdue_items_are_fully_settled(
+        self,
+    ) -> None:
         loan = self.make_loan(status="overdue")
         paid_item = self.make_schedule_item(
             principal_paid=Decimal("100.00"),
@@ -153,12 +167,15 @@ class OverdueServiceTests(unittest.TestCase):
             status="pending",
         )
 
-        with patch(
-            "app.services.overdue.list_schedule_items_for_loan",
-            return_value=[paid_item, future_item],
-        ), patch(
-            "app.services.overdue.list_late_charges_for_loan",
-            return_value=[],
+        with (
+            patch(
+                "app.services.overdue.list_schedule_items_for_loan",
+                return_value=[paid_item, future_item],
+            ),
+            patch(
+                "app.services.overdue.list_late_charges_for_loan",
+                return_value=[],
+            ),
         ):
             process_loan_overdue_state(
                 self.db,
@@ -179,12 +196,15 @@ class OverdueServiceTests(unittest.TestCase):
             status="pending",
         )
 
-        with patch(
-            "app.services.overdue.list_schedule_items_for_loan",
-            return_value=[paid_item],
-        ), patch(
-            "app.services.overdue.list_late_charges_for_loan",
-            return_value=[],
+        with (
+            patch(
+                "app.services.overdue.list_schedule_items_for_loan",
+                return_value=[paid_item],
+            ),
+            patch(
+                "app.services.overdue.list_late_charges_for_loan",
+                return_value=[],
+            ),
         ):
             process_loan_overdue_state(
                 self.db,
