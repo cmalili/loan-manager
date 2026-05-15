@@ -96,7 +96,7 @@
 - [x] Add integration tests
 - [ ] Add linting and formatting
 - [x] Add Docker setup
-- [ ] Add deployment configuration
+- [x] Add deployment configuration
 - [x] Add developer setup instructions to README
 - [x] Add API usage examples
 

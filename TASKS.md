@@ -3,7 +3,7 @@
 This file tracks the current actionable tasks for the Loan Manager project.
 
 ## Current Focus
-Continue Phase 10 hardening: deployment configuration, formatting policy, and broader integration coverage.
+Prepare the MVP release candidate and run a clean environment rehearsal.
 
 ## Immediate Tasks
 - [x] Implement user authentication
@@ -30,6 +30,9 @@ Continue Phase 10 hardening: deployment configuration, formatting policy, and br
 - [x] Add PostgreSQL API workflow integration test
 - [x] Add API usage examples
 - [x] Add deployment notes
+- [x] Add backend and frontend Dockerfiles
+- [x] Add first-admin bootstrap script
+- [x] Add MVP release candidate runbook
 
 ## Notes
 - The PostgreSQL database is running locally.
@@ -46,4 +49,4 @@ Continue Phase 10 hardening: deployment configuration, formatting policy, and br
 - The hybrid UI direction is selected and implemented: Branch Desk for core workflows, Ledger Console for reporting density, and Collections Board for overdue work.
 - Borrower edit/deactivation, loan detail/schedule, payment allocation result, overdue queue, and dashboard reporting screens are wired into the frontend.
 - Chrome was updated to 148.0.7778.167 and end-to-end browser QA passed for login, borrower create/edit, loan creation/schedule, payment allocation, dashboard, overdue, and mobile overflow checks.
-- The next major goal is completing Phase 10 deployment configuration, formatting policy, and broader integration coverage.
+- The next major goal is running the clean Compose-based MVP release rehearsal and fixing any packaging issues found there.

@@ -52,6 +52,27 @@ postgresql+psycopg://postgres:postgres@localhost:5433/loan_manager
 If you use your own PostgreSQL service, create a `loan_manager` database and set
 `DATABASE_URL` to that connection string instead.
 
+### Dockerized App Stack
+
+The repository also includes backend and frontend Dockerfiles plus Compose
+services for the full local stack:
+
+```bash
+docker compose build
+docker compose up -d postgres
+docker compose run --rm backend alembic upgrade head
+docker compose run --rm \
+  -e ADMIN_EMAIL=admin@example.com \
+  -e ADMIN_PASSWORD='change-this-password' \
+  -e ADMIN_FULL_NAME='Local Admin' \
+  backend python scripts/create_admin.py
+docker compose up -d backend frontend
+```
+
+The backend and frontend Dockerfiles are intentionally small and commented so
+they can be inspected as learning material. See the MVP release runbook for a
+clean-database rehearsal.
+
 ### Backend
 
 From the backend directory:
@@ -124,3 +145,4 @@ The frontend defaults to `http://localhost:8000/api/v1`. Override it in
 - Implementation plan: [`docs/implementation-plan.md`](/home/cmalili/loan-manager/docs/implementation-plan.md)
 - API examples: [`docs/api-examples.md`](/home/cmalili/loan-manager/docs/api-examples.md)
 - Deployment notes: [`docs/deployment.md`](/home/cmalili/loan-manager/docs/deployment.md)
+- MVP release runbook: [`docs/mvp-release-candidate.md`](/home/cmalili/loan-manager/docs/mvp-release-candidate.md)

@@ -35,6 +35,13 @@ alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
+Create the first admin user after migrations:
+
+```bash
+ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='change-this-password' \
+  python3 scripts/create_admin.py --full-name "Local Admin"
+```
+
 Run tests with:
 
 ```bash
