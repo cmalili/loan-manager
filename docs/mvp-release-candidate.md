@@ -83,6 +83,7 @@ Open:
 
 - Frontend: `http://localhost:3000`
 - Backend health check: `http://localhost:8000/health`
+- Backend readiness check: `http://localhost:8000/ready`
 
 ## MVP Acceptance Checklist
 

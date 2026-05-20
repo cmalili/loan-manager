@@ -3,7 +3,9 @@
 This file tracks the current actionable tasks for the Loan Manager project.
 
 ## Current Focus
-Phase 10 is complete. Run the clean MVP release rehearsal next.
+Phase 10 is complete. The clean MVP release rehearsal has passed. The next
+deployment step is selecting the production host, domain, HTTPS reverse proxy,
+secret handling, backup schedule, and monitoring/logging approach.
 
 ## Immediate Tasks
 - [x] Implement user authentication
@@ -35,6 +37,7 @@ Phase 10 is complete. Run the clean MVP release rehearsal next.
 - [x] Add MVP release candidate runbook
 - [x] Add backend unit coverage for the admin bootstrap script
 - [x] Add backend and frontend linting/formatting checks
+- [x] Run clean Compose-based MVP release rehearsal
 
 ## Notes
 - The PostgreSQL database is running locally.
@@ -52,4 +55,6 @@ Phase 10 is complete. Run the clean MVP release rehearsal next.
 - Borrower edit/deactivation, loan detail/schedule, payment allocation result, overdue queue, and dashboard reporting screens are wired into the frontend.
 - Chrome was updated to 148.0.7778.167 and end-to-end browser QA passed for login, borrower create/edit, loan creation/schedule, payment allocation, dashboard, overdue, and mobile overflow checks.
 - Phase 10 quality, deployment, and documentation work is complete.
-- The next major goal is running the clean Compose-based MVP release rehearsal and fixing any packaging issues found there.
+- A clean Compose-based MVP release rehearsal has passed: images built, Alembic migrations applied, first admin bootstrap succeeded, backend health/readiness responded, frontend login responded, and admin login succeeded.
+- PostgreSQL integration workflow testing has passed against a disposable database.
+- The frontend has been upgraded to Next.js 15.5.18 with audited production dependencies.

@@ -65,6 +65,7 @@ coverage/
 *.db
 postgres-data/
 pgdata/
+infra/production.env
 
 # Docker overrides
 docker-compose.override.yml
