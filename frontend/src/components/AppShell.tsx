@@ -2,16 +2,19 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
-  Bell,
   CalendarDays,
+  ChevronRight,
+  Landmark,
   LayoutDashboard,
   LogOut,
+  Menu,
   Receipt,
-  Search,
-  Users
+  Users,
+  X
 } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
@@ -29,6 +32,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, logout } = useAuth();
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const activeItem = navigation.find((item) => item.href === pathname) ?? navigation[0];
+
+  useEffect(() => {
+    setIsMenuOpen(false);
+  }, [pathname]);
 
   function handleLogout() {
     logout();
@@ -36,18 +45,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
+    <div className={isMenuOpen ? "app-shell menu-open" : "app-shell"}>
+      <button
+        aria-label="Close navigation"
+        className="sidebar-scrim"
+        onClick={() => setIsMenuOpen(false)}
+        type="button"
+      />
+      <aside className="sidebar" aria-label="Application navigation">
         <div className="brand-block">
           <div className="brand-mark" aria-hidden="true">
-            LM
+            <Landmark size={20} strokeWidth={2.2} />
           </div>
           <div>
             <p className="brand-title">Loan Manager</p>
             <p className="brand-subtitle">Internal operations</p>
           </div>
+          <button
+            aria-label="Close navigation"
+            className="sidebar-close"
+            onClick={() => setIsMenuOpen(false)}
+            type="button"
+          >
+            <X size={19} />
+          </button>
         </div>
 
+        <p className="nav-label">Workspace</p>
         <nav className="sidebar-nav" aria-label="Primary">
           {navigation.map((item) => {
             const Icon = item.icon;
@@ -61,6 +85,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 <Icon aria-hidden="true" size={18} />
                 <span>{item.label}</span>
+                <ChevronRight className="nav-chevron" aria-hidden="true" size={15} />
               </Link>
             );
           })}
@@ -85,24 +110,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <main className="main-surface">
         <header className="topbar" aria-label="Workspace controls">
-          <label className="global-search">
-            <Search aria-hidden="true" size={16} />
-            <span className="sr-only">Search</span>
-            <input placeholder="Search borrowers, loans, receipts" />
-          </label>
+          <div className="workspace-title">
+            <button
+              aria-expanded={isMenuOpen}
+              aria-label="Open navigation"
+              className="menu-button"
+              onClick={() => setIsMenuOpen(true)}
+              type="button"
+            >
+              <Menu aria-hidden="true" size={20} />
+            </button>
+            <div>
+              <span>Workspace</span>
+              <strong>{activeItem.label}</strong>
+            </div>
+          </div>
 
           <div className="topbar-meta">
             <div className="business-date">
               <CalendarDays aria-hidden="true" size={16} />
               <span>{formatDate(todayIsoDate())}</span>
             </div>
-            <button
-              className="topbar-icon-button"
-              aria-label="Notifications"
-              type="button"
-            >
-              <Bell aria-hidden="true" size={17} />
-            </button>
           </div>
         </header>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, RotateCw, Save, UserX } from "lucide-react";
+import { ChevronRight, Plus, RotateCw, Save, UserX, X } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { EmptyState } from "@/components/EmptyState";
@@ -36,6 +36,7 @@ function BorrowersContent() {
   const [isSaving, setIsSaving] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isDeactivating, setIsDeactivating] = useState(false);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -86,6 +87,7 @@ function BorrowersContent() {
       });
       formElement.reset();
       setBorrowers((current) => [borrower, ...current]);
+      setIsCreateOpen(false);
       setSuccess(`Borrower created: ${borrower.full_name}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Borrower creation failed");
@@ -165,105 +167,83 @@ function BorrowersContent() {
   return (
     <div className="page-stack">
       <PageHeader
-        eyebrow={user?.role === "admin" ? "Admin" : "Staff"}
+        eyebrow="Workspace"
         title="Borrowers"
+        description="Create, review, and maintain borrower records and loan history."
         actions={
-          <button className="secondary-button" onClick={refreshBorrowers} type="button">
-            <RotateCw aria-hidden="true" size={16} />
-            Refresh
-          </button>
+          <>
+            <button
+              aria-label="Refresh borrowers"
+              className="secondary-button icon-only-button"
+              onClick={refreshBorrowers}
+              title="Refresh borrowers"
+              type="button"
+            >
+              <RotateCw aria-hidden="true" size={15} />
+            </button>
+            <button
+              className="primary-button"
+              onClick={() => setIsCreateOpen(true)}
+              type="button"
+            >
+              <Plus aria-hidden="true" size={15} />
+              New borrower
+            </button>
+          </>
         }
       />
 
       {error ? <Notice tone="error">{error}</Notice> : null}
       {success ? <Notice tone="success">{success}</Notice> : null}
 
-      <section className="two-column-layout">
-        <form className="panel form-panel" onSubmit={handleCreateBorrower}>
-          <div className="section-heading">
-            <h2>New Borrower</h2>
-            <p>Admin users can create borrower records.</p>
+      <section
+        className={`workspace-frame borrower-workspace ${isCreateOpen ? "has-inspector" : ""}`}
+      >
+        <aside className="workspace-list-pane">
+          <div className="pane-heading">
+            <div>
+              <span>Directory</span>
+              <strong>All borrowers</strong>
+            </div>
+            <span className="count-badge">{isLoading ? "..." : borrowers.length}</span>
           </div>
-
-          <label>
-            <span>Full name</span>
-            <input name="full_name" required />
-          </label>
-
-          <label>
-            <span>Phone number</span>
-            <input name="phone_number" />
-          </label>
-
-          <label>
-            <span>External ID</span>
-            <input name="external_id_number" />
-          </label>
-
-          <label>
-            <span>Address</span>
-            <input name="address" />
-          </label>
-
-          <label>
-            <span>Notes</span>
-            <textarea name="notes" rows={3} />
-          </label>
-
-          <button className="primary-button" disabled={isSaving} type="submit">
-            <Plus aria-hidden="true" size={16} />
-            {isSaving ? "Creating" : "Create borrower"}
-          </button>
-        </form>
-
-        <section className="panel">
-          <div className="section-heading">
-            <h2>Borrower List</h2>
-            <p>{isLoading ? "Loading records" : `${borrowers.length} records`}</p>
-          </div>
-
           {borrowers.length === 0 && !isLoading ? (
             <EmptyState message="No borrowers found." />
           ) : (
-            <div className="table-wrap compact-table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Phone</th>
-                    <th>Status</th>
-                    <th>Created</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {borrowers.map((borrower) => (
-                    <tr
-                      className={
-                        borrower.id === selectedBorrowerId ? "selected-row" : undefined
-                      }
-                      key={borrower.id}
-                      onClick={() => void handleSelectBorrower(borrower.id)}
-                    >
-                      <td>{borrower.full_name}</td>
-                      <td>{borrower.phone_number ?? "Not set"}</td>
-                      <td>
-                        <StatusBadge status={borrower.status} />
-                      </td>
-                      <td>{formatDate(borrower.created_at.slice(0, 10))}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="entity-list">
+              {borrowers.map((borrower) => (
+                <button
+                  className={
+                    borrower.id === selectedBorrowerId
+                      ? "entity-list-item is-selected"
+                      : "entity-list-item"
+                  }
+                  key={borrower.id}
+                  onClick={() => void handleSelectBorrower(borrower.id)}
+                  type="button"
+                >
+                  <span className="entity-avatar" aria-hidden="true">
+                    {borrower.full_name.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="entity-list-copy">
+                    <strong>{borrower.full_name}</strong>
+                    <span>{borrower.phone_number ?? "No phone number"}</span>
+                  </span>
+                  <StatusBadge status={borrower.status} />
+                  <ChevronRight className="entity-chevron" size={14} />
+                </button>
+              ))}
             </div>
           )}
-        </section>
-      </section>
+        </aside>
 
-      <section className="borrower-desk">
-        <section className="panel borrower-profile-panel">
+        <section className="workspace-document borrower-profile-panel">
           <div className="section-heading">
-            <h2>Borrower Profile</h2>
-            <p>{selectedBorrower?.full_name ?? "Select a borrower"}</p>
+            <div>
+              <p className="pane-kicker">Borrower record</p>
+              <h2>{selectedBorrower?.full_name ?? "No borrower selected"}</h2>
+            </div>
+            {selectedBorrower ? <StatusBadge status={selectedBorrower.status} /> : null}
           </div>
 
           {!selectedBorrower ? (
@@ -361,47 +341,91 @@ function BorrowersContent() {
               </form>
             </>
           )}
-        </section>
-
-        <section className="panel">
-          <div className="section-heading">
-            <h2>Loan History</h2>
-            <p>{selectedBorrower?.full_name ?? "Select a borrower"}</p>
-          </div>
-
-          {!selectedBorrower ? (
-            <EmptyState message="Choose a borrower to view loan history." />
-          ) : selectedLoans.length === 0 ? (
-            <EmptyState message="No loans found for this borrower." />
-          ) : (
-            <div className="table-wrap compact-table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Start</th>
-                    <th>Principal</th>
-                    <th>Frequency</th>
-                    <th>Status</th>
-                    <th>End</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selectedLoans.map((loan) => (
-                    <tr key={loan.id}>
-                      <td>{formatDate(loan.start_date)}</td>
-                      <td>{formatMoney(loan.principal_amount)}</td>
-                      <td>{loan.repayment_frequency}</td>
-                      <td>
-                        <StatusBadge status={loan.status} />
-                      </td>
-                      <td>{formatDate(loan.end_date)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className="document-section">
+            <div className="document-section-heading">
+              <h3>Loan history</h3>
+              <span>{selectedLoans.length} records</span>
             </div>
-          )}
+
+            {!selectedBorrower ? (
+              <EmptyState message="Choose a borrower to view loan history." />
+            ) : selectedLoans.length === 0 ? (
+              <EmptyState message="No loans found for this borrower." />
+            ) : (
+              <div className="table-wrap compact-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Start</th>
+                      <th>Principal</th>
+                      <th>Frequency</th>
+                      <th>Status</th>
+                      <th>End</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selectedLoans.map((loan) => (
+                      <tr key={loan.id}>
+                        <td>{formatDate(loan.start_date)}</td>
+                        <td>{formatMoney(loan.principal_amount)}</td>
+                        <td>{loan.repayment_frequency}</td>
+                        <td>
+                          <StatusBadge status={loan.status} />
+                        </td>
+                        <td>{formatDate(loan.end_date)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </section>
+
+        {isCreateOpen ? (
+          <aside className="workspace-inspector">
+            <div className="inspector-heading">
+              <div>
+                <span>New record</span>
+                <h2>Create borrower</h2>
+              </div>
+              <button
+                aria-label="Close new borrower form"
+                className="subtle-icon-button"
+                onClick={() => setIsCreateOpen(false)}
+                type="button"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form className="form-panel" onSubmit={handleCreateBorrower}>
+              <label>
+                <span>Full name</span>
+                <input name="full_name" required />
+              </label>
+              <label>
+                <span>Phone number</span>
+                <input name="phone_number" />
+              </label>
+              <label>
+                <span>External ID</span>
+                <input name="external_id_number" />
+              </label>
+              <label>
+                <span>Address</span>
+                <input name="address" />
+              </label>
+              <label>
+                <span>Notes</span>
+                <textarea name="notes" rows={3} />
+              </label>
+              <button className="primary-button" disabled={isSaving} type="submit">
+                <Plus aria-hidden="true" size={15} />
+                {isSaving ? "Creating" : "Create borrower"}
+              </button>
+            </form>
+          </aside>
+        ) : null}
       </section>
     </div>
   );

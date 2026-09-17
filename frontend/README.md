@@ -9,7 +9,7 @@ Next.js frontend for the internal Loan Manager system.
 - `src/lib/` contains API client, types, and formatting helpers.
 - `src/styles/` contains global application styling.
 - `public/` contains static assets.
-- `tests/` is reserved for frontend tests.
+- `tests/` contains dashboard calculation tests.
 
 ## Local Setup
 
@@ -39,3 +39,22 @@ npm run format:check
 npm run typecheck
 npm run build
 ```
+
+## Dashboard charts
+
+The dashboard uses the existing reporting API for portfolio counts and balances.
+Payment charts cover the last seven calendar days within the latest 100 recorded
+payments. A coverage notice appears when the summary reports more payments than
+are available in that sample. Methods beyond the four largest are grouped into
+“Other methods” when needed, preserving the shown total. All monetary aggregation
+uses integer cents; floating-point values are used only for visual proportions.
+
+Run the chart calculation tests with Node.js 22.6 or later:
+
+```bash
+npm test
+```
+
+The UI shares panel spacing, corner radii, headings, form controls, and status
+colors through `src/styles/globals.css`. Chart colors are defined alongside those
+tokens. Daily chart values are also available in an expandable table.

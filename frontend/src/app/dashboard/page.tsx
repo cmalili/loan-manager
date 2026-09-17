@@ -1,19 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { AlertTriangle, Banknote, CheckCircle2, Receipt } from "lucide-react";
-
-import { ProtectedPage } from "@/components/ProtectedPage";
-import { PageHeader } from "@/components/PageHeader";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Banknote,
+  CheckCircle2,
+  Receipt,
+  RotateCw
+} from "lucide-react";
+import { useAuth } from "@/components/AuthProvider";
+import { DashboardCharts } from "@/components/DashboardCharts";
 import { EmptyState } from "@/components/EmptyState";
 import { Notice } from "@/components/Notice";
+import { PageHeader } from "@/components/PageHeader";
+import { ProtectedPage } from "@/components/ProtectedPage";
 import { StatusBadge } from "@/components/StatusBadge";
 import { getDashboardSummary, listRecentPayments } from "@/lib/api";
 import { formatDate, formatMoney, todayIsoDate } from "@/lib/format";
 import type { DashboardSummary, Payment } from "@/lib/types";
-import { useAuth } from "@/components/AuthProvider";
-
-const metricIcons = [Banknote, AlertTriangle, Receipt, CheckCircle2];
 
 export default function DashboardPage() {
   return (
@@ -25,151 +31,174 @@ export default function DashboardPage() {
 
 function DashboardContent() {
   const { token } = useAuth();
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [recentPayments, setRecentPayments] = useState<Payment[]>([]);
+  const [data, setData] = useState<{
+    summary: DashboardSummary;
+    payments: Payment[];
+    asOfDate: string;
+  } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!token) {
-      return;
+  const refresh = useCallback(async () => {
+    if (!token) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const asOfDate = todayIsoDate();
+      const [summary, payments] = await Promise.all([
+        getDashboardSummary(token, asOfDate),
+        listRecentPayments(token, 100)
+      ]);
+      setData({ summary, payments, asOfDate });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Dashboard load failed");
+    } finally {
+      setIsLoading(false);
     }
-    const authToken = token;
-
-    async function loadDashboard() {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const asOfDate = todayIsoDate();
-        const [summaryResult, recentResult] = await Promise.all([
-          getDashboardSummary(authToken, asOfDate),
-          listRecentPayments(authToken, 8)
-        ]);
-        setSummary(summaryResult);
-        setRecentPayments(recentResult);
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "Dashboard load failed");
-      } finally {
-        setIsLoading(false);
-      }
-    }
-
-    void loadDashboard();
   }, [token]);
 
-  const metrics = [
-    {
-      label: "Outstanding",
-      value: formatMoney(summary?.total_outstanding_balance),
-      detail: `${summary?.active_loan_count ?? 0} active loans`
-    },
-    {
-      label: "Overdue",
-      value: formatMoney(summary?.total_overdue_balance),
-      detail: `${summary?.overdue_loan_count ?? 0} overdue loans`
-    },
-    {
-      label: "Recent payments",
-      value: formatMoney(summary?.recent_payment_total),
-      detail: `${summary?.recent_payment_count ?? 0} recorded recently`
-    },
-    {
-      label: "Closed loans",
-      value: String(summary?.closed_loan_count ?? 0),
-      detail: "Fully settled"
-    }
-  ];
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const metrics = data
+    ? [
+        {
+          label: "Outstanding balance",
+          value: formatMoney(data.summary.total_outstanding_balance),
+          detail: "Across active and overdue loans",
+          icon: Banknote
+        },
+        {
+          label: "Overdue balance",
+          value: formatMoney(data.summary.total_overdue_balance),
+          detail: `${data.summary.overdue_loan_count} loans requiring attention`,
+          icon: AlertTriangle
+        },
+        {
+          label: "Payments received",
+          value: formatMoney(data.summary.recent_payment_total),
+          detail: `${data.summary.recent_payment_count} payments · last 7 days`,
+          icon: Receipt
+        },
+        {
+          label: "Closed loans",
+          value: String(data.summary.closed_loan_count),
+          detail: "Fully settled loans",
+          icon: CheckCircle2
+        }
+      ]
+    : [];
 
   return (
     <div className="page-stack">
-      <PageHeader eyebrow="Operations ledger" title="Dashboard" />
-
-      {error ? <Notice tone="error">{error}</Notice> : null}
-
-      <section
-        className="metric-grid ledger-metric-grid"
-        aria-label="Dashboard metrics"
-      >
-        {metrics.map((metric, index) => {
-          const Icon = metricIcons[index];
-          return (
-            <article className="metric-card" key={metric.label}>
-              <div className="metric-icon">
-                <Icon aria-hidden="true" size={20} />
-              </div>
-              <div>
-                <p>{metric.label}</p>
-                <strong>{isLoading ? "..." : metric.value}</strong>
-                <span>{metric.detail}</span>
-              </div>
-            </article>
-          );
-        })}
-      </section>
-
-      <section className="dashboard-workspace">
-        <section className="panel ledger-panel">
-          <div className="section-heading">
-            <div>
-              <h2>Recent Payments</h2>
-              <p>Latest recorded repayment activity</p>
-            </div>
-            <span className="table-density-pill">Ledger view</span>
-          </div>
-
-          {recentPayments.length === 0 && !isLoading ? (
-            <EmptyState message="No payments have been recorded yet." />
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Payment date</th>
-                    <th>Amount</th>
-                    <th>Method</th>
-                    <th>Status</th>
-                    <th>Reference</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentPayments.map((payment) => (
-                    <tr key={payment.id}>
-                      <td>{formatDate(payment.payment_date)}</td>
-                      <td>{formatMoney(payment.amount)}</td>
-                      <td>{payment.payment_method ?? "Not set"}</td>
-                      <td>
-                        <StatusBadge status={payment.status} />
-                      </td>
-                      <td>{payment.reference_code ?? payment.id.slice(0, 8)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+      <PageHeader
+        eyebrow="Workspace"
+        title="Dashboard"
+        description="Your portfolio, repayments, and collections at a glance."
+        actions={
+          <button
+            className="secondary-button"
+            disabled={isLoading}
+            onClick={() => void refresh()}
+            type="button"
+          >
+            <RotateCw size={16} aria-hidden="true" />
+            {isLoading ? "Refreshing…" : "Refresh"}
+          </button>
+        }
+      />
+      {error ? (
+        <Notice tone="error">
+          {error}
+          {data ? " Showing the last loaded data." : " Use Refresh to try again."}
+        </Notice>
+      ) : null}
+      {!data && isLoading ? (
+        <section className="panel dashboard-loading" role="status">
+          <div className="spinner" />
+          <p>Loading your portfolio…</p>
         </section>
-
-        <aside className="panel exposure-panel">
-          <div className="section-heading">
-            <h2>Collections Exposure</h2>
-            <p>Current overdue position</p>
-          </div>
-          <div className="exposure-stack">
-            <div>
-              <span>Total overdue</span>
-              <strong>{formatMoney(summary?.total_overdue_balance)}</strong>
+      ) : null}
+      {data ? (
+        <>
+          <section
+            className="metric-grid"
+            aria-label="Portfolio summary"
+            aria-busy={isLoading}
+          >
+            {metrics.map((metric) => (
+              <article className="metric-card" key={metric.label}>
+                <div className="metric-icon">
+                  <metric.icon size={18} aria-hidden="true" />
+                </div>
+                <div>
+                  <p>{metric.label}</p>
+                  <strong>{metric.value}</strong>
+                  <span>{metric.detail}</span>
+                </div>
+              </article>
+            ))}
+          </section>
+          <DashboardCharts
+            summary={data.summary}
+            payments={data.payments}
+            asOfDate={data.asOfDate}
+          />
+          <section className="panel ledger-panel">
+            <div className="section-heading">
+              <div>
+                <h2>Recent payments</h2>
+                <p>
+                  Latest 8 recorded payments · portfolio as of{" "}
+                  {formatDate(data.asOfDate)}
+                </p>
+              </div>
+              <Link className="text-link" href="/payments">
+                Record a payment <ArrowUpRight size={15} aria-hidden="true" />
+              </Link>
             </div>
-            <div>
-              <span>Overdue loans</span>
-              <strong>{summary?.overdue_loan_count ?? 0}</strong>
-            </div>
-            <div>
-              <span>Active portfolio</span>
-              <strong>{summary?.active_loan_count ?? 0}</strong>
-            </div>
-          </div>
-        </aside>
-      </section>
+            {data.payments.length === 0 ? (
+              <EmptyState message="No payments have been recorded yet." />
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Payment date</th>
+                      <th>Amount</th>
+                      <th>Method</th>
+                      <th>Status</th>
+                      <th>Reference</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.payments.slice(0, 8).map((payment) => (
+                      <tr key={payment.id}>
+                        <td>{formatDate(payment.payment_date)}</td>
+                        <td>{formatMoney(payment.amount)}</td>
+                        <td>{payment.payment_method ?? "Not specified"}</td>
+                        <td>
+                          <StatusBadge status={payment.status} />
+                        </td>
+                        <td>{payment.reference_code ?? payment.id.slice(0, 8)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+          <Link className="collections-link" href="/overdue">
+            <AlertTriangle size={17} aria-hidden="true" />
+            <span>
+              <strong>{data.summary.overdue_loan_count} overdue loans</strong> · Review
+              balances and prioritize collections
+            </span>
+            <ArrowUpRight size={17} aria-hidden="true" />
+          </Link>
+        </>
+      ) : null}
     </div>
   );
 }

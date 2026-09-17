@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { Banknote, CalendarDays } from "lucide-react";
+import { Banknote, CalendarDays, Plus, X } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { EmptyState } from "@/components/EmptyState";
@@ -36,6 +36,7 @@ function LoansContent() {
   const [isLoading, setIsLoading] = useState(true);
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -136,6 +137,7 @@ function LoansContent() {
         notes: emptyToNull(form.get("notes"))
       });
       setSuccess("Loan created");
+      setIsCreateOpen(false);
       if (loan.borrower_id === selectedBorrowerId) {
         setBorrowerLoans((current) => [loan, ...current]);
         setSelectedLoanId(loan.id);
@@ -150,103 +152,56 @@ function LoansContent() {
 
   return (
     <div className="page-stack">
-      <PageHeader eyebrow="Origination" title="Loans" />
+      <PageHeader
+        eyebrow="Workspace"
+        title="Loans"
+        description="Create loans and review their terms and repayment schedules."
+        actions={
+          <button
+            className="primary-button"
+            onClick={() => setIsCreateOpen(true)}
+            type="button"
+          >
+            <Plus size={15} />
+            New loan
+          </button>
+        }
+      />
 
       {error ? <Notice tone="error">{error}</Notice> : null}
       {success ? <Notice tone="success">{success}</Notice> : null}
 
-      <section className="two-column-layout">
-        <form className="panel form-panel" onSubmit={handleCreateLoan}>
-          <div className="section-heading">
-            <h2>Create Loan</h2>
-            <p>Standard rates are applied by repayment frequency.</p>
+      <section
+        className={`workspace-frame loan-workspace ${isCreateOpen ? "has-inspector" : ""}`}
+      >
+        <aside className="workspace-list-pane">
+          <div className="pane-heading">
+            <div>
+              <span>Portfolio</span>
+              <strong>Borrower loans</strong>
+            </div>
+            <span className="count-badge">{borrowerLoans.length}</span>
           </div>
-
-          <label>
-            <span>Borrower</span>
-            <select
-              name="borrower_id"
-              onChange={(event) => void handleBorrowerChange(event.target.value)}
-              required
-              value={selectedBorrowerId}
-            >
-              <option value="">Select borrower</option>
-              {borrowers.map((borrower) => (
-                <option key={borrower.id} value={borrower.id}>
-                  {borrower.full_name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            <span>Principal amount</span>
-            <input
-              inputMode="decimal"
-              min="0.01"
-              name="principal_amount"
-              required
-              step="0.01"
-              type="number"
-            />
-          </label>
-
-          <div className="field-grid">
+          <div className="pane-filter">
             <label>
-              <span>Frequency</span>
-              <select name="repayment_frequency" required>
-                <option value="weekly">Weekly, 8%</option>
-                <option value="monthly">Monthly, 30%</option>
-              </select>
-            </label>
-
-            <label>
-              <span>Term length</span>
-              <input min="1" name="term_length" required type="number" />
-            </label>
-          </div>
-
-          <div className="field-grid">
-            <label>
-              <span>Start date</span>
-              <input
-                defaultValue={todayIsoDate()}
-                name="start_date"
-                required
-                type="date"
-              />
-            </label>
-
-            <label>
-              <span>Status</span>
-              <select name="status" required>
-                <option value="draft">Draft</option>
-                <option value="active">Active</option>
+              <span>Borrower</span>
+              <select
+                onChange={(event) => void handleBorrowerChange(event.target.value)}
+                value={selectedBorrowerId}
+              >
+                <option value="">Select borrower</option>
+                {borrowers.map((borrower) => (
+                  <option key={borrower.id} value={borrower.id}>
+                    {borrower.full_name}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
-
-          <label>
-            <span>Notes</span>
-            <textarea name="notes" rows={3} />
-          </label>
-
-          <button className="primary-button" disabled={isSaving} type="submit">
-            <Banknote aria-hidden="true" size={16} />
-            {isSaving ? "Creating" : "Create loan"}
-          </button>
-        </form>
-
-        <section className="panel">
-          <div className="section-heading">
-            <h2>Borrower Loans</h2>
-            <p>{isLoading ? "Loading borrowers" : "Selected borrower history"}</p>
-          </div>
-
           {borrowerLoans.length === 0 ? (
-            <EmptyState message="No loans to show for the selected borrower." />
+            <EmptyState message="No loans for this borrower." />
           ) : (
-            <div className="record-list">
+            <div className="record-list loan-queue">
               {borrowerLoans.map((loan) => (
                 <button
                   className={
@@ -259,12 +214,12 @@ function LoansContent() {
                   type="button"
                 >
                   <div className="record-icon">
-                    <CalendarDays aria-hidden="true" size={18} />
+                    <CalendarDays size={16} />
                   </div>
                   <div>
                     <strong>{formatMoney(loan.principal_amount)}</strong>
                     <span>
-                      {formatDate(loan.start_date)} to {formatDate(loan.end_date)}
+                      {formatDate(loan.start_date)} · {loan.repayment_frequency}
                     </span>
                   </div>
                   <StatusBadge status={loan.status} />
@@ -272,14 +227,19 @@ function LoansContent() {
               ))}
             </div>
           )}
-        </section>
-      </section>
+        </aside>
 
-      <section className="loan-detail-desk">
-        <section className="panel">
+        <section className="workspace-document loan-document">
           <div className="section-heading">
-            <h2>Loan Detail</h2>
-            <p>{selectedLoan ? "Selected borrower loan" : "No loan selected"}</p>
+            <div>
+              <p className="pane-kicker">Loan workspace</p>
+              <h2>
+                {selectedLoan
+                  ? formatMoney(selectedLoan.principal_amount)
+                  : "No loan selected"}
+              </h2>
+            </div>
+            {selectedLoan ? <StatusBadge status={selectedLoan.status} /> : null}
           </div>
 
           {!selectedLoan ? (
@@ -312,53 +272,139 @@ function LoansContent() {
               </div>
             </div>
           )}
-        </section>
-
-        <section className="panel">
-          <div className="section-heading">
-            <h2>Repayment Schedule</h2>
-            <p>
-              {isScheduleLoading
-                ? "Loading schedule"
-                : `${scheduleItems.length} installments`}
-            </p>
-          </div>
-
-          {scheduleItems.length === 0 && !isScheduleLoading ? (
-            <EmptyState message="No schedule rows returned for the selected loan." />
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>No.</th>
-                    <th>Due date</th>
-                    <th>Principal due</th>
-                    <th>Interest due</th>
-                    <th>Principal paid</th>
-                    <th>Interest paid</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {scheduleItems.map((item) => (
-                    <tr key={item.id}>
-                      <td>{item.installment_number}</td>
-                      <td>{formatDate(item.due_date)}</td>
-                      <td>{formatMoney(item.principal_due)}</td>
-                      <td>{formatMoney(item.interest_due)}</td>
-                      <td>{formatMoney(item.principal_paid)}</td>
-                      <td>{formatMoney(item.interest_paid)}</td>
-                      <td>
-                        <StatusBadge status={item.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className="document-section">
+            <div className="document-section-heading">
+              <h3>Repayment schedule</h3>
+              <span>
+                {isScheduleLoading
+                  ? "Loading schedule"
+                  : `${scheduleItems.length} installments`}
+              </span>
             </div>
-          )}
+
+            {scheduleItems.length === 0 && !isScheduleLoading ? (
+              <EmptyState message="No schedule rows returned for the selected loan." />
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>No.</th>
+                      <th>Due date</th>
+                      <th>Principal due</th>
+                      <th>Interest due</th>
+                      <th>Principal paid</th>
+                      <th>Interest paid</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {scheduleItems.map((item) => (
+                      <tr key={item.id}>
+                        <td>{item.installment_number}</td>
+                        <td>{formatDate(item.due_date)}</td>
+                        <td>{formatMoney(item.principal_due)}</td>
+                        <td>{formatMoney(item.interest_due)}</td>
+                        <td>{formatMoney(item.principal_paid)}</td>
+                        <td>{formatMoney(item.interest_paid)}</td>
+                        <td>
+                          <StatusBadge status={item.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </section>
+
+        {isCreateOpen ? (
+          <aside className="workspace-inspector">
+            <div className="inspector-heading">
+              <div>
+                <span>Origination</span>
+                <h2>Create loan</h2>
+              </div>
+              <button
+                className="subtle-icon-button"
+                onClick={() => setIsCreateOpen(false)}
+                type="button"
+                aria-label="Close loan form"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form className="form-panel" onSubmit={handleCreateLoan}>
+              <label>
+                <span>Borrower</span>
+                <select
+                  name="borrower_id"
+                  onChange={(event) => void handleBorrowerChange(event.target.value)}
+                  required
+                  value={selectedBorrowerId}
+                >
+                  <option value="">Select borrower</option>
+                  {borrowers.map((borrower) => (
+                    <option key={borrower.id} value={borrower.id}>
+                      {borrower.full_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span>Principal amount</span>
+                <input
+                  inputMode="decimal"
+                  min="0.01"
+                  name="principal_amount"
+                  required
+                  step="0.01"
+                  type="number"
+                />
+              </label>
+              <div className="field-grid">
+                <label>
+                  <span>Frequency</span>
+                  <select name="repayment_frequency" required>
+                    <option value="weekly">Weekly, 8%</option>
+                    <option value="monthly">Monthly, 30%</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Term</span>
+                  <input min="1" name="term_length" required type="number" />
+                </label>
+              </div>
+              <div className="field-grid">
+                <label>
+                  <span>Start date</span>
+                  <input
+                    defaultValue={todayIsoDate()}
+                    name="start_date"
+                    required
+                    type="date"
+                  />
+                </label>
+                <label>
+                  <span>Status</span>
+                  <select name="status" required>
+                    <option value="draft">Draft</option>
+                    <option value="active">Active</option>
+                  </select>
+                </label>
+              </div>
+              <label>
+                <span>Notes</span>
+                <textarea name="notes" rows={3} />
+              </label>
+              <button className="primary-button" disabled={isSaving} type="submit">
+                <Banknote size={15} />
+                {isSaving ? "Creating" : "Create loan"}
+              </button>
+            </form>
+          </aside>
+        ) : null}
       </section>
     </div>
   );

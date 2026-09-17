@@ -1,14 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  CalendarClock,
-  ClipboardList,
-  Mail,
-  Phone,
-  RotateCw
-} from "lucide-react";
+import { AlertTriangle, CalendarClock, ClipboardList, RotateCw } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { EmptyState } from "@/components/EmptyState";
@@ -74,8 +67,9 @@ function OverdueContent() {
   return (
     <div className="page-stack">
       <PageHeader
-        eyebrow="Collections"
-        title="Overdue Loans"
+        eyebrow="Workspace"
+        title="Overdue loans"
+        description="Prioritize delinquent accounts and review balances as of a selected date."
         actions={
           <div className="toolbar">
             <input
@@ -118,7 +112,7 @@ function OverdueContent() {
                 <CalendarClock aria-hidden="true" size={20} />
               </div>
               <div>
-                <p>Selected days</p>
+                <p>Days overdue</p>
                 <strong>{selectedLoan?.days_overdue ?? 0}</strong>
                 <span>Days overdue</span>
               </div>
@@ -128,9 +122,9 @@ function OverdueContent() {
                 <ClipboardList aria-hidden="true" size={20} />
               </div>
               <div>
-                <p>Selected total</p>
+                <p>Selected balance</p>
                 <strong>{formatMoney(selectedLoan?.total_overdue_balance)}</strong>
-                <span>Backend overdue balance</span>
+                <span>Total amount overdue</span>
               </div>
             </article>
           </section>
@@ -138,7 +132,7 @@ function OverdueContent() {
           <section className="overdue-workspace" aria-label="Collections workspace">
             <div className="panel overdue-queue-panel">
               <div className="section-heading">
-                <h2>Collections Queue</h2>
+                <h2>Collections queue</h2>
                 <p>Select a loan to review the read-only overdue position.</p>
               </div>
 
@@ -181,7 +175,7 @@ function OverdueContent() {
 
             <div className="panel overdue-detail-panel">
               <div className="section-heading">
-                <h2>Selected Loan</h2>
+                <h2>Selected loan</h2>
                 <p>
                   {selectedLoan
                     ? "Read-only overdue balance summary"
@@ -223,40 +217,6 @@ function OverdueContent() {
                       <dd>{formatMoney(selectedLoan.total_overdue_balance)}</dd>
                     </div>
                   </dl>
-
-                  <div
-                    className="overdue-next-actions"
-                    aria-label="Next action controls"
-                  >
-                    <button
-                      className="secondary-button overdue-action-button"
-                      type="button"
-                    >
-                      <Phone aria-hidden="true" size={16} />
-                      Log call
-                    </button>
-                    <button
-                      className="secondary-button overdue-action-button"
-                      type="button"
-                    >
-                      <Mail aria-hidden="true" size={16} />
-                      Send reminder
-                    </button>
-                    <button
-                      className="secondary-button overdue-action-button"
-                      type="button"
-                    >
-                      <CalendarClock aria-hidden="true" size={16} />
-                      Schedule follow-up
-                    </button>
-                    <button
-                      className="secondary-button overdue-action-button"
-                      type="button"
-                    >
-                      <ClipboardList aria-hidden="true" size={16} />
-                      Add note
-                    </button>
-                  </div>
                 </>
               ) : (
                 <EmptyState message="Select an overdue loan to view details." />

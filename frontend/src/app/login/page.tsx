@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { LockKeyhole, Mail } from "lucide-react";
+import { Landmark, LockKeyhole, Mail } from "lucide-react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { Notice } from "@/components/Notice";
@@ -39,14 +39,12 @@ export default function LoginPage() {
   return (
     <main className="login-screen">
       <section className="login-panel" aria-labelledby="login-title">
-        <div className="login-brand">
-          <div className="brand-mark large" aria-hidden="true">
-            LM
-          </div>
-          <div>
-            <p className="eyebrow">Internal tool</p>
-            <h1 id="login-title">Loan Manager</h1>
-          </div>
+        <div className="brand-mark large login-mark" aria-hidden="true">
+          <Landmark size={24} strokeWidth={1.8} />
+        </div>
+        <div className="login-form-heading">
+          <h1 id="login-title">Welcome to Loan Manager</h1>
+          <p>Sign in to continue to your workspace.</p>
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>
@@ -83,9 +81,10 @@ export default function LoginPage() {
           {error ? <Notice tone="error">{error}</Notice> : null}
 
           <button className="primary-button" disabled={isSubmitting} type="submit">
-            {isSubmitting ? "Signing in" : "Sign in"}
+            {isSubmitting ? "Signing in..." : "Sign in"}
           </button>
         </form>
+        <p className="login-support">Internal staff access</p>
       </section>
     </main>
   );
