@@ -18,6 +18,7 @@ from app.models.repayment_schedule_item import RepaymentScheduleItem
 from app.models.user import User
 from app.schemas.payment import PaymentCreate
 from app.services.audit import record_audit_log, snapshot_model
+from app.services.financial_lock import lock_borrowers
 from app.services.money import ZERO, quantize_money
 from app.services.overdue import process_loan_overdue_state
 
@@ -40,6 +41,11 @@ class PaymentRecorderNotFoundError(LookupError):
 
 class BackdatedPaymentNotAllowedError(ValueError):
     """Raised when a non-admin user attempts to record a backdated payment."""
+
+
+def get_payment_context() -> dict[str, date]:
+    """Expose the same business date used to validate and apply payments."""
+    return {"business_date": date.today()}
 
 
 def _money(value: Decimal) -> Decimal:
@@ -271,12 +277,22 @@ def apply_payment_to_schedule_items(
     return allocations, amount_remaining
 
 
-def record_payment(db: Session, payment_in: PaymentCreate) -> Payment:
+def record_payment(
+    db: Session,
+    payment_in: PaymentCreate,
+    *,
+    commit: bool = True,
+    allocation_date: date | None = None,
+    process_overdue: bool = True,
+) -> Payment:
     """Record a payment and allocate it across the loan obligations."""
 
     loan = db.get(Loan, payment_in.loan_id)
     if loan is None:
         raise PaymentLoanNotFoundError(f"Loan {payment_in.loan_id} was not found")
+
+    lock_borrowers(db, [loan.borrower_id])
+    db.refresh(loan)
 
     if loan.status == "cancelled":
         raise PaymentValidationError("Cancelled loans do not accept payments")
@@ -294,6 +310,8 @@ def record_payment(db: Session, payment_in: PaymentCreate) -> Payment:
         )
 
     today = date.today()
+    if payment_in.payment_date > today:
+        raise PaymentValidationError("Payment date cannot be in the future")
     if payment_in.payment_date < today and recorder.role != "admin":
         raise BackdatedPaymentNotAllowedError(
             "Only admin users may record backdated payments"
@@ -302,12 +320,14 @@ def record_payment(db: Session, payment_in: PaymentCreate) -> Payment:
     if loan.borrower_id != payment_in.borrower_id:
         raise PaymentValidationError("Payment borrower must match the loan borrower")
 
-    process_loan_overdue_state(
-        db,
-        loan,
-        as_of_date=payment_in.payment_date,
-        created_by_user_id=payment_in.recorded_by_user_id,
-    )
+    effective_date = allocation_date or payment_in.payment_date
+    if process_overdue:
+        process_loan_overdue_state(
+            db,
+            loan,
+            as_of_date=effective_date,
+            created_by_user_id=payment_in.recorded_by_user_id,
+        )
 
     schedule_items = list_schedule_items_for_loan(db, payment_in.loan_id)
     late_charges = list_late_charges_for_loan(db, payment_in.loan_id)
@@ -350,12 +370,13 @@ def record_payment(db: Session, payment_in: PaymentCreate) -> Payment:
     allocations = late_charge_allocations + schedule_allocations
     db.add_all(allocations)
 
-    process_loan_overdue_state(
-        db,
-        loan,
-        as_of_date=payment_in.payment_date,
-        created_by_user_id=payment_in.recorded_by_user_id,
-    )
+    if process_overdue:
+        process_loan_overdue_state(
+            db,
+            loan,
+            as_of_date=effective_date,
+            created_by_user_id=payment_in.recorded_by_user_id,
+        )
     record_audit_log(
         db,
         user_id=payment.recorded_by_user_id,
@@ -366,6 +387,9 @@ def record_payment(db: Session, payment_in: PaymentCreate) -> Payment:
         after_state=snapshot_model(payment),
     )
 
-    db.commit()
-    db.refresh(payment)
+    if commit:
+        db.commit()
+        db.refresh(payment)
+    else:
+        db.flush()
     return payment

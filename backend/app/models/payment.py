@@ -97,3 +97,19 @@ class Payment(Base):
         back_populates="payment",
         cascade="all, delete-orphan",
     )
+    reversal: Mapped["PaymentReversal | None"] = relationship(
+        "PaymentReversal",
+        foreign_keys="PaymentReversal.payment_id",
+        back_populates="payment",
+        uselist=False,
+    )
+    correction: Mapped["PaymentReversal | None"] = relationship(
+        "PaymentReversal",
+        foreign_keys="PaymentReversal.replacement_payment_id",
+        back_populates="replacement_payment",
+        uselist=False,
+    )
+
+    @property
+    def correction_of_payment_id(self) -> uuid.UUID | None:
+        return self.correction.payment_id if self.correction else None

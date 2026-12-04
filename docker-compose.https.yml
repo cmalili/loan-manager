@@ -1,0 +1,26 @@
+# Optional HTTPS override. Use it together with the production file:
+#   docker compose --env-file infra/production.env \
+#     -f docker-compose.production.yml -f docker-compose.https.yml up -d
+# See docs/deployment.md ("HTTPS on a single Lightsail instance").
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS to the public hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy-data:
+  caddy-config:

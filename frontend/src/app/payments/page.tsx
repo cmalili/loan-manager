@@ -7,9 +7,11 @@ import { useAuth } from "@/components/AuthProvider";
 import { EmptyState } from "@/components/EmptyState";
 import { Notice } from "@/components/Notice";
 import { PageHeader } from "@/components/PageHeader";
+import { PaymentHistory } from "@/components/PaymentHistory";
 import { ProtectedPage } from "@/components/ProtectedPage";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
+  getPaymentContext,
   listBorrowerLoans,
   listBorrowers,
   listLoanSchedule,
@@ -39,6 +41,8 @@ function PaymentsContent() {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [businessDate, setBusinessDate] = useState<string | null>(null);
 
   useEffect(() => {
     if (!token) {
@@ -50,8 +54,12 @@ function PaymentsContent() {
       setIsLoading(true);
       setError(null);
       try {
-        const result = await listBorrowers(authToken);
+        const [result, context] = await Promise.all([
+          listBorrowers(authToken),
+          getPaymentContext(authToken)
+        ]);
         setBorrowers(result);
+        setBusinessDate(context.business_date);
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : "Borrowers load failed");
       } finally {
@@ -78,37 +86,53 @@ function PaymentsContent() {
     }
     const authToken = token;
     const loanId = selectedLoanId;
+    let cancelled = false;
 
     async function loadSchedule() {
       setIsScheduleLoading(true);
       try {
-        setScheduleItems(await listLoanSchedule(authToken, loanId));
+        const items = await listLoanSchedule(authToken, loanId);
+        if (!cancelled) setScheduleItems(items);
       } catch (caught) {
-        setScheduleItems([]);
-        setError(caught instanceof Error ? caught.message : "Schedule load failed");
+        if (!cancelled) {
+          setScheduleItems([]);
+          setError(caught instanceof Error ? caught.message : "Schedule load failed");
+        }
       } finally {
-        setIsScheduleLoading(false);
+        if (!cancelled) setIsScheduleLoading(false);
       }
     }
 
     void loadSchedule();
-  }, [selectedLoanId, token]);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedLoanId, token, revision]);
 
-  async function handleBorrowerChange(borrowerId: string) {
+  useEffect(() => {
+    if (!token || !selectedBorrowerId) return;
+    let cancelled = false;
+    listBorrowerLoans(token, selectedBorrowerId)
+      .then((result) => {
+        if (!cancelled) setLoans(result.filter((loan) => loan.status !== "cancelled"));
+      })
+      .catch((caught) => {
+        if (!cancelled)
+          setError(
+            caught instanceof Error ? caught.message : "Loan history load failed"
+          );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, selectedBorrowerId, revision]);
+
+  function handleBorrowerChange(borrowerId: string) {
     setSelectedBorrowerId(borrowerId);
     setSelectedLoanId("");
     setLoans([]);
 
-    if (!token || !borrowerId) {
-      return;
-    }
-
-    try {
-      const result = await listBorrowerLoans(token, borrowerId);
-      setLoans(result.filter((loan) => loan.status !== "cancelled"));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Loan history load failed");
-    }
+    setLastPayment(null);
   }
 
   async function handleRecordPayment(event: FormEvent<HTMLFormElement>) {
@@ -137,6 +161,7 @@ function PaymentsContent() {
       });
       setLastPayment(payment);
       setSuccess("Payment recorded");
+      setRevision((value) => value + 1);
       formElement.reset();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Payment recording failed");
@@ -345,7 +370,10 @@ function PaymentsContent() {
               <label>
                 <span>Payment date</span>
                 <input
-                  defaultValue={todayIsoDate()}
+                  key={businessDate}
+                  defaultValue={businessDate ?? ""}
+                  max={businessDate ?? undefined}
+                  disabled={!businessDate}
                   name="payment_date"
                   required
                   type="date"
@@ -372,7 +400,7 @@ function PaymentsContent() {
 
             <button
               className="primary-button"
-              disabled={isSaving || !selectedLoan}
+              disabled={isSaving || !selectedLoan || !businessDate}
               type="submit"
             >
               <ReceiptText aria-hidden="true" size={16} />
@@ -442,6 +470,18 @@ function PaymentsContent() {
           </section>
         </section>
       </div>
+      <PaymentHistory
+        businessDate={businessDate}
+        borrowers={borrowers}
+        borrowerId={selectedBorrowerId}
+        loanId={selectedLoanId}
+        revision={revision}
+        onChanged={() => {
+          setLastPayment(null);
+          setSuccess(null);
+          setRevision((value) => value + 1);
+        }}
+      />
     </div>
   );
 }

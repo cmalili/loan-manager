@@ -3,11 +3,14 @@
 This file tracks the current actionable tasks for the Loan Manager project.
 
 ## Current Focus
-Phase 10 is complete. The clean MVP release rehearsal has passed. The next
-deployment step is selecting the production host, domain, HTTPS reverse proxy,
-secret handling, backup schedule, and monitoring/logging approach.
+The MVP is deployed. The current post-MVP feature is audited payment reversal
+and atomic correction, implemented across the backend and frontend. Its production
+migration and application rollout are pending. See `docs/payment-corrections.md`.
 
 ## Immediate Tasks
+- [x] Post-MVP: implement admin payment reversal and atomic linked correction end to end
+- [x] Preserve original history and test concurrency, rollback, late charges and reopening
+- [ ] Deploy payment-correction migration `7d53c0b9a421` and updated backend/frontend
 - [x] Implement user authentication
 - [x] Add password hashing and verification
 - [x] Restrict endpoints by role

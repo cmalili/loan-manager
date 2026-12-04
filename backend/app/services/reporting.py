@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models.loan import Loan
 from app.models.payment import Payment
+from app.models.payment_reversal import PaymentReversal
 from app.services.borrower import get_borrower
 from app.services.money import ZERO, quantize_money
 from app.services.overdue import (
@@ -119,7 +120,15 @@ def list_recent_payments(db: Session, *, limit: int = 20) -> list[Payment]:
     statement = (
         select(Payment)
         .where(Payment.status == "recorded")
-        .options(selectinload(Payment.allocations))
+        .options(
+            selectinload(Payment.allocations),
+            # The response includes reversal evidence and correction links; load
+            # them per batch rather than lazily per row.
+            selectinload(Payment.reversal).selectinload(
+                PaymentReversal.reversed_by_user
+            ),
+            selectinload(Payment.correction),
+        )
         .order_by(Payment.payment_date.desc(), Payment.recorded_at.desc())
         .limit(limit)
     )

@@ -14,6 +14,7 @@ from app.models.repayment_schedule_item import RepaymentScheduleItem
 from app.models.user import User
 from app.schemas.loan import LoanCreate
 from app.services.audit import record_audit_log, snapshot_model
+from app.services.financial_lock import lock_borrowers
 from app.services.repayment_schedule import add_months, build_schedule_items
 
 WEEKLY_RATE = Decimal("8.00")
@@ -94,6 +95,8 @@ def create_loan(db: Session, loan_in: LoanCreate) -> Loan:
     borrower = db.get(Borrower, loan_in.borrower_id)
     if borrower is None:
         raise LoanBorrowerNotFoundError(f"Borrower {loan_in.borrower_id} was not found")
+
+    lock_borrowers(db, [loan_in.borrower_id])
 
     creator = db.get(User, loan_in.created_by_user_id)
     if creator is None:

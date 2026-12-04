@@ -167,6 +167,9 @@ Allowed schedule item statuses in Version 1:
 4. Every payment should record a payment method.
 5. Every payment may include a reference value and note.
 6. Payments must be recorded in a way that preserves history.
+7. A payment date cannot be later than the application's current business date
+   (the server date exposed by `GET /api/v1/payments/context`). Future-dated
+   payments are rejected for every role, including admins.
 
 ### 8.2 Payment Allocation Policy
 
@@ -207,6 +210,10 @@ Within each category, allocation should be applied to the earliest unpaid obliga
 1. Ordinary deletion of payments should be disallowed.
 2. If a payment was entered in error, the preferred action is reversal, voiding, or compensating correction.
 3. Any reversal must be auditable.
+4. Implemented reversals take effect today and preserve later payment allocations.
+   An optional linked replacement is committed atomically with the reversal.
+   See [Payment corrections](payment-corrections.md) for effective-date, late-charge,
+   reopening and conflict rules. Historical loan replay is not part of this workflow.
 
 ## 9. Penalty Rules
 

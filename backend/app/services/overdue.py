@@ -14,6 +14,7 @@ from app.models.late_charge import LateCharge
 from app.models.loan import Loan
 from app.models.repayment_schedule_item import RepaymentScheduleItem
 from app.services.audit import record_audit_log, snapshot_model
+from app.services.financial_lock import lock_borrowers
 from app.services.money import ONE_HUNDRED, ZERO, quantize_money
 from app.services.repayment_schedule import add_months
 
@@ -397,7 +398,12 @@ def process_overdue_loans(
     """Refresh overdue state for all loans that participate in repayment workflows."""
 
     total_result = OverdueProcessingResult()
-    for loan in list_loans_for_overdue_processing(db):
+    # Freeze this pass's candidates before locking: a loan created concurrently
+    # must not enter the pass without its borrower lock. Refresh after the wait.
+    loans = list_loans_for_overdue_processing(db)
+    lock_borrowers(db, [loan.borrower_id for loan in loans])
+    for loan in loans:
+        db.refresh(loan)
         loan_result = process_loan_overdue_state(
             db,
             loan,

@@ -93,3 +93,7 @@ curl 'http://localhost:8000/api/v1/reports/overdue-loans?as_of_date=2026-05-13' 
 curl 'http://localhost:8000/api/v1/reports/recent-payments?limit=10' \
   -H "Authorization: Bearer $TOKEN"
 ```
+## Payment reversal and correction
+
+Authenticated history and admin correction endpoints, examples, errors and rollout
+are documented in [Payment corrections](payment-corrections.md).

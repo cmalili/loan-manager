@@ -576,3 +576,11 @@ The best immediate next step is usually:
 ---
 
 This document is the Version 1 database schema baseline for the Internal Loan Management System.
+## Post-MVP addition: `payment_reversals`
+
+Migration `7d53c0b9a421` adds UUID primary key `id`, unique required `payment_id`,
+unique nullable `replacement_payment_id`, required `reversed_by_user_id`, nonblank
+`reason`, `effective_date DATE`, and `created_at TIMESTAMPTZ`. Payment and user
+foreign keys use `ON DELETE RESTRICT`; a check prevents self-replacement.
+Original allocation rows remain immutable evidence. Paid totals exclude reversed
+payments. See [Payment corrections](payment-corrections.md) for transaction policy.

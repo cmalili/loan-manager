@@ -103,6 +103,44 @@ The production Compose file binds backend and frontend ports to `127.0.0.1` by
 default. Put an HTTPS reverse proxy in front of those ports and route the public
 frontend and API origins listed in `infra/production.env`.
 
+### HTTPS on a single Lightsail instance
+
+The optional `docker-compose.https.yml` adds Caddy, which routes `/api/*` and
+`/ready` to the backend and other requests to the frontend. It obtains and renews
+public certificates and redirects HTTP to HTTPS. This adds a small reverse proxy
+container on the existing host, without a load balancer or managed database.
+
+Add `SITE_ADDRESS=your-public-hostname` to `infra/production.env`, and use that
+same hostname in `CORS_ALLOWED_ORIGINS=https://your-public-hostname` and
+`NEXT_PUBLIC_API_BASE_URL=https://your-public-hostname/api/v1`. The hostname must
+resolve to the instance's static IP. Allow inbound TCP 80 and 443; keep database,
+frontend, and backend ports private. Certificate issuance uses the certificate
+authority's subscriber terms. Keep the `caddy-data` volume for certificate renewal.
+
+Validate, then start the proxy:
+
+```bash
+docker compose --env-file infra/production.env \
+  -f docker-compose.production.yml -f docker-compose.https.yml config --quiet
+docker compose --env-file infra/production.env \
+  -f docker-compose.production.yml -f docker-compose.https.yml up -d caddy
+curl --fail https://your-public-hostname/ready
+curl --head https://your-public-hostname/login
+```
+
+Before updating an existing installation, save a PostgreSQL custom-format dump
+outside the checkout with permissions restricted to the operator. Preserve the
+existing environment file, database volume, and admin account. Tag the running
+frontend image before rebuilding so it remains available for rollback. If only
+frontend files changed, rebuild and recreate only the frontend; no migration or
+backend restart is necessary.
+
+AWS Free Plan credits and Lightsail trial allowances expire. Check the account's
+Billing console for its actual balance and expiration before provisioning or
+upgrading resources. An on-instance database dump protects against deployment
+mistakes but does not protect against losing the instance; off-instance backups
+and restore drills remain necessary for real operational data.
+
 ## Release Checklist
 
 1. Run backend unit tests, lint checks, and format checks.

@@ -346,6 +346,79 @@ class PaymentServiceTests(unittest.TestCase):
                 self.make_payment(payment_date=date.today() - timedelta(days=1)),
             )
 
+    def test_record_payment_rejects_future_dated_payment_even_for_admin(self) -> None:
+        self.user.role = "admin"
+
+        with patch(
+            "app.services.payment.process_loan_overdue_state",
+        ) as mock_process_overdue:
+            with self.assertRaisesRegex(
+                PaymentValidationError, "Payment date cannot be in the future"
+            ):
+                record_payment(
+                    self.db,
+                    self.make_payment(payment_date=date.today() + timedelta(days=1)),
+                )
+
+        mock_process_overdue.assert_not_called()
+        self.db.add.assert_not_called()
+
+    def test_record_payment_locks_borrower_before_reading_balances(self) -> None:
+        schedule_item = self.make_schedule_item()
+        calls: list[str] = []
+
+        with (
+            patch(
+                "app.services.payment.lock_borrowers",
+                side_effect=lambda db, ids: calls.append("lock"),
+            ) as mock_lock,
+            patch(
+                "app.services.payment.process_loan_overdue_state",
+            ),
+            patch(
+                "app.services.payment.list_schedule_items_for_loan",
+                side_effect=lambda db, loan_id: calls.append("read") or [schedule_item],
+            ),
+            patch(
+                "app.services.payment.list_late_charges_for_loan",
+                return_value=[],
+            ),
+        ):
+            record_payment(self.db, self.make_payment(amount=Decimal("10.00")))
+
+        mock_lock.assert_called_once_with(self.db, [self.borrower_id])
+        self.assertEqual(calls, ["lock", "read"])
+
+    def test_record_payment_without_commit_leaves_transaction_open(self) -> None:
+        schedule_item = self.make_schedule_item()
+
+        with (
+            patch(
+                "app.services.payment.process_loan_overdue_state",
+            ) as mock_process_overdue,
+            patch(
+                "app.services.payment.list_schedule_items_for_loan",
+                return_value=[schedule_item],
+            ),
+            patch(
+                "app.services.payment.list_late_charges_for_loan",
+                return_value=[],
+            ),
+        ):
+            payment = record_payment(
+                self.db,
+                self.make_payment(amount=Decimal("10.00")),
+                commit=False,
+                allocation_date=date.today(),
+                process_overdue=False,
+            )
+
+        self.assertEqual(payment.status, "recorded")
+        self.assertEqual(schedule_item.interest_paid, Decimal("10.00"))
+        mock_process_overdue.assert_not_called()
+        self.db.commit.assert_not_called()
+        self.db.flush.assert_called()
+
     def test_payment_schema_rejects_more_than_two_decimal_places(self) -> None:
         with self.assertRaises(ValidationError):
             self.make_payment(amount=Decimal("10.001"))

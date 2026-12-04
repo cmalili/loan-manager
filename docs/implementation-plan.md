@@ -100,5 +100,15 @@
 - [x] Add developer setup instructions to README
 - [x] Add API usage examples
 
+## Post-MVP — Audited Payment Corrections
+
+- [x] Add reversal records and non-destructive Alembic migration
+- [x] Implement admin-only reversal and atomic linked replacement
+- [x] Preserve allocation history, waivers and later payments
+- [x] Serialize concurrent financial writes and guard loan reopening
+- [x] Add paginated payment history and correction UI
+- [x] Test PostgreSQL transactions, concurrency, permissions and financial edge cases
+- See [Payment corrections](payment-corrections.md) for policy and rollout.
+
 ## Milestone Rule
 A phase should only be marked complete when the related code, tests, and documentation for that phase are in a usable state.

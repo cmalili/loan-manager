@@ -2041,3 +2041,48 @@ tbody tr:last-child td {
 .record-icon {
   flex-shrink: 0;
 }
+/* Audited payment corrections use the same panels and controls as payment entry. */
+.payment-history,
+.payment-history-detail,
+.reversal-form,
+.reversal-form fieldset {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.reversal-form fieldset {
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+
+.reversal-summary {
+  padding: 1rem;
+  border-left: 3px solid var(--warning);
+  background: var(--warning-soft);
+}
+
+.financial-id {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 0.85rem;
+}
+
+.preserve-whitespace {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.confirmation-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.confirmation-check input {
+  width: auto;
+  flex: 0 0 auto;
+  margin-top: 0.2rem;
+}

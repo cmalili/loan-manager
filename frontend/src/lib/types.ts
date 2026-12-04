@@ -113,6 +113,19 @@ export type Payment = {
   created_at: string;
   updated_at: string;
   allocations: PaymentAllocation[];
+  reversal: PaymentReversal | null;
+  correction_of_payment_id: string | null;
+};
+
+export type PaymentReversal = {
+  id: string;
+  payment_id: string;
+  replacement_payment_id: string | null;
+  reversed_by_user_id: string;
+  reversed_by_name: string;
+  reason: string;
+  effective_date: string;
+  created_at: string;
 };
 
 export type DashboardSummary = {

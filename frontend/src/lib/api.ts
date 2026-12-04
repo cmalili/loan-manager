@@ -46,6 +46,13 @@ async function apiRequest<T>(
       const payload = (await response.json()) as { detail?: unknown };
       if (typeof payload.detail === "string") {
         message = payload.detail;
+      } else if (Array.isArray(payload.detail)) {
+        message = payload.detail
+          .map(
+            (item: { loc?: string[]; msg?: string }) =>
+              `${item.loc?.slice(1).join(" ") ?? "Input"}: ${item.msg ?? "Invalid value"}`
+          )
+          .join("; ");
       }
     } catch {
       // Keep the HTTP status message if the backend did not return JSON.
@@ -181,6 +188,45 @@ export function recordPayment(
   payload: RecordPaymentPayload
 ): Promise<Payment> {
   return apiRequest<Payment>("/payments/", {
+    method: "POST",
+    token,
+    body: payload
+  });
+}
+
+export function getPaymentContext(token: string): Promise<{ business_date: string }> {
+  return apiRequest<{ business_date: string }>("/payments/context", { token });
+}
+
+export type ReversePaymentPayload = {
+  reason: string;
+  replacement?: Omit<RecordPaymentPayload, "recorded_by_user_id">;
+};
+
+export function listPayments(
+  token: string,
+  {
+    loanId,
+    borrowerId,
+    offset = 0
+  }: { loanId?: string; borrowerId?: string; offset?: number }
+): Promise<Payment[]> {
+  const query = new URLSearchParams({ limit: "25", offset: String(offset) });
+  if (loanId) query.set("loan_id", loanId);
+  if (borrowerId) query.set("borrower_id", borrowerId);
+  return apiRequest<Payment[]>(`/payments/?${query}`, { token });
+}
+
+export function getPayment(token: string, paymentId: string): Promise<Payment> {
+  return apiRequest<Payment>(`/payments/${paymentId}`, { token });
+}
+
+export function reversePayment(
+  token: string,
+  paymentId: string,
+  payload: ReversePaymentPayload
+): Promise<Payment> {
+  return apiRequest<Payment>(`/payments/${paymentId}/reverse`, {
     method: "POST",
     token,
     body: payload

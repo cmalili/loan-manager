@@ -351,6 +351,10 @@ Version 1 will be considered successful if the system allows the lender to:
 
 ## 15. Future Enhancements
 
+Post-MVP payment reversal/correction is now implemented for administrators,
+including linked replacement payments, read-only staff history, and atomic audit
+records. See [Payment corrections](payment-corrections.md) for scope and policy.
+
 Possible future enhancements include:
 
 * SMS / WhatsApp reminders
