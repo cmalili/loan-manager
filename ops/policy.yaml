@@ -1,0 +1,70 @@
+# Who may do what on the ops MCP servers (docs/ops/access-control.md).
+#
+# Deny by default: a tool, resource or prompt not granted here is refused,
+# and doesn't even appear in the caller's lists. Change this file in a pull
+# request; the servers reload it on their own and keep the last good version
+# if a change is invalid. Its hash is the `policy_version` in every audit line.
+#
+# Keys are not here: identities.json (outside Git, hashes only) proves who is
+# calling; this file decides what they may do.
+
+version: 1
+
+# Identity names, as the agents and the console present them (their keys),
+# and the role each one has. One role per identity.
+identities:
+  operator-console: operator # Christopher in the Claude desktop app
+  monitoring-agent-staging: monitor
+  deployment-agent-staging: deployer
+  incident-agent-staging: incident
+  pr-review-agent: reviewer
+
+roles:
+  # Building block, not given to an identity: what every agent needs to
+  # follow CI. Other roles inherit it.
+  ci-reader:
+    description: Pipeline status, workflow definitions and the release docs
+    grants:
+      cicd:
+        tools: [get_pipeline_status]
+        resources: ["cicd://workflows", "cicd://workflows/*", "cicd://docs/*"]
+
+  monitor:
+    description: Watches CI, staging and alerts; changes nothing but alerts and incidents
+    inherits: [ci-reader]
+    grants:
+      cicd:
+        # Every tool the server marks read-only, including ones added later.
+        # Write tools are never granted this way: they must be named.
+        tools: ["@read"]
+
+  deployer:
+    description: Deploys green builds to staging; needs the images a commit produced
+    inherits: [ci-reader]
+    grants:
+      cicd:
+        tools: [list_artifacts]
+
+  incident:
+    description: Diagnoses pipeline failures and staging incidents
+    inherits: [ci-reader]
+    grants:
+      cicd:
+        tools: [get_run_logs]
+        prompts: [triage-pipeline-failure]
+        # Item 5 adds write tools here with conditions, for example:
+        #   - {name: rerun_failed_jobs, when: [freeze_off]}
+
+  reviewer:
+    description: Reviews pull requests; reads their CI results and logs
+    inherits: [ci-reader]
+    grants:
+      cicd:
+        tools: [get_run_logs]
+
+  operator:
+    description: Human-first console; reads everything (writes need an approval, item 8)
+    inherits: [monitor]
+    grants:
+      cicd:
+        prompts: [triage-pipeline-failure]

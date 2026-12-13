@@ -12,7 +12,7 @@ from ops.common import keys
 from ops.common.auth import KeyVerifier, load_identities
 from ops.console.bridge import Upstream, build_bridge
 from ops.servers.cicd.server import build_server
-from ops.tests.support import FakeGitHub, make_service, running_app
+from ops.tests.support import FakeGitHub, make_service, running_app, write_identities
 
 URL = "http://127.0.0.1:18101/mcp"
 
@@ -24,21 +24,8 @@ def refuse(request: httpx2.Request) -> httpx2.Response:
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         tmp = Path(tempfile.mkdtemp())
-        self.key = keys.new_key()
+        self.key = write_identities(tmp, ["operator-console"])["operator-console"]
         identities_file = tmp / "identities.json"
-        identities_file.write_text(
-            json.dumps(
-                {
-                    "identities": [
-                        {
-                            "name": "operator-console",
-                            "role": "operator",
-                            "key_sha256": keys.key_digest(self.key),
-                        }
-                    ]
-                }
-            )
-        )
         self.tools_cache = tmp / "cache" / "lm-ops-cicd-tools.json"
         self.service = make_service(FakeGitHub())
         self.server = build_server(

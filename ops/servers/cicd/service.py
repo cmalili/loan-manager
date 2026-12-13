@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 from ops.common.cache import Freshness, TTLCache, combine
 from ops.common.errors import ErrorCode, OpsError, invalid_input
 from ops.common.github import GitHubClient
+from ops.common.redact import redact, redact_lines
 from ops.servers.cicd import logs as job_logs
 from ops.servers.cicd.models import (
     ActionsArtifact,
@@ -423,6 +424,7 @@ class CicdService:
             )
             if not digest["steps"]:
                 hints.append(f"Job {item['name']!r} has no failed step.")
+            steps, redactions = self._redacted_steps(digest["steps"])
             results.append(
                 JobLogs(
                     id=item["id"],
@@ -430,8 +432,9 @@ class CicdService:
                     conclusion=item.get("conclusion"),
                     url=item["html_url"],
                     failed_steps=summary.failed_steps,
-                    steps=[LogStep(**step) for step in digest["steps"]],
+                    steps=steps,
                     total_log_lines=digest["total_log_lines"],
+                    redactions=redactions,
                 )
             )
         if any(result.steps for result in results):
@@ -445,6 +448,23 @@ class CicdService:
             hints=hints,
             freshness=self._fresh(freshness),
         )
+
+    @staticmethod
+    def _redacted_steps(steps: list[dict[str, Any]]) -> tuple[list[LogStep], int]:
+        """Design, section 7: log text is redacted before an agent sees it."""
+        total = 0
+        cleaned = []
+        for step in steps:
+            command, n_command = redact(step["command"])
+            errors, n_errors = redact_lines(step["errors"])
+            excerpt, n_excerpt = redact_lines(step["excerpt"])
+            total += n_command + n_errors + n_excerpt
+            cleaned.append(
+                LogStep(
+                    **{**step, "command": command, "errors": errors, "excerpt": excerpt}
+                )
+            )
+        return cleaned, total
 
     async def list_artifacts(
         self, *, run_id: int | None, commit: str | None
@@ -552,6 +572,12 @@ class CicdService:
                 ErrorCode.NOT_FOUND, f"{path} has no section called {heading!r}."
             )
         return f"> Source: {path} on {self.default_branch} ({self._freshness_line(fresh)})\n\n{section}"
+
+    async def master_green(self) -> bool:
+        """Fact for contextual rules: the latest finished run on the default branch passed."""
+        params = {"branch": self.default_branch, "status": "completed", "per_page": 1}
+        runs, _ = await self._runs(params, None)
+        return bool(runs) and runs[0].get("conclusion") == "success"
 
     def _freshness_line(self, fresh: Freshness) -> str:
         info = fresh.to_dict(self._clock())

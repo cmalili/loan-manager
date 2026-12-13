@@ -10,7 +10,8 @@ Lesson: MCP Server Design Patterns for Infrastructure.
 Read-only until item 5 adds write tools.
 """
 
-from typing import Annotated
+from collections.abc import Callable
+from typing import Annotated, Any
 
 from mcp.server.auth.settings import AuthSettings
 from mcp_types import ToolAnnotations
@@ -19,9 +20,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from ops import VERSION
-from ops.common.audit import AuditLog, AuditMiddleware
+from ops.common.access import AccessMiddleware
+from ops.common.audit import AuditLog, AuditMiddleware, SecurityMonitor
 from ops.common.auth import KeyVerifier
 from ops.common.errors import invalid_input
+from ops.common.policy import Policy
 from ops.common.server import OpsMCPServer, resource_errors
 from ops.servers.cicd.models import Artifacts, PipelineStatus, RunLogs
 from ops.servers.cicd.service import CicdService
@@ -92,8 +95,31 @@ def build_server(
     *,
     verifier: KeyVerifier | None = None,
     audit: AuditLog | None = None,
+    policy: Callable[[], Policy] | None = None,
+    monitor: SecurityMonitor | None = None,
+    identity: Callable[[], str | None] | None = None,
     base_url: str = "http://127.0.0.1:18101",
 ) -> OpsMCPServer:
+    """`policy` turns on access control (ops/policy.yaml); `identity` overrides how
+    the caller is found (tests); `audit` records every call."""
+    read_only_tools: dict[str, bool] = {}
+
+    async def read_only(name: str) -> bool:
+        if not read_only_tools:
+            for tool in await server.list_tools():
+                hint = tool.annotations.read_only_hint if tool.annotations else False
+                read_only_tools[tool.name] = bool(hint)
+        return read_only_tools.get(name, False)
+
+    who: dict[str, Any] = {"identity": identity} if identity else {}
+    middleware: list[Any] = []
+    if audit is not None:  # outermost, so it also records refusals
+        middleware.append(AuditMiddleware(audit, policy=policy, monitor=monitor, **who))
+    if policy is not None:
+        facts = {"master_green": service.master_green}
+        middleware.append(
+            AccessMiddleware("cicd", policy, read_only=read_only, facts=facts, **who)
+        )
     server = OpsMCPServer(
         name="lm-ops-cicd",
         title="Loan Manager CI/CD (read-only)",
@@ -104,7 +130,7 @@ def build_server(
         auth=AuthSettings(issuer_url=base_url, resource_server_url=None)
         if verifier
         else None,
-        middleware=[AuditMiddleware(audit)] if audit else None,
+        middleware=middleware or None,
     )
 
     @server.tool(

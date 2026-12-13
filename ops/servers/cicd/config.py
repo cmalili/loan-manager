@@ -23,6 +23,9 @@ CICD_PERMISSIONS = {
     "metadata": "read",
 }
 
+# The policy in this checkout, versioned with the code (override for tests).
+DEFAULT_POLICY_FILE = Path(__file__).resolve().parents[2] / "policy.yaml"
+
 _REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
 
 
@@ -41,7 +44,9 @@ class CicdSettings:
     app_key_file: Path | None
     token_file: Path | None
     identities_file: Path
+    policy_file: Path
     audit_dir: Path
+    audit_retention_days: int
     log_level: str
 
     @property
@@ -150,6 +155,21 @@ def load_settings(env: Mapping[str, str]) -> CicdSettings:
     if not identities_file.is_file():
         problems.append(f"LM_OPS_IDENTITIES_FILE: {identities_file} doesn't exist")
 
+    policy_file = path("LM_OPS_POLICY_FILE", str(DEFAULT_POLICY_FILE))
+    assert policy_file is not None
+    if not policy_file.is_file():
+        problems.append(f"LM_OPS_POLICY_FILE: {policy_file} doesn't exist")
+
+    retention = 0
+    try:
+        retention = int(env.get("LM_OPS_AUDIT_RETENTION_DAYS", "90"))
+        if retention < 1:
+            raise ValueError
+    except ValueError:
+        problems.append(
+            "LM_OPS_AUDIT_RETENTION_DAYS must be a whole number of days, 1 or more"
+        )
+
     log_level = env.get("LM_OPS_LOG_LEVEL", "info").lower()
     if log_level not in ("debug", "info", "warning", "error"):
         problems.append("LM_OPS_LOG_LEVEL must be debug, info, warning or error")
@@ -168,6 +188,8 @@ def load_settings(env: Mapping[str, str]) -> CicdSettings:
         app_key_file=app_key_file,
         token_file=token_file,
         identities_file=identities_file,
+        policy_file=policy_file,
         audit_dir=audit_dir,
+        audit_retention_days=retention,
         log_level=log_level,
     )

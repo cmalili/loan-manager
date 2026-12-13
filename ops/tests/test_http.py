@@ -11,8 +11,16 @@ from mcp.client.streamable_http import streamable_http_client
 from ops.common import keys
 from ops.common.audit import AuditLog
 from ops.common.auth import KeyVerifier, load_identities
+from ops.common.policy import Policy
 from ops.servers.cicd.server import build_server
-from ops.tests.support import FakeGitHub, http_client, make_service, running_app
+from ops.tests.support import (
+    POLICY_FILE,
+    FakeGitHub,
+    http_client,
+    make_service,
+    running_app,
+    write_identities,
+)
 
 URL = "http://127.0.0.1:18101/mcp"
 
@@ -20,28 +28,22 @@ URL = "http://127.0.0.1:18101/mcp"
 class HttpTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         tmp = Path(tempfile.mkdtemp())
-        self.key = keys.new_key()
+        self.key = write_identities(tmp, ["operator-console"])["operator-console"]
         identities_file = tmp / "identities.json"
-        identities_file.write_text(
-            json.dumps(
-                {
-                    "identities": [
-                        {
-                            "name": "operator-console",
-                            "role": "operator",
-                            "key_sha256": keys.key_digest(self.key),
-                        }
-                    ]
-                }
-            )
-        )
-        self.audit = AuditLog(tmp / "audit" / "cicd.jsonl", server="cicd")
+        self.audit = AuditLog(tmp / "audit", "cicd")
         verifier = KeyVerifier(
             load_identities(identities_file),
-            on_rejected=lambda: self.audit.write({"event": "authentication_rejected"}),
+            on_rejected=lambda reason, name: self.audit.write(
+                {"event": "authentication_rejected", "reason": reason}
+            ),
         )
         self.service = make_service(FakeGitHub())
-        self.server = build_server(self.service, verifier=verifier, audit=self.audit)
+        self.server = build_server(
+            self.service,
+            verifier=verifier,
+            audit=self.audit,
+            policy=lambda: Policy.from_file(POLICY_FILE),
+        )
 
     async def asyncTearDown(self) -> None:
         self.audit.close()
