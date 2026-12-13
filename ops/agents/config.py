@@ -6,6 +6,7 @@ and the model API key live in files only their owner can read.
   LM_OPS_AGENT_IDENTITY     identity name, e.g. incident-agent-staging
   LM_OPS_AGENT_KEY_FILE     its lm-ops key (mode 600)
   LM_OPS_CICD_URL           default http://127.0.0.1:18101/mcp
+  LM_OPS_GIT_URL            default http://127.0.0.1:18102/mcp
   LM_OPS_MODEL              default gpt-6.1-terra
   LM_OPS_REASONING_EFFORT   default low ("default": let the model decide)
   LM_OPS_OPENAI_KEY_FILE    model API key (mode 600); unset = rules only, no AI
@@ -53,6 +54,7 @@ class AgentSettings:
     ledger_file: Path
     max_steps: int
     max_output_tokens: int
+    git_url: str = "http://127.0.0.1:18102/mcp"
 
     @property
     def ai_enabled(self) -> bool:
@@ -109,15 +111,18 @@ def load_agent_settings(
     elif problem := private_file_problem(key_file, "LM_OPS_AGENT_KEY_FILE"):
         problems.append(problem)
 
-    cicd_url = env.get("LM_OPS_CICD_URL", "http://127.0.0.1:18101/mcp")
-    parts = urlsplit(cicd_url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        problems.append(
-            "LM_OPS_CICD_URL must be a URL, like http://127.0.0.1:18101/mcp"
-        )
-    elif parts.scheme == "http" and not _loopback(parts.hostname):
-        # The key travels in a header: plain HTTP only on this machine.
-        problems.append("LM_OPS_CICD_URL may use http only on this machine (127.0.0.1)")
+    def server_url(name: str, default: str) -> str:
+        url = env.get(name, default)
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            problems.append(f"{name} must be a URL, like {default}")
+        elif parts.scheme == "http" and not _loopback(parts.hostname):
+            # The key travels in a header: plain HTTP only on this machine.
+            problems.append(f"{name} may use http only on this machine (127.0.0.1)")
+        return url
+
+    cicd_url = server_url("LM_OPS_CICD_URL", "http://127.0.0.1:18101/mcp")
+    git_url = server_url("LM_OPS_GIT_URL", "http://127.0.0.1:18102/mcp")
 
     model = env.get("LM_OPS_MODEL", DEFAULT_MODEL)
     effort = env.get("LM_OPS_REASONING_EFFORT", "low")
@@ -194,6 +199,7 @@ def load_agent_settings(
         ledger_file=ledger,
         max_steps=steps,
         max_output_tokens=tokens,
+        git_url=git_url,
     )
 
 

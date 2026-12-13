@@ -29,11 +29,12 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from ops.agents.config import AgentSettings, load_agent_settings, read_model_key
+from ops.agents.common import check_agent, model_client, printable
+from ops.agents.config import AgentSettings, load_agent_settings
 from ops.agents.mcp import McpSession, SessionError, correlation_id
-from ops.agents.model import ModelClient, ModelError, function_tool
+from ops.agents.model import function_tool
 from ops.agents.runtime import Limits, run_tool_loop
-from ops.agents.spend import BudgetExceeded, SpendLedger, usd
+from ops.agents.spend import SpendLedger, usd
 from ops.common.keys import read_key_file
 from ops.common.settings import ConfigError, load_env
 from ops.servers.cicd.failures import CATEGORIES
@@ -217,15 +218,7 @@ async def diagnose(
     model_transport: Any = None,
 ) -> dict[str, Any]:
     """Ask the model about the unrecognised jobs. Returns the loop's outcome."""
-    assert settings.openai_key_file is not None
-    model = ModelClient(
-        settings.model,
-        read_model_key(settings.openai_key_file),
-        url=settings.openai_url,
-        reasoning_effort=settings.reasoning_effort,
-        max_output_tokens=settings.max_output_tokens,
-        transport=model_transport,
-    )
+    model = model_client(settings, transport=model_transport)
     try:
         loop = await run_tool_loop(
             model=model,
@@ -360,16 +353,8 @@ async def handle(
     return report
 
 
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-
-
-def _printable(text: Any) -> str:
-    """Build output is untrusted: no control characters reach the terminal."""
-    return _CONTROL.sub("?", str(text))
-
-
 def render(report: Report) -> str:
-    return "\n".join(_printable(line) for line in _lines(report))
+    return "\n".join(printable(line) for line in _lines(report))
 
 
 def _lines(report: Report) -> list[str]:
@@ -417,77 +402,13 @@ def _lines(report: Report) -> list[str]:
 async def check(
     settings: AgentSettings, *, call_model: bool, transport: Any = None
 ) -> int:
-    print(
-        f"Settings: OK (identity {settings.identity}, model {settings.model}, "
-        f"effort {settings.reasoning_effort}, AI {'on' if settings.ai_enabled else 'off'})."
-    )
-    key = read_key_file(settings.key_file)
-    cid = correlation_id(settings.identity, "check")
-    async with McpSession(
-        settings.cicd_url,
-        key,
-        identity=settings.identity,
-        correlation_id=cid,
+    return await check_agent(
+        settings,
+        url=settings.cicd_url,
+        needed=NEEDED_TOOLS,
+        call_model=call_model,
         transport=transport,
-    ) as cicd:
-        names = sorted(tool.name for tool in await cicd.tools())
-    print(
-        f"Server {settings.cicd_url}: OK. Tools this identity sees: {', '.join(names)}."
     )
-    missing = NEEDED_TOOLS - set(names)
-    if missing:
-        print(
-            f"MISSING tools: {', '.join(sorted(missing))}. Check the role of "
-            f"{settings.identity} in ops/policy.yaml and that the server is up to date."
-        )
-        return 1
-    ledger = SpendLedger(settings.ledger_file, settings.weekly_cap_usd)
-    print(
-        f"Model budget: {usd(ledger.spent())} of {usd(settings.weekly_cap_usd)} used in the "
-        f"last 7 days ({settings.ledger_file}); at most {usd(settings.run_cap_usd)} per job."
-    )
-    if not settings.ai_enabled:
-        print("Model: off (no LM_OPS_OPENAI_KEY_FILE); the agent uses rules only.")
-        return 0
-    if not call_model:
-        print("Model key: present (--check-model makes one small call to test it).")
-        return 0
-    model = ModelClient(
-        settings.model,
-        read_model_key(settings.openai_key_file),  # type: ignore[arg-type]
-        url=settings.openai_url,
-        reasoning_effort=settings.reasoning_effort,
-        max_output_tokens=300,
-    )
-    body = model.request_body(
-        instructions="Reply with the word OK.",
-        input=[{"role": "user", "content": "OK?"}],
-        tools=[],
-    )
-    try:
-        reservation = ledger.reserve(
-            settings.prices.cost(100, 0, 300),
-            agent=settings.identity,
-            model=settings.model,
-            correlation_id=cid,
-        )
-        turn = await model.respond(body)
-    except (BudgetExceeded, ModelError) as err:
-        print(f"Model: FAILED. {err}")
-        return 1
-    finally:
-        await model.aclose()
-    cost = settings.prices.cost(
-        turn.usage.input_tokens, turn.usage.cached_tokens, turn.usage.output_tokens
-    )
-    ledger.settle(
-        reservation,
-        cost,
-        input_tokens=turn.usage.input_tokens,
-        output_tokens=turn.usage.output_tokens,
-    )
-    print(f"Model {settings.model}: OK ({turn.status}, cost {usd(cost)}).")
-    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
