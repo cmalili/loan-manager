@@ -1,0 +1,438 @@
+﻿2026-12-13T12:53:56.1899741Z Current runner version: '2.338.2'
+2026-12-13T12:53:56.1918943Z ##[group]Runner Image Provisioner
+2026-12-13T12:53:56.1919572Z Hosted Compute Agent
+2026-12-13T12:53:56.1919937Z Version: 20261111.635
+2026-12-13T12:53:56.1920316Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-13T12:53:56.1920844Z Build Date: 2026-11-11T01:49:01Z
+2026-12-13T12:53:56.1921264Z Worker ID: {800b40e8-6b7e-48d4-a3ac-c848b8f6821f}
+2026-12-13T12:53:56.1921754Z Region: centralus
+2026-12-13T12:53:56.1922099Z Cloud: Azure
+2026-12-13T12:53:56.1922460Z ##[endgroup]
+2026-12-13T12:53:56.1923299Z ##[group]Operating System
+2026-12-13T12:53:56.1923676Z Ubuntu
+2026-12-13T12:53:56.1924033Z 26.04.1
+2026-12-13T12:53:56.1924361Z LTS
+2026-12-13T12:53:56.1924713Z ##[endgroup]
+2026-12-13T12:53:56.1925084Z ##[group]Runner Image
+2026-12-13T12:53:56.1925473Z Image: ubuntu-26.04
+2026-12-13T12:53:56.1925874Z Version: 20261129.15.1
+2026-12-13T12:53:56.1926843Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-13T12:53:56.1927823Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+2026-12-13T12:53:56.1928398Z ##[endgroup]
+2026-12-13T12:53:56.1929131Z ##[group]GITHUB_TOKEN Permissions
+2026-12-13T12:53:56.1930585Z Contents: read
+2026-12-13T12:53:56.1930977Z Metadata: read
+2026-12-13T12:53:56.1931337Z ##[endgroup]
+2026-12-13T12:53:56.1932751Z Secret source: Actions
+2026-12-13T12:53:56.1933358Z Cache mode: write
+2026-12-13T12:53:56.1934061Z Prepare workflow directory
+2026-12-13T12:53:56.2228794Z Prepare all required actions
+2026-12-13T12:53:56.2273655Z Getting action download info
+2026-12-13T12:53:56.4923401Z Download action repository 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+2026-12-13T12:53:56.5669207Z Download action repository 'actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0' (SHA:6d4fd22b20465ccc0f7354476588e8df7c9ca0e0)
+2026-12-13T12:53:56.6928683Z Complete job name: Backend lint and unit tests
+2026-12-13T12:53:56.7522633Z ##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+2026-12-13T12:53:56.7523190Z with:
+2026-12-13T12:53:56.7523457Z   persist-credentials: false
+2026-12-13T12:53:56.7523768Z   repository: cmalili/loan-manager
+2026-12-13T12:53:56.7525927Z   token: ***
+2026-12-13T12:53:56.7526312Z   ssh-strict: true
+2026-12-13T12:53:56.7526578Z   ssh-user: git
+2026-12-13T12:53:56.7526835Z   clean: true
+2026-12-13T12:53:56.7527111Z   sparse-checkout-cone-mode: true
+2026-12-13T12:53:56.7527421Z   fetch-depth: 1
+2026-12-13T12:53:56.7527680Z   fetch-tags: false
+2026-12-13T12:53:56.7527947Z   show-progress: true
+2026-12-13T12:53:56.7528217Z   lfs: false
+2026-12-13T12:53:56.7528468Z   submodules: false
+2026-12-13T12:53:56.7528741Z   set-safe-directory: true
+2026-12-13T12:53:56.7529042Z   allow-unsafe-pr-checkout: false
+2026-12-13T12:53:56.7529419Z env:
+2026-12-13T12:53:56.7529661Z   PYTHON_VERSION: 3.12
+2026-12-13T12:53:56.7529933Z   NODE_VERSION: 22
+2026-12-13T12:53:56.7530294Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:53:56.7530657Z ##[endgroup]
+2026-12-13T12:53:57.0009736Z Syncing repository: cmalili/loan-manager
+2026-12-13T12:53:57.0011566Z ##[group]Getting Git version info
+2026-12-13T12:53:57.0012318Z Working directory is '/home/runner/work/loan-manager/loan-manager'
+2026-12-13T12:53:57.0013072Z [command]/usr/bin/git version
+2026-12-13T12:53:57.0013394Z git version 2.56.1
+2026-12-13T12:53:57.0022557Z ##[endgroup]
+2026-12-13T12:53:57.0029995Z Temporarily overriding HOME='/home/runner/work/_temp/9748d051-77dc-4899-90d5-f73e14b3ae6d' before making global git config changes
+2026-12-13T12:53:57.0030882Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-13T12:53:57.0033740Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/loan-manager/loan-manager
+2026-12-13T12:53:57.0098878Z Deleting the contents of '/home/runner/work/loan-manager/loan-manager'
+2026-12-13T12:53:57.0100844Z ##[group]Determining repository object format
+2026-12-13T12:53:57.0101905Z ##[endgroup]
+2026-12-13T12:53:57.0102613Z ##[group]Initializing the repository
+2026-12-13T12:53:57.0104495Z [command]/usr/bin/git init /home/runner/work/loan-manager/loan-manager
+2026-12-13T12:53:57.0203798Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-13T12:53:57.0205044Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-13T12:53:57.0206217Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-13T12:53:57.0207107Z hint: call:
+2026-12-13T12:53:57.0207633Z hint:
+2026-12-13T12:53:57.0208280Z hint: 	git config --global init.defaultBranch <name>
+2026-12-13T12:53:57.0209011Z hint:
+2026-12-13T12:53:57.0209705Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-13T12:53:57.0210762Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-13T12:53:57.0211624Z hint:
+2026-12-13T12:53:57.0212208Z hint: 	git branch -m <name>
+2026-12-13T12:53:57.0212857Z hint:
+2026-12-13T12:53:57.0213649Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-13T12:53:57.0214934Z Initialized empty Git repository in /home/runner/work/loan-manager/loan-manager/.git/
+2026-12-13T12:53:57.0223415Z [command]/usr/bin/git remote add origin https://github.com/cmalili/loan-manager
+2026-12-13T12:53:57.0279916Z ##[endgroup]
+2026-12-13T12:53:57.0280759Z ##[group]Disabling automatic garbage collection
+2026-12-13T12:53:57.0288263Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-13T12:53:57.0327756Z ##[endgroup]
+2026-12-13T12:53:57.0328879Z ##[group]Setting up auth
+2026-12-13T12:53:57.0329402Z Removing SSH command configuration
+2026-12-13T12:53:57.0332671Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-13T12:53:57.0371353Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-13T12:53:57.0781538Z Removing HTTP extra header
+2026-12-13T12:53:57.0785714Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-13T12:53:57.0821806Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-13T12:53:57.1050742Z Removing includeIf entries pointing to credentials config files
+2026-12-13T12:53:57.1051828Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-13T12:53:57.1080954Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-13T12:53:57.1312248Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-13T12:53:57.1347665Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/loan-manager/loan-manager/.git.path /home/runner/work/_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config
+2026-12-13T12:53:57.1377077Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/loan-manager/loan-manager/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config
+2026-12-13T12:53:57.1408947Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config
+2026-12-13T12:53:57.1471835Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config
+2026-12-13T12:53:57.1498837Z ##[endgroup]
+2026-12-13T12:53:57.1499341Z ##[group]Fetching the repository
+2026-12-13T12:53:57.1504321Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +0c2cdfbd90f00fb5b57de9dd0004e18640453db2:refs/remotes/pull/2/merge
+2026-12-13T12:53:57.6450556Z From https://github.com/cmalili/loan-manager
+2026-12-13T12:53:57.6452034Z  * [new ref]         0c2cdfbd90f00fb5b57de9dd0004e18640453db2 -> pull/2/merge
+2026-12-13T12:53:57.6457568Z ##[endgroup]
+2026-12-13T12:53:57.6458566Z ##[group]Determining the checkout info
+2026-12-13T12:53:57.6459656Z ##[endgroup]
+2026-12-13T12:53:57.6461807Z [command]/usr/bin/git sparse-checkout disable
+2026-12-13T12:53:57.6510409Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-13T12:53:57.6538423Z ##[group]Checking out the ref
+2026-12-13T12:53:57.6540766Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/2/merge
+2026-12-13T12:53:57.6659197Z Note: switching to 'refs/remotes/pull/2/merge'.
+2026-12-13T12:53:57.6659803Z 
+2026-12-13T12:53:57.6660387Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-12-13T12:53:57.6662175Z changes and commit them, and you can discard any commits you make in this
+2026-12-13T12:53:57.6663791Z state without impacting any branches by switching back to a branch.
+2026-12-13T12:53:57.6664718Z 
+2026-12-13T12:53:57.6665355Z If you want to create a new branch to retain commits you create, you may
+2026-12-13T12:53:57.6667011Z do so (now or later) by using -c with the switch command. Example:
+2026-12-13T12:53:57.6667719Z 
+2026-12-13T12:53:57.6668124Z   git switch -c <new-branch-name>
+2026-12-13T12:53:57.6668570Z 
+2026-12-13T12:53:57.6668938Z Or undo this operation with:
+2026-12-13T12:53:57.6669510Z 
+2026-12-13T12:53:57.6669978Z   git switch -
+2026-12-13T12:53:57.6670439Z 
+2026-12-13T12:53:57.6671279Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-12-13T12:53:57.6672218Z 
+2026-12-13T12:53:57.6673562Z HEAD is now at 0c2cdfb Merge bbfee688b4f929675f18b6da7a6fb4e3a2d2d4ba into c9dd938056a4441f4a258261b8291ac5c3cc5398
+2026-12-13T12:53:57.6677383Z ##[endgroup]
+2026-12-13T12:53:57.6708851Z [command]/usr/bin/git log -1 --format=%H
+2026-12-13T12:53:57.6731084Z 0c2cdfbd90f00fb5b57de9dd0004e18640453db2
+2026-12-13T12:53:57.6738636Z ##[group]Removing auth
+2026-12-13T12:53:57.6739782Z Removing SSH command configuration
+2026-12-13T12:53:57.6741526Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-13T12:53:57.6769079Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-13T12:53:57.6993364Z Removing HTTP extra header
+2026-12-13T12:53:57.6995541Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-13T12:53:57.7022822Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-13T12:53:57.7239440Z Removing includeIf entries pointing to credentials config files
+2026-12-13T12:53:57.7240984Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-13T12:53:57.7260940Z includeif.gitdir:/home/runner/work/loan-manager/loan-manager/.git.path
+2026-12-13T12:53:57.7262640Z includeif.gitdir:/home/runner/work/loan-manager/loan-manager/.git/worktrees/*.path
+2026-12-13T12:53:57.7264482Z includeif.gitdir:/github/workspace/.git.path
+2026-12-13T12:53:57.7265568Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-13T12:53:57.7269062Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/loan-manager/loan-manager/.git.path
+2026-12-13T12:53:57.7289489Z /home/runner/work/_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config
+2026-12-13T12:53:57.7298940Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/loan-manager/loan-manager/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-bac6e256\-7204\-4ead\-b409\-966c83c224af\.config
+2026-12-13T12:53:57.7331325Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/loan-manager/loan-manager/.git/worktrees/*.path
+2026-12-13T12:53:57.7352221Z /home/runner/work/_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config
+2026-12-13T12:53:57.7360544Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/loan-manager/loan-manager/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-bac6e256\-7204\-4ead\-b409\-966c83c224af\.config
+2026-12-13T12:53:57.7388781Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+2026-12-13T12:53:57.7410268Z /github/runner_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config
+2026-12-13T12:53:57.7417398Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-bac6e256\-7204\-4ead\-b409\-966c83c224af\.config
+2026-12-13T12:53:57.7446307Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+2026-12-13T12:53:57.7468841Z /github/runner_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config
+2026-12-13T12:53:57.7474922Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-bac6e256\-7204\-4ead\-b409\-966c83c224af\.config
+2026-12-13T12:53:57.7507129Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-13T12:53:57.7726734Z Removing credentials config '/home/runner/work/_temp/git-credentials-bac6e256-7204-4ead-b409-966c83c224af.config'
+2026-12-13T12:53:57.7733796Z ##[endgroup]
+2026-12-13T12:53:57.8069704Z ##[group]Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+2026-12-13T12:53:57.8070764Z with:
+2026-12-13T12:53:57.8071328Z   python-version: 3.12
+2026-12-13T12:53:57.8071948Z   cache: pip
+2026-12-13T12:53:57.8072888Z   cache-dependency-path: backend/requirements.txt
+backend/requirements-dev.txt
+
+2026-12-13T12:53:57.8074025Z   check-latest: false
+2026-12-13T12:53:57.8079653Z   token: ***
+2026-12-13T12:53:57.8080516Z   mirror: https://raw.githubusercontent.com/actions/python-versions/main
+2026-12-13T12:53:57.8081573Z   update-environment: true
+2026-12-13T12:53:57.8082261Z   allow-prereleases: false
+2026-12-13T12:53:57.8082936Z   freethreaded: false
+2026-12-13T12:53:57.8083536Z env:
+2026-12-13T12:53:57.8084076Z   PYTHON_VERSION: 3.12
+2026-12-13T12:53:57.8084696Z   NODE_VERSION: 22
+2026-12-13T12:53:57.8085398Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:53:57.8086558Z ##[endgroup]
+2026-12-13T12:53:57.8873738Z ##[group]Installed versions
+2026-12-13T12:53:57.8956968Z Successfully set up CPython (3.12.16)
+2026-12-13T12:53:57.8958171Z ##[endgroup]
+2026-12-13T12:53:57.9275339Z [command]/opt/hostedtoolcache/Python/3.12.16/x64/bin/pip cache dir
+2026-12-13T12:53:58.1709338Z /home/runner/.cache/pip
+2026-12-13T12:53:58.3270676Z pip cache is not found
+2026-12-13T12:53:58.3426904Z ##[group]Run python -m pip install -r requirements-dev.txt
+2026-12-13T12:53:58.3428001Z [36;1mpython -m pip install -r requirements-dev.txt[0m
+2026-12-13T12:53:58.3462761Z shell: /usr/bin/bash -e {0}
+2026-12-13T12:53:58.3463399Z env:
+2026-12-13T12:53:58.3463919Z   PYTHON_VERSION: 3.12
+2026-12-13T12:53:58.3464508Z   NODE_VERSION: 22
+2026-12-13T12:53:58.3465208Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:53:58.3466282Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:53:58.3467367Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-12-13T12:53:58.3468465Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:53:58.3469462Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:53:58.3470453Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:53:58.3471660Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-12-13T12:53:58.3472568Z ##[endgroup]
+2026-12-13T12:53:58.9328240Z Collecting alembic==1.18.4 (from -r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 1))
+2026-12-13T12:53:59.0125489Z   Downloading alembic-1.18.4-py3-none-any.whl.metadata (7.2 kB)
+2026-12-13T12:53:59.0649064Z Collecting fastapi==0.135.3 (from -r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 2))
+2026-12-13T12:53:59.0779917Z   Downloading fastapi-0.135.3-py3-none-any.whl.metadata (28 kB)
+2026-12-13T12:53:59.1825632Z Collecting pydantic==2.12.5 (from -r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 3))
+2026-12-13T12:53:59.1954528Z   Downloading pydantic-2.12.5-py3-none-any.whl.metadata (90 kB)
+2026-12-13T12:53:59.2348791Z Collecting psycopg==3.3.3 (from psycopg[binary]==3.3.3->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 4))
+2026-12-13T12:53:59.2475855Z   Downloading psycopg-3.3.3-py3-none-any.whl.metadata (4.3 kB)
+2026-12-13T12:53:59.4437875Z Collecting SQLAlchemy==2.0.49 (from -r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 5))
+2026-12-13T12:53:59.4567374Z   Downloading sqlalchemy-2.0.49-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (9.5 kB)
+2026-12-13T12:53:59.4857046Z Collecting uvicorn==0.44.0 (from -r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 6))
+2026-12-13T12:53:59.4983386Z   Downloading uvicorn-0.44.0-py3-none-any.whl.metadata (6.7 kB)
+2026-12-13T12:53:59.7194769Z Collecting ruff==0.15.13 (from -r requirements-dev.txt (line 3))
+2026-12-13T12:53:59.7326740Z   Downloading ruff-0.15.13-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (26 kB)
+2026-12-13T12:53:59.7596807Z Collecting Mako (from alembic==1.18.4->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 1))
+2026-12-13T12:53:59.7725345Z   Downloading mako-1.4.3-py3-none-any.whl.metadata (2.9 kB)
+2026-12-13T12:53:59.7997707Z Collecting typing-extensions>=4.12 (from alembic==1.18.4->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 1))
+2026-12-13T12:53:59.8122981Z   Downloading typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+2026-12-13T12:53:59.8402644Z Collecting starlette>=0.46.0 (from fastapi==0.135.3->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 2))
+2026-12-13T12:53:59.8529046Z   Downloading starlette-1.10.0-py3-none-any.whl.metadata (6.6 kB)
+2026-12-13T12:53:59.8752814Z Collecting typing-inspection>=0.4.2 (from fastapi==0.135.3->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 2))
+2026-12-13T12:53:59.8877833Z   Downloading typing_inspection-0.4.5-py3-none-any.whl.metadata (2.6 kB)
+2026-12-13T12:53:59.9093279Z Collecting annotated-doc>=0.0.2 (from fastapi==0.135.3->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 2))
+2026-12-13T12:53:59.9222798Z   Downloading annotated_doc-0.0.7-py3-none-any.whl.metadata (6.4 kB)
+2026-12-13T12:53:59.9446592Z Collecting annotated-types>=0.6.0 (from pydantic==2.12.5->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 3))
+2026-12-13T12:53:59.9573355Z   Downloading annotated_types-0.8.0-py3-none-any.whl.metadata (15 kB)
+2026-12-13T12:54:00.4783516Z Collecting pydantic-core==2.41.5 (from pydantic==2.12.5->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 3))
+2026-12-13T12:54:00.4912136Z   Downloading pydantic_core-2.41.5-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (7.3 kB)
+2026-12-13T12:54:00.5997960Z Collecting greenlet>=1 (from SQLAlchemy==2.0.49->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 5))
+2026-12-13T12:54:00.6126978Z   Downloading greenlet-3.5.6-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl.metadata (3.8 kB)
+2026-12-13T12:54:00.6379208Z Collecting click>=7.0 (from uvicorn==0.44.0->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 6))
+2026-12-13T12:54:00.6507252Z   Downloading click-8.5.1-py3-none-any.whl.metadata (2.6 kB)
+2026-12-13T12:54:00.6722659Z Collecting h11>=0.8 (from uvicorn==0.44.0->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 6))
+2026-12-13T12:54:00.6851740Z   Downloading h11-0.16.0-py3-none-any.whl.metadata (8.3 kB)
+2026-12-13T12:54:00.8013048Z Collecting psycopg-binary==3.3.3 (from psycopg[binary]==3.3.3->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 4))
+2026-12-13T12:54:00.8144182Z   Downloading psycopg_binary-3.3.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.7 kB)
+2026-12-13T12:54:00.8404986Z Collecting anyio<5,>=4.0.0 (from starlette>=0.46.0->fastapi==0.135.3->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 2))
+2026-12-13T12:54:00.8530698Z   Downloading anyio-4.16.0-py3-none-any.whl.metadata (4.7 kB)
+2026-12-13T12:54:00.8764621Z Collecting idna>=2.8 (from anyio<5,>=4.0.0->starlette>=0.46.0->fastapi==0.135.3->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 2))
+2026-12-13T12:54:00.8890971Z   Downloading idna-3.22-py3-none-any.whl.metadata (7.2 kB)
+2026-12-13T12:54:00.9484536Z Collecting MarkupSafe>=2.0 (from Mako->alembic==1.18.4->-r /home/runner/work/loan-manager/loan-manager/backend/requirements.txt (line 1))
+2026-12-13T12:54:00.9611796Z   Downloading markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.7 kB)
+2026-12-13T12:54:00.9768743Z Downloading alembic-1.18.4-py3-none-any.whl (263 kB)
+2026-12-13T12:54:01.0056865Z Downloading fastapi-0.135.3-py3-none-any.whl (117 kB)
+2026-12-13T12:54:01.0210838Z Downloading pydantic-2.12.5-py3-none-any.whl (463 kB)
+2026-12-13T12:54:01.0466604Z Downloading psycopg-3.3.3-py3-none-any.whl (212 kB)
+2026-12-13T12:54:01.0617288Z Downloading sqlalchemy-2.0.49-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (3.4 MB)
+2026-12-13T12:54:01.1088320Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 3.4/3.4 MB 72.6 MB/s  0:00:00
+2026-12-13T12:54:01.1214603Z Downloading uvicorn-0.44.0-py3-none-any.whl (69 kB)
+2026-12-13T12:54:01.1359811Z Downloading ruff-0.15.13-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (11.4 MB)
+2026-12-13T12:54:01.2144422Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 11.4/11.4 MB 146.5 MB/s  0:00:00
+2026-12-13T12:54:01.2293142Z Downloading psycopg_binary-3.3.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (5.2 MB)
+2026-12-13T12:54:01.2627589Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 5.2/5.2 MB 154.3 MB/s  0:00:00
+2026-12-13T12:54:01.2753562Z Downloading pydantic_core-2.41.5-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (2.1 MB)
+2026-12-13T12:54:01.2924981Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.1/2.1 MB 120.4 MB/s  0:00:00
+2026-12-13T12:54:01.3050664Z Downloading annotated_doc-0.0.7-py3-none-any.whl (5.3 kB)
+2026-12-13T12:54:01.3191839Z Downloading annotated_types-0.8.0-py3-none-any.whl (13 kB)
+2026-12-13T12:54:01.3330301Z Downloading click-8.5.1-py3-none-any.whl (126 kB)
+2026-12-13T12:54:01.3474308Z Downloading greenlet-3.5.6-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl (621 kB)
+2026-12-13T12:54:01.3514775Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 621.4/621.4 kB 139.5 MB/s  0:00:00
+2026-12-13T12:54:01.3637718Z Downloading h11-0.16.0-py3-none-any.whl (37 kB)
+2026-12-13T12:54:01.3778222Z Downloading starlette-1.10.0-py3-none-any.whl (80 kB)
+2026-12-13T12:54:01.3922521Z Downloading anyio-4.16.0-py3-none-any.whl (134 kB)
+2026-12-13T12:54:01.4061870Z Downloading idna-3.22-py3-none-any.whl (70 kB)
+2026-12-13T12:54:01.4204107Z Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+2026-12-13T12:54:01.4340503Z Downloading typing_inspection-0.4.5-py3-none-any.whl (14 kB)
+2026-12-13T12:54:01.4476029Z Downloading mako-1.4.3-py3-none-any.whl (80 kB)
+2026-12-13T12:54:01.4618393Z Downloading markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (22 kB)
+2026-12-13T12:54:01.5696856Z Installing collected packages: typing-extensions, ruff, psycopg-binary, MarkupSafe, idna, h11, greenlet, click, annotated-types, annotated-doc, uvicorn, typing-inspection, SQLAlchemy, pydantic-core, psycopg, Mako, anyio, starlette, pydantic, alembic, fastapi
+2026-12-13T12:54:03.7516091Z 
+2026-12-13T12:54:03.7531758Z Successfully installed Mako-1.4.3 MarkupSafe-3.0.4 SQLAlchemy-2.0.49 alembic-1.18.4 annotated-doc-0.0.7 annotated-types-0.8.0 anyio-4.16.0 click-8.5.1 fastapi-0.135.3 greenlet-3.5.6 h11-0.16.0 idna-3.22 psycopg-3.3.3 psycopg-binary-3.3.3 pydantic-2.12.5 pydantic-core-2.41.5 ruff-0.15.13 starlette-1.10.0 typing-extensions-4.16.0 typing-inspection-0.4.5 uvicorn-0.44.0
+2026-12-13T12:54:03.7538410Z 
+2026-12-13T12:54:03.7538716Z [notice] A new release of pip is available: 26.3 -> 26.3.1
+2026-12-13T12:54:03.7538970Z [notice] To update, run: pip install --upgrade pip
+2026-12-13T12:54:03.8597336Z ##[group]Run ruff check --output-format=github .
+2026-12-13T12:54:03.8597584Z [36;1mruff check --output-format=github .[0m
+2026-12-13T12:54:03.8627934Z shell: /usr/bin/bash -e {0}
+2026-12-13T12:54:03.8628090Z env:
+2026-12-13T12:54:03.8628212Z   PYTHON_VERSION: 3.12
+2026-12-13T12:54:03.8628340Z   NODE_VERSION: 22
+2026-12-13T12:54:03.8628600Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:54:03.8628821Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.8629065Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-12-13T12:54:03.8629311Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.8629534Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.8629757Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.8629986Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-12-13T12:54:03.8630192Z ##[endgroup]
+2026-12-13T12:54:03.8791222Z ##[error]alembic/versions/2960f8f6d267_add_late_charge_interest_period_tracking.py:8:1: I001 Import block is un-sorted or un-formatted
+  help: Organize imports
+2026-12-13T12:54:03.8797004Z ##[error]alembic/versions/b10787dd0d5f_create_initial_schema.py:8:1: I001 Import block is un-sorted or un-formatted
+  help: Organize imports
+2026-12-13T12:54:03.8798631Z ##[error]Process completed with exit code 1.
+2026-12-13T12:54:03.8832149Z ##[group]Run ruff format --check .
+2026-12-13T12:54:03.8832329Z [36;1mruff format --check .[0m
+2026-12-13T12:54:03.8857904Z shell: /usr/bin/bash -e {0}
+2026-12-13T12:54:03.8858050Z env:
+2026-12-13T12:54:03.8858173Z   PYTHON_VERSION: 3.12
+2026-12-13T12:54:03.8858305Z   NODE_VERSION: 22
+2026-12-13T12:54:03.8858471Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:54:03.8858701Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.8858952Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-12-13T12:54:03.8859208Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.8859433Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.8859655Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.8859877Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-12-13T12:54:03.8860067Z ##[endgroup]
+2026-12-13T12:54:03.9006307Z Would reformat: alembic/versions/b10787dd0d5f_create_initial_schema.py
+2026-12-13T12:54:03.9006796Z 1 file would be reformatted, 64 files already formatted
+2026-12-13T12:54:03.9015414Z ##[error]Process completed with exit code 1.
+2026-12-13T12:54:03.9040143Z ##[group]Run python -m unittest discover -s tests/unit -v
+2026-12-13T12:54:03.9040388Z [36;1mpython -m unittest discover -s tests/unit -v[0m
+2026-12-13T12:54:03.9066811Z shell: /usr/bin/bash -e {0}
+2026-12-13T12:54:03.9066959Z env:
+2026-12-13T12:54:03.9067085Z   PYTHON_VERSION: 3.12
+2026-12-13T12:54:03.9067358Z   NODE_VERSION: 22
+2026-12-13T12:54:03.9067530Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:54:03.9067759Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.9068007Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-12-13T12:54:03.9068259Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.9068482Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.9068705Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:03.9068936Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-12-13T12:54:03.9069155Z ##[endgroup]
+2026-12-13T12:54:04.5236711Z test_get_current_user_rejects_invalid_token (test_api_dependencies.ApiDependencyTests.test_get_current_user_rejects_invalid_token) ... ok
+2026-12-13T12:54:04.5254033Z test_get_current_user_rejects_missing_credentials (test_api_dependencies.ApiDependencyTests.test_get_current_user_rejects_missing_credentials) ... ok
+2026-12-13T12:54:04.5254996Z test_get_current_user_returns_user_for_valid_token (test_api_dependencies.ApiDependencyTests.test_get_current_user_returns_user_for_valid_token) ... ok
+2026-12-13T12:54:04.5255885Z test_require_admin_user_rejects_staff (test_api_dependencies.ApiDependencyTests.test_require_admin_user_rejects_staff) ... ok
+2026-12-13T12:54:04.5256865Z test_login_returns_401_on_inactive_user (test_auth_routes.AuthRouteTests.test_login_returns_401_on_inactive_user) ... ok
+2026-12-13T12:54:04.5257504Z test_login_returns_401_on_invalid_credentials (test_auth_routes.AuthRouteTests.test_login_returns_401_on_invalid_credentials) ... ok
+2026-12-13T12:54:04.5257956Z test_login_returns_token_and_user (test_auth_routes.AuthRouteTests.test_login_returns_token_and_user) ... ok
+2026-12-13T12:54:04.5480320Z test_authenticate_user_rejects_inactive_user (test_auth_service.AuthServiceTests.test_authenticate_user_rejects_inactive_user) ... ok
+2026-12-13T12:54:04.5715260Z test_authenticate_user_rejects_invalid_credentials (test_auth_service.AuthServiceTests.test_authenticate_user_rejects_invalid_credentials) ... ok
+2026-12-13T12:54:04.5946671Z test_authenticate_user_returns_user_for_valid_credentials (test_auth_service.AuthServiceTests.test_authenticate_user_returns_user_for_valid_credentials) ... ok
+2026-12-13T12:54:04.6064673Z test_create_and_decode_access_token_round_trip (test_auth_service.AuthServiceTests.test_create_and_decode_access_token_round_trip) ... ok
+2026-12-13T12:54:04.6523050Z test_hash_password_and_verify_password_round_trip (test_auth_service.AuthServiceTests.test_hash_password_and_verify_password_round_trip) ... ok
+2026-12-13T12:54:04.6640208Z test_issue_access_token_for_user_embeds_identity (test_auth_service.AuthServiceTests.test_issue_access_token_for_user_embeds_identity) ... ok
+2026-12-13T12:54:04.6758008Z test_verify_password_rejects_malformed_hash (test_auth_service.AuthServiceTests.test_verify_password_rejects_malformed_hash) ... ok
+2026-12-13T12:54:04.6760374Z test_create_borrower_passes_schema_to_service (test_borrower_routes.BorrowerRouteTests.test_create_borrower_passes_schema_to_service) ... ok
+2026-12-13T12:54:04.6761948Z test_deactivate_borrower_returns_404_when_missing (test_borrower_routes.BorrowerRouteTests.test_deactivate_borrower_returns_404_when_missing) ... ok
+2026-12-13T12:54:04.6763482Z test_deactivate_borrower_returns_inactive_borrower (test_borrower_routes.BorrowerRouteTests.test_deactivate_borrower_returns_inactive_borrower) ... ok
+2026-12-13T12:54:04.6764700Z test_get_borrower_returns_404_when_missing (test_borrower_routes.BorrowerRouteTests.test_get_borrower_returns_404_when_missing) ... ok
+2026-12-13T12:54:04.6766862Z test_get_borrower_returns_borrower (test_borrower_routes.BorrowerRouteTests.test_get_borrower_returns_borrower) ... ok
+2026-12-13T12:54:04.6767685Z test_list_borrower_loans_returns_404_when_borrower_missing (test_borrower_routes.BorrowerRouteTests.test_list_borrower_loans_returns_404_when_borrower_missing) ... ok
+2026-12-13T12:54:04.6769843Z test_list_borrower_loans_returns_history (test_borrower_routes.BorrowerRouteTests.test_list_borrower_loans_returns_history) ... ok
+2026-12-13T12:54:04.6771317Z test_update_borrower_passes_partial_schema_to_service (test_borrower_routes.BorrowerRouteTests.test_update_borrower_passes_partial_schema_to_service) ... ok
+2026-12-13T12:54:04.6772499Z test_update_borrower_returns_404_when_missing (test_borrower_routes.BorrowerRouteTests.test_update_borrower_returns_404_when_missing) ... ok
+2026-12-13T12:54:04.6780951Z test_create_borrower_records_audit_log (test_borrower_service.BorrowerServiceTests.test_create_borrower_records_audit_log) ... ok
+2026-12-13T12:54:04.6796586Z test_deactivate_borrower_records_status_change_audit_log (test_borrower_service.BorrowerServiceTests.test_deactivate_borrower_records_status_change_audit_log) ... ok
+2026-12-13T12:54:04.6798832Z test_get_borrower_raises_when_missing (test_borrower_service.BorrowerServiceTests.test_get_borrower_raises_when_missing) ... ok
+2026-12-13T12:54:04.6805003Z test_update_borrower_records_audit_log (test_borrower_service.BorrowerServiceTests.test_update_borrower_records_audit_log) ... ok
+2026-12-13T12:54:04.6810831Z test_get_settings_accepts_production_values (test_config.ConfigTests.test_get_settings_accepts_production_values) ... ok
+2026-12-13T12:54:04.6815922Z test_get_settings_rejects_insecure_cors_origin_in_production (test_config.ConfigTests.test_get_settings_rejects_insecure_cors_origin_in_production) ... ok
+2026-12-13T12:54:04.6820498Z test_get_settings_rejects_placeholder_auth_secret_in_production (test_config.ConfigTests.test_get_settings_rejects_placeholder_auth_secret_in_production) ... ok
+2026-12-13T12:54:04.6824713Z test_get_settings_rejects_short_auth_secret_in_production (test_config.ConfigTests.test_get_settings_rejects_short_auth_secret_in_production) ... ok
+2026-12-13T12:54:04.6829083Z test_get_settings_requires_auth_secret_in_production (test_config.ConfigTests.test_get_settings_requires_auth_secret_in_production) ... ok
+2026-12-13T12:54:04.6833003Z test_get_settings_uses_development_defaults (test_config.ConfigTests.test_get_settings_uses_development_defaults) ... ok
+2026-12-13T12:54:04.6967653Z test_main_creates_active_admin_user (test_create_admin_script.CreateAdminScriptTests.test_main_creates_active_admin_user) ... ok
+2026-12-13T12:54:04.6980177Z test_main_is_idempotent_for_existing_active_admin (test_create_admin_script.CreateAdminScriptTests.test_main_is_idempotent_for_existing_active_admin) ... ok
+2026-12-13T12:54:04.6991686Z test_main_rejects_existing_non_admin_user (test_create_admin_script.CreateAdminScriptTests.test_main_rejects_existing_non_admin_user) ... ok
+2026-12-13T12:54:04.6997762Z test_read_password_requires_env_when_not_interactive (test_create_admin_script.CreateAdminScriptTests.test_read_password_requires_env_when_not_interactive) ... ok
+2026-12-13T12:54:04.7000694Z test_create_loan_returns_400_on_rule_violation (test_loan_routes.LoanRouteTests.test_create_loan_returns_400_on_rule_violation) ... ok
+2026-12-13T12:54:04.7001649Z test_create_loan_returns_403_when_authenticated_user_mismatches_creator (test_loan_routes.LoanRouteTests.test_create_loan_returns_403_when_authenticated_user_mismatches_creator) ... ok
+2026-12-13T12:54:04.7003187Z test_create_loan_returns_404_when_borrower_is_missing (test_loan_routes.LoanRouteTests.test_create_loan_returns_404_when_borrower_is_missing) ... ok
+2026-12-13T12:54:04.7005354Z test_create_loan_returns_404_when_creator_is_missing (test_loan_routes.LoanRouteTests.test_create_loan_returns_404_when_creator_is_missing) ... ok
+2026-12-13T12:54:04.7007251Z test_create_loan_returns_409_on_active_loan_conflict (test_loan_routes.LoanRouteTests.test_create_loan_returns_409_on_active_loan_conflict) ... ok
+2026-12-13T12:54:04.7008346Z test_create_loan_returns_created_loan (test_loan_routes.LoanRouteTests.test_create_loan_returns_created_loan) ... ok
+2026-12-13T12:54:04.7009868Z test_list_loan_schedule_returns_404_when_loan_missing (test_loan_routes.LoanRouteTests.test_list_loan_schedule_returns_404_when_loan_missing) ... ok
+2026-12-13T12:54:04.7011153Z test_list_loan_schedule_returns_items (test_loan_routes.LoanRouteTests.test_list_loan_schedule_returns_items) ... ok
+2026-12-13T12:54:04.7015674Z test_calculate_end_date_supports_weekly_and_monthly (test_loan_service.LoanServiceTests.test_calculate_end_date_supports_weekly_and_monthly) ... ok
+2026-12-13T12:54:04.7027261Z test_create_loan_allows_draft_even_if_active_loan_exists (test_loan_service.LoanServiceTests.test_create_loan_allows_draft_even_if_active_loan_exists) ... ok
+2026-12-13T12:54:04.7045030Z test_create_loan_computes_end_date_and_standard_rate (test_loan_service.LoanServiceTests.test_create_loan_computes_end_date_and_standard_rate) ... ok
+2026-12-13T12:54:04.7048897Z test_create_loan_raises_when_borrower_is_missing (test_loan_service.LoanServiceTests.test_create_loan_raises_when_borrower_is_missing) ... ok
+2026-12-13T12:54:04.7052063Z test_create_loan_raises_when_creator_is_missing (test_loan_service.LoanServiceTests.test_create_loan_raises_when_creator_is_missing) ... ok
+2026-12-13T12:54:04.7056284Z test_create_loan_rejects_non_standard_grace_period (test_loan_service.LoanServiceTests.test_create_loan_rejects_non_standard_grace_period) ... ok
+2026-12-13T12:54:04.7061515Z test_create_loan_rejects_second_active_loan_for_borrower (test_loan_service.LoanServiceTests.test_create_loan_rejects_second_active_loan_for_borrower) ... ok
+2026-12-13T12:54:04.7065648Z test_get_periodic_interest_rate_uses_standard_v1_rates (test_loan_service.LoanServiceTests.test_get_periodic_interest_rate_uses_standard_v1_rates) ... ok
+2026-12-13T12:54:04.7069928Z test_list_loan_schedule_items_requires_existing_loan (test_loan_service.LoanServiceTests.test_list_loan_schedule_items_requires_existing_loan) ... ok
+2026-12-13T12:54:04.7076882Z test_list_loan_schedule_items_returns_installments (test_loan_service.LoanServiceTests.test_list_loan_schedule_items_returns_installments) ... ok
+2026-12-13T12:54:04.7080815Z test_loan_schema_rejects_more_than_two_decimal_places (test_loan_service.LoanServiceTests.test_loan_schema_rejects_more_than_two_decimal_places) ... ok
+2026-12-13T12:54:04.7081391Z test_health_check_returns_ok (test_main.MainRouteTests.test_health_check_returns_ok) ... ok
+2026-12-13T12:54:04.7083719Z test_readiness_check_returns_503_when_database_is_unavailable (test_main.MainRouteTests.test_readiness_check_returns_503_when_database_is_unavailable) ... ok
+2026-12-13T12:54:04.7124389Z test_readiness_check_returns_ready_when_database_connects (test_main.MainRouteTests.test_readiness_check_returns_ready_when_database_connects) ... ok
+2026-12-13T12:54:04.7133417Z test_process_loan_accrues_late_charge_interest_by_completed_periods (test_overdue_service.OverdueServiceTests.test_process_loan_accrues_late_charge_interest_by_completed_periods) ... ok
+2026-12-13T12:54:04.7138765Z test_process_loan_cures_overdue_status_when_overdue_items_are_fully_settled (test_overdue_service.OverdueServiceTests.test_process_loan_cures_overdue_status_when_overdue_items_are_fully_settled) ... ok
+2026-12-13T12:54:04.7145727Z test_process_loan_marks_schedule_item_overdue_and_creates_one_late_charge (test_overdue_service.OverdueServiceTests.test_process_loan_marks_schedule_item_overdue_and_creates_one_late_charge) ... ok
+2026-12-13T12:54:04.7150143Z test_process_loan_records_status_change_audit_when_closing_loan (test_overdue_service.OverdueServiceTests.test_process_loan_records_status_change_audit_when_closing_loan) ... ok
+2026-12-13T12:54:04.7152162Z test_record_payment_returns_400_on_validation_error (test_payment_routes.PaymentRouteTests.test_record_payment_returns_400_on_validation_error) ... ok
+2026-12-13T12:54:04.7153754Z test_record_payment_returns_403_on_authenticated_user_mismatch (test_payment_routes.PaymentRouteTests.test_record_payment_returns_403_on_authenticated_user_mismatch) ... ok
+2026-12-13T12:54:04.7156287Z test_record_payment_returns_403_on_backdated_payment_restriction (test_payment_routes.PaymentRouteTests.test_record_payment_returns_403_on_backdated_payment_restriction) ... ok
+2026-12-13T12:54:04.7157853Z test_record_payment_returns_404_when_borrower_missing (test_payment_routes.PaymentRouteTests.test_record_payment_returns_404_when_borrower_missing) ... ok
+2026-12-13T12:54:04.7159433Z test_record_payment_returns_404_when_loan_missing (test_payment_routes.PaymentRouteTests.test_record_payment_returns_404_when_loan_missing) ... ok
+2026-12-13T12:54:04.7160924Z test_record_payment_returns_404_when_user_missing (test_payment_routes.PaymentRouteTests.test_record_payment_returns_404_when_user_missing) ... ok
+2026-12-13T12:54:04.7162410Z test_record_payment_returns_created_payment (test_payment_routes.PaymentRouteTests.test_record_payment_returns_created_payment) ... ok
+2026-12-13T12:54:04.7173646Z test_payment_schema_rejects_more_than_two_decimal_places (test_payment_service.PaymentServiceTests.test_payment_schema_rejects_more_than_two_decimal_places) ... ok
+2026-12-13T12:54:04.7187886Z test_record_payment_allocates_all_late_charge_interest_first (test_payment_service.PaymentServiceTests.test_record_payment_allocates_all_late_charge_interest_first) ... ok
+2026-12-13T12:54:04.7200805Z test_record_payment_allocates_all_regular_interest_first (test_payment_service.PaymentServiceTests.test_record_payment_allocates_all_regular_interest_first) ... ok
+2026-12-13T12:54:04.7213764Z test_record_payment_allocates_in_required_order (test_payment_service.PaymentServiceTests.test_record_payment_allocates_in_required_order) ... ok
+2026-12-13T12:54:04.7225507Z test_record_payment_full_payoff_closes_loan (test_payment_service.PaymentServiceTests.test_record_payment_full_payoff_closes_loan) ... ok
+2026-12-13T12:54:04.7230880Z test_record_payment_rejects_backdated_payment_for_non_admin_user (test_payment_service.PaymentServiceTests.test_record_payment_rejects_backdated_payment_for_non_admin_user) ... ok
+2026-12-13T12:54:04.7236055Z test_record_payment_rejects_borrower_mismatch (test_payment_service.PaymentServiceTests.test_record_payment_rejects_borrower_mismatch) ... ok
+2026-12-13T12:54:04.7240199Z test_record_payment_rejects_cancelled_loan (test_payment_service.PaymentServiceTests.test_record_payment_rejects_cancelled_loan) ... ok
+2026-12-13T12:54:04.7251087Z test_record_payment_rejects_overpayment (test_payment_service.PaymentServiceTests.test_record_payment_rejects_overpayment) ... ok
+2026-12-13T12:54:04.7252469Z test_build_schedule_items_returns_pending_orm_rows (test_repayment_schedule.RepaymentScheduleTests.test_build_schedule_items_returns_pending_orm_rows) ... ok
+2026-12-13T12:54:04.7253632Z test_monthly_schedule_handles_rounding_in_final_installment (test_repayment_schedule.RepaymentScheduleTests.test_monthly_schedule_handles_rounding_in_final_installment) ... ok
+2026-12-13T12:54:04.7254805Z test_weekly_schedule_has_expected_due_dates_and_totals (test_repayment_schedule.RepaymentScheduleTests.test_weekly_schedule_has_expected_due_dates_and_totals) ... ok
+2026-12-13T12:54:04.7256036Z test_get_dashboard_summary_returns_summary (test_report_routes.ReportRouteTests.test_get_dashboard_summary_returns_summary) ... ok
+2026-12-13T12:54:04.7257921Z test_list_overdue_loans_returns_report_rows (test_report_routes.ReportRouteTests.test_list_overdue_loans_returns_report_rows) ... ok
+2026-12-13T12:54:04.7259458Z test_list_recent_payments_returns_rows (test_report_routes.ReportRouteTests.test_list_recent_payments_returns_rows) ... ok
+2026-12-13T12:54:04.7264305Z test_build_overdue_loan_summary_uses_source_of_truth_balances (test_reporting_service.ReportingServiceTests.test_build_overdue_loan_summary_uses_source_of_truth_balances) ... ok
+2026-12-13T12:54:04.7280015Z test_get_dashboard_summary_combines_counts_and_balances (test_reporting_service.ReportingServiceTests.test_get_dashboard_summary_combines_counts_and_balances) ... ok
+2026-12-13T12:54:04.7286879Z test_list_borrower_loan_history_requires_existing_borrower (test_reporting_service.ReportingServiceTests.test_list_borrower_loan_history_requires_existing_borrower) ... ok
+2026-12-13T12:54:04.7295714Z test_list_overdue_loans_processes_overdue_state_before_querying (test_reporting_service.ReportingServiceTests.test_list_overdue_loans_processes_overdue_state_before_querying) ... ok
+2026-12-13T12:54:04.7301927Z test_list_recent_payments_returns_recorded_payments (test_reporting_service.ReportingServiceTests.test_list_recent_payments_returns_recorded_payments) ... ok
+2026-12-13T12:54:04.7315648Z test_get_db_yields_session_and_closes_it (test_session.SessionModuleTests.test_get_db_yields_session_and_closes_it) ... ok
+2026-12-13T12:54:04.7322308Z test_import_raises_when_database_url_is_missing (test_session.SessionModuleTests.test_import_raises_when_database_url_is_missing) ... ok
+2026-12-13T12:54:04.7322801Z 
+2026-12-13T12:54:04.7322975Z ----------------------------------------------------------------------
+2026-12-13T12:54:04.7323343Z Ran 92 tests in 0.226s
+2026-12-13T12:54:04.7323480Z 
+2026-12-13T12:54:04.7323564Z OK
+2026-12-13T12:54:04.8682737Z Post job cleanup.
+2026-12-13T12:54:04.9328827Z [command]/usr/bin/git version
+2026-12-13T12:54:04.9366692Z git version 2.56.1
+2026-12-13T12:54:04.9395680Z Temporarily overriding HOME='/home/runner/work/_temp/94e2cd00-037d-419d-a3c6-fd536a711f43' before making global git config changes
+2026-12-13T12:54:04.9396720Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-13T12:54:04.9397587Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/loan-manager/loan-manager
+2026-12-13T12:54:04.9430479Z Removing SSH command configuration
+2026-12-13T12:54:04.9435660Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-13T12:54:04.9481359Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-13T12:54:04.9775128Z Removing HTTP extra header
+2026-12-13T12:54:04.9780502Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-13T12:54:04.9814448Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-13T12:54:05.0235023Z Removing includeIf entries pointing to credentials config files
+2026-12-13T12:54:05.0241128Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-13T12:54:05.0305697Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-13T12:54:05.0764623Z Cleaning up orphan processes
