@@ -187,6 +187,7 @@ Each line has the time, correlation ID, identity (`operator-console`), tool, arg
 | `--check`: `The App doesn't have the permissions` | Set the three read permissions (step 1.5); then accept the new permissions on the installation. |
 | `--check`: `UPSTREAM_AUTH_FAILED` | Wrong App ID, or the key belongs to another App. Generate a new key (step 1.8) and repeat step 2. |
 | `... is readable by other users; run: chmod 600 ...` | Run that `chmod` as the file's owner. |
+| `... is writable by every user` or `... by its group, which has other members` | Another user could change the policy or the identities: run the `chmod` shown, as the file's owner. |
 | `identities[0]: key_sha256 must be 64 lowercase hex characters` | The identities file doesn't hold a real hash (a placeholder, or a copy error). Run step 3 again. |
 | A tool call returns `PERMISSION_DENIED` | The identity's role doesn't grant that tool. That's access control working; see [access control](access-control.md) to change the policy. |
 | `can't open file '.../ops/common/keys.py'` | Step 3 runs from inside your clone: `cd ~/loan-manager` first. |

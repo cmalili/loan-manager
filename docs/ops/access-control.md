@@ -46,7 +46,7 @@ All roles inherit `ci-reader` (pipeline status, workflow definitions, release do
   1. `keys.py new --identity NAME --out NEW_KEY_FILE --register IDENTITIES_FILE` (or `register` with the new key's hash),
   2. point the client at the new key file,
   3. `keys.py remove --identity NAME --sha256 OLD_HASH_PREFIX`.
-- The servers reload `identities.json` too, so adding or removing a key needs no restart. They refuse an identities or policy file that another user could write (anyone who can edit them can grant themselves access).
+- The servers reload `identities.json` too, so adding or removing a key needs no restart. They refuse an identities or policy file that another user could write (anyone who can edit them can grant themselves access). Write access for your own private group, which Ubuntu and Pop!_OS give every user and which git checkouts get by default, is fine as long as nobody else is in that group.
 
 ## Audit trail
 
