@@ -145,7 +145,7 @@ ls /home/YOUR_USER
 
 Replace `YOUR_USER` with your own username. Expected results:
 
-1. `Context: rootless`, and `rootless` under security options.
+1. `rootless` under security options. `Context:` shows `default`, because `DOCKER_HOST` points the client straight at the rootless daemon; without `DOCKER_HOST` it would show `rootless`.
 2. The hello-world message.
 3. `permission denied`: `lmops` can't use your normal Docker daemon.
 4. `Permission denied`: `lmops` can't read your files.
