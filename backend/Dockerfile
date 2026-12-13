@@ -10,9 +10,10 @@ ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 
 # Install Python dependencies before copying app code so dependency layers cache well.
-COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
+# requirements.lock pins every package with its hash, so a tampered or swapped
+# package fails the build.
+COPY requirements.lock .
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
 COPY alembic.ini .
 COPY alembic ./alembic

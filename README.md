@@ -80,7 +80,7 @@ From the backend directory:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements-dev.lock
 cp .env.example .env
 # Edit .env before sourcing it.
 set -a

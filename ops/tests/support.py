@@ -499,3 +499,184 @@ def make_scenario_service(
         cache=TTLCache(clock=clock),
         clock=clock,
     )
+
+
+# ---- a pull request on GitHub, for the item 6 review tools --------------------
+
+HEAD_SHA = "c" * 40
+
+
+class PullRequestGitHub:
+    """A small GitHub with one repository's pull requests, checks and reviews.
+
+    Writes change the state the way GitHub does and are recorded in `writes`.
+    Review comments on lines outside the diff are refused with 422, as GitHub does.
+    """
+
+    def __init__(self) -> None:
+        self.pulls: dict[int, dict[str, Any]] = {}
+        self.files: dict[int, list[dict[str, Any]]] = {}
+        self.contents: dict[tuple[str, str], str] = {}
+        self.check_runs: dict[str, list[dict[str, Any]]] = {}
+        self.annotations: dict[int, list[dict[str, Any]]] = {}
+        self.reviews: dict[int, list[dict[str, Any]]] = {}
+        self.commits: dict[int, list[dict[str, Any]]] = {}
+        self.repo_labels: set[str] = set()
+        self.writes: list[tuple[str, str, Any]] = []
+        self.refuse_inline = False
+
+    def add_pr(
+        self,
+        number: int = 42,
+        *,
+        files: list[dict[str, Any]] | None = None,
+        head_sha: str = HEAD_SHA,
+        body: str = "",
+        state: str = "open",
+        labels: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        self.pulls[number] = {
+            "number": number,
+            "state": state,
+            "merged": False,
+            "draft": False,
+            "title": "Add late fees",
+            "body": body,
+            "user": {"login": "contributor"},
+            "base": {"ref": "master", "sha": "b" * 40},
+            "head": {"ref": "feat/late-fees", "sha": head_sha},
+            "labels": [{"name": name} for name in labels],
+            "changed_files": len(files or []),
+            "additions": 10,
+            "deletions": 1,
+            "html_url": f"https://github.com/{REPO}/pull/{number}",
+        }
+        self.files[number] = files or []
+        self.reviews.setdefault(number, [])
+        return self.pulls[number]
+
+    def scanners(
+        self,
+        head_sha: str,
+        conclusion: str | None,
+        annotations: list[dict[str, Any]] = (),
+    ) -> None:
+        run_id = 5000 + len(self.check_runs)
+        self.check_runs[head_sha] = [
+            {
+                "id": run_id,
+                "name": "Security scanners",
+                "status": "completed" if conclusion else "in_progress",
+                "conclusion": conclusion,
+                "started_at": "2026-12-13T12:00:00Z",
+                "html_url": f"https://github.com/{REPO}/actions/runs/1/job/{run_id}",
+                "output": {"annotations_count": len(annotations)},
+            }
+        ]
+        self.annotations[run_id] = list(annotations)
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        assert request.headers.get("authorization") == "Bearer test-token"
+        parts = request.url.path.removeprefix(API + "/").split("/")
+        params = request.url.params
+        if request.method == "GET":
+            return self._get(parts, params)
+        body = json.loads(request.content) if request.content else None
+        self.writes.append((request.method, "/".join(parts), body))
+        return self._post(parts, body)
+
+    def _get(self, parts: list[str], params: Any) -> httpx2.Response:
+        ok = lambda data: httpx2.Response(200, json=data)  # noqa: E731
+        missing = httpx2.Response(404, json={"message": "Not Found"})
+        if parts[0] == "pulls" and len(parts) >= 2 and parts[1].isdigit():
+            number = int(parts[1])
+            if number not in self.pulls:
+                return missing
+            if len(parts) == 2:
+                return ok(self.pulls[number])
+            if parts[2] == "files":
+                page = int(params.get("page", 1))
+                per_page = int(params.get("per_page", 30))
+                return ok(self.files[number][(page - 1) * per_page : page * per_page])
+            if parts[2] == "reviews":
+                return ok(self.reviews[number])
+            if parts[2] == "commits":
+                return ok(self.commits.get(number, []))
+        if parts[0] == "pulls" and len(parts) == 1:
+            return ok(
+                sorted(self.pulls.values(), key=lambda p: -p["number"])[
+                    : int(params.get("per_page", 30))
+                ]
+            )
+        if parts[0] == "contents":
+            path = "/".join(parts[1:])
+            text = self.contents.get((params.get("ref"), path))
+            return httpx2.Response(200, text=text) if text is not None else missing
+        if parts[0] == "commits" and len(parts) == 3 and parts[2] == "check-runs":
+            runs = [
+                r
+                for r in self.check_runs.get(parts[1], [])
+                if r["name"] == params.get("check_name")
+            ]
+            return ok({"total_count": len(runs), "check_runs": runs})
+        if parts[0] == "commits" and len(parts) == 1:
+            return ok(
+                self.commits.get(params.get("sha"), [])[
+                    : int(params.get("per_page", 30))
+                ]
+            )
+        if parts[0] == "check-runs" and parts[2:] == ["annotations"]:
+            return ok(self.annotations.get(int(parts[1]), []))
+        if parts[0] == "labels" and len(parts) == 2:
+            return ok({"name": parts[1]}) if parts[1] in self.repo_labels else missing
+        return missing
+
+    def _post(self, parts: list[str], body: Any) -> httpx2.Response:
+        if parts[0] == "pulls" and parts[2:] == ["reviews"]:
+            number = int(parts[1])
+            files = {f["filename"]: f.get("patch") for f in self.files[number]}
+            from ops.scanners.diff import commentable_lines
+
+            for comment in body.get("comments", []):
+                lines = commentable_lines(files.get(comment["path"]))
+                if self.refuse_inline or comment["line"] not in lines:
+                    return httpx2.Response(
+                        422, json={"message": "Line could not be resolved"}
+                    )
+            review = {
+                "id": 700 + len(self.reviews[number]),
+                "body": body["body"],
+                "state": "COMMENTED",
+                "event": body["event"],
+                "commit_id": body["commit_id"],
+                "comments": body.get("comments", []),
+                "html_url": f"https://github.com/{REPO}/pull/{number}#pullrequestreview-7",
+            }
+            self.reviews[number].append(review)
+            return httpx2.Response(200, json=review)
+        if parts == ["labels"]:
+            self.repo_labels.add(body["name"])
+            return httpx2.Response(201, json=body)
+        if parts[0] == "issues" and parts[2:] == ["labels"]:
+            pr = self.pulls[int(parts[1])]
+            for name in body["labels"]:
+                pr["labels"].append({"name": name})
+            return httpx2.Response(200, json=pr["labels"])
+        return httpx2.Response(404, json={"message": "Not Found"})
+
+
+def make_git_service(
+    fake: PullRequestGitHub, clock: Clock | None = None, **options: Any
+):
+    from ops.servers.git.service import GitService
+
+    clock = clock or Clock()
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(fake))
+    github = GitHubClient(REPO, StaticTokenAuth("test-token"), http=http)
+    return GitService(
+        github,
+        default_branch="master",
+        cache=TTLCache(clock=clock),
+        clock=clock,
+        **options,
+    )

@@ -37,6 +37,9 @@ roles:
         # Every tool the server marks read-only, including ones added later.
         # Write tools are never granted this way: they must be named.
         tools: ["@read"]
+      git:
+        tools: ["@read"]
+        resources: ["git://docs/*", "git://rules"]
 
   deployer:
     description: Deploys green builds to staging; needs the images a commit produced
@@ -63,6 +66,9 @@ roles:
           - cancel_pipeline
           - escalate_failure
         prompts: [triage-pipeline-failure]
+      git: # design 5.2: the incident agent reads source control
+        tools: ["@read"]
+        resources: ["git://docs/*", "git://rules"]
 
   reviewer:
     description: Reviews pull requests; reads their CI results and logs
@@ -70,6 +76,19 @@ roles:
     grants:
       cicd:
         tools: [get_run_logs, analyze_failure]
+      git:
+        tools:
+          - list_pr_files
+          - get_pr_diff
+          - get_file_content
+          - get_commit_history
+          - analyze_pr_security
+          # Writes: one COMMENT review per head commit (never an approval), and
+          # the ai-flagged label. No tool removes the label.
+          - post_review_comment
+          - flag_pr
+        resources: ["git://docs/*", "git://rules"]
+        prompts: [review-pull-request]
 
   operator:
     description: Human-first console; reads everything, writes nothing (writes need an approval, item 8)
@@ -77,3 +96,5 @@ roles:
     grants:
       cicd:
         prompts: [triage-pipeline-failure]
+      git:
+        prompts: [review-pull-request]

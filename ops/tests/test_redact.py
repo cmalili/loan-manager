@@ -48,5 +48,40 @@ class RedactTests(unittest.TestCase):
         self.assertEqual(cleaned.excerpt, ["PASSWORD=[REDACTED]", "done"])
 
 
+class CodeModeTests(unittest.TestCase):
+    """Diffs and files: secrets go, code a reviewer must read stays."""
+
+    def test_quoted_literals_are_redacted_everywhere(self) -> None:
+        value = "q8Fz" + "2Lm9Xr4Tb7Wn1Kc5Vd3Hs6Pj0Yg"
+        for code in (False, True):
+            with self.subTest(code=code):
+                self.assertEqual(
+                    redact(f'PAYMENT_GATEWAY_API_KEY = "{value}"', code=code),
+                    ('PAYMENT_GATEWAY_API_KEY = "[REDACTED]"', 1),
+                )
+                self.assertEqual(
+                    redact(f'"token": "{value}"', code=code),
+                    ('"token": "[REDACTED]"', 1),
+                )
+
+    def test_code_keeps_expressions_but_not_literal_secrets(self) -> None:
+        value = "q8Fz" + "2Lm9Xr4Tb7Wn1Kc5Vd3Hs6Pj0Yg"
+        kept = [
+            "password_hash = hash_password(password)",
+            "token = settings.auth_token",
+            "SECRET_KEY = DEFAULT_SECRET_KEY_VALUE",
+            'password = "short"',
+        ]
+        for line in kept:
+            with self.subTest(line):
+                self.assertEqual(redact(line, code=True), (line, 0))
+        self.assertEqual(
+            redact(f"AUTH_SECRET_KEY={value}", code=True),
+            ("AUTH_SECRET_KEY=[REDACTED]", 1),
+        )
+        # Logs keep the stricter rule: any value after a secret-looking name goes.
+        self.assertEqual(redact("token = settings.auth_token")[1], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

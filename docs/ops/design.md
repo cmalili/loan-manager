@@ -164,7 +164,7 @@ Escalation opens an issue in the main repo with the evidence (build failures are
 
 ### 4.3 `git` (source control)
 
-Wraps the GitHub repository. Credential: GitHub App `lm-ops-git`.
+Wraps the GitHub repository. Credential: GitHub App `lm-ops-git`. Review tools since item 6 ([`pr-review.md`](pr-review.md)); Git operations in item 14.
 
 | Tool | What it does | Kind |
 |---|---|---|
@@ -185,8 +185,9 @@ Wraps the GitHub repository. Credential: GitHub App `lm-ops-git`.
 
 Resources: business rules, `AGENTS.md`, branch conventions. Prompt: `review-pull-request`.
 
-- **Project rules checked on every PR** (from `AGENTS.md`): no `float` for money (`Decimal` and `NUMERIC` only); changes to payment allocation, audit history, auth or schema constraints come with tests; model changes come with an Alembic migration; migrations don't drop financial tables, payment allocations, audit logs or schedule data; no secrets in code.
-- **The merge gate belongs to the scanners.** The required check comes from deterministic scanners in CI (secret scan, Python security rules, pip-audit, npm audit). The agent can make things stricter with `ai-flagged`; it can't clear a failure.
+- **Project rules checked on every PR** (from `AGENTS.md`): no `float` for money (`Decimal` and `NUMERIC` only); changes to payment allocation, audit history, auth or schema constraints come with tests; model changes come with an Alembic migration; migrations don't drop financial tables, payment allocations, audit logs or schedule data; state changes leave an audit entry (business rules 13.1); no secrets in code.
+- **The merge gate belongs to the scanners.** The required check comes from deterministic scanners in CI (secret scan, Python security rules, pip-audit, npm audit and, since item 6, the project rules above). The agent can make things stricter with `ai-flagged`, which a second required check turns into a merge block; it can't clear a failure. The `git` server checks the project rules with its own copy of the code, so a pull request can't weaken the rules for its own review.
+- **Reviews are comments.** The server writes each review: the deterministic findings first, then the agent's summary and notes, labelled as AI-generated. The event is always `COMMENT`; no tool approves.
 - **Branch names:** `feat/`, `fix/`, `docs/`, `chore/`, `hotfix/`, `release/`.
 - **Merge strategy:** squash for `feat/`, `fix/`, `docs/` and `chore/`; merge commit for `release/` and `hotfix/`; shared branches are never rebased. A merge needs green required checks, no `ai-flagged` label, and an approval when the risk score calls for one.
 - **Conflict classes:** two Alembic heads (a conflict Git can't see; never resolved automatically), `package-lock.json` (dependency), binary files such as the ER diagram (manual), code (manual).
@@ -298,7 +299,7 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 
 \* plus writes, each only with an approval the console requested.
 
-"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. The table per tool is in [`access-control.md`](access-control.md).
+"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. For `git` (item 6): the PR review agent gets the read tools, `post_review_comment` and `flag_pr`; the monitoring and incident agents and the operator get the read tools; the deployment agent gets nothing until item 14. The table per tool is in [`access-control.md`](access-control.md).
 
 ### 5.3 Contextual rules
 
@@ -354,7 +355,7 @@ Every server writes one JSON line per call: time, correlation ID, identity, role
 | Credential | Held by | Allows | Lifetime |
 |---|---|---|---|
 | GitHub App `lm-ops-cicd` | `cicd` | Actions, contents and pull requests read (item 3); Actions write and issues write for reruns, cancels, dispatches and escalations (item 5) | Installation tokens last at most an hour and cover this repository only; reads use a read-only token, and only write tools get the token with write permissions; private key rotated quarterly |
-| GitHub App `lm-ops-git` | `git` | Contents and pull requests write; checks read | Same |
+| GitHub App `lm-ops-git` | `git` | Pull requests read and write; contents and checks read (item 6). Contents write arrives with Git operations (item 14) | Same; reads use a read-only token |
 | GitHub App `lm-ops-monitoring` | `monitoring` | Actions read on the main repo; issues write on the incidents repo | Same |
 | GitHub App `lm-ops-reader` | `containers`, `iac` | Actions and contents read (approval checks) | Same |
 | Agent keys (5) | Each agent; the Claude app | Its own role | Rotated quarterly, or at once if exposed |
@@ -561,6 +562,9 @@ Item 19 adds a test for each mitigation that can be tested.
 | D19 | Model `gpt-6.1-terra` at low reasoning effort; $3 a week, $0.50 a job | Tool calling through the Responses API at $1/$5 per million tokens; a diagnosis costs a cent or two | `gpt-6.2-sol` (twice the price); no cap |
 | D20 | Escalations as issues in the main repo, one per branch and workflow, marked per run attempt | Build failures are development work; markers make escalation idempotent across restarts | One issue per failure (noise); incidents repo (item 12) |
 | D21 | Separate installation tokens for reads and writes | A read can never carry write permissions; a missing write permission doesn't break reads | One token with every permission |
+| D22 | The project rules are a deterministic scanner in the merge gate, and the `git` server runs its own copy | Same input, same result, so they can block; a pull request can't change the rules used to review it | Rules checked only by the agent's model |
+| D23 | `ai-flagged` blocks merging through a required check (`No ai-flagged label`) | The agent can make the gate stricter, and only a person clears it | A label with no effect; a `REQUEST_CHANGES` review (an agent's vote) |
+| D24 | Scanners: gitleaks (built by `go install`, checked against Go's checksum database), bandit, pip-audit, npm audit; a hash-locked backend | Standard, free, deterministic; every tool and package pinned | Hosted code scanning only (no annotations for the agent); downloading binaries without a checksum |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 

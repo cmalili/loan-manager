@@ -32,6 +32,8 @@ flowchart LR
 | `incident-agent-staging` | incident | yes | yes | no | yes | `rerun_failed_jobs`, `cancel_pipeline`, `escalate_failure` | yes |
 | `pr-review-agent` | reviewer | yes | yes | no | yes | none | no |
 
+On `git` (item 6): `pr-review-agent` gets the five read tools plus `post_review_comment` and `flag_pr`; the monitor, the incident agent and the operator get the read tools (`@read`); the deployer gets nothing yet. Details in [`pr-review.md`](pr-review.md).
+
 All roles inherit `ci-reader` (pipeline status, workflow definitions, release docs). The monitor and the operator get every read-only tool through the `@read` tag, which matches the tools the server marks read-only; write tools can never be granted that way, only by name.
 
 **Contextual rules.** A grant can require conditions, for example `{name: rerun_failed_jobs, when: [freeze_off]}`. Conditions come from a fixed list (`freeze_off`, `master_green`, `incident_open`), so a typo fails when the policy loads. A condition that is false, has no provider yet, or can't be checked denies (fail closed). `cicd` already provides `master_green`. The first real uses come with the write tools: `freeze_off` in item 7 (when the freeze switch exists; the item 5 write tools get it then), `master_green` in item 10, `incident_open` in item 13.

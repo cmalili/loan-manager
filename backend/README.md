@@ -20,12 +20,22 @@ Keep business logic in `app/services/`; route handlers should stay thin.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements-dev.lock
 cp .env.example .env
 # Edit .env before sourcing it.
 set -a
 source .env
 set +a
+```
+
+`requirements.txt` (runtime) and `requirements-dev.txt` (tests and lint) list the
+direct dependencies. The `.lock` files pin every package, direct or not, with its
+hash; CI and the Docker image install from them. After changing a dependency,
+regenerate both locks (from this directory, with [uv](https://docs.astral.sh/uv/)):
+
+```bash
+uv pip compile requirements.txt --python-version 3.12 --universal --generate-hashes -o requirements.lock
+uv pip compile requirements-dev.txt --python-version 3.12 --universal --generate-hashes -o requirements-dev.lock
 ```
 
 Set `DATABASE_URL` to a PostgreSQL database, then run:

@@ -7,7 +7,9 @@ The ops layer of Loan Manager: MCP servers, agents and tools that operate CI and
 | `policy.yaml` | Who may do what: roles and grants ([access control](../docs/ops/access-control.md)) |
 | `common/` | Shared code: structured errors, cache, identity keys, settings files, policy, access checks, audit log, redaction, GitHub client, server base |
 | `servers/cicd/` | The `cicd` MCP server ([guide](../docs/ops/cicd-server.md)); failure rules in `failures.py` ([incident agent](../docs/ops/incident-agent.md)) |
-| `agents/` | The agent runtime (settings, MCP sessions, model calls, spending cap) and `incident-agent-staging` ([guide](../docs/ops/incident-agent.md)) |
+| `servers/git/` | The `git` MCP server: pull request review tools ([guide](../docs/ops/pr-review.md)) |
+| `scanners/` | The merge gate's scanners and the project rules, run by CI and the `git` server |
+| `agents/` | The agent runtime (settings, MCP sessions, model calls, spending cap), `incident-agent-staging` ([guide](../docs/ops/incident-agent.md)) and `pr-review-agent` ([guide](../docs/ops/pr-review.md)) |
 | `console/bridge.py` | Connects the Claude desktop app (the operator console) to a server |
 | `console/call.py` | Calls a server as any identity, from the command line (testing access rules) |
 | `tests/` | Unit and protocol tests; fixtures recorded from real CI runs |

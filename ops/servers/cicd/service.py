@@ -9,7 +9,6 @@ appropriate TTL values"). Each answer reports how fresh it is.
 
 from __future__ import annotations
 
-import re
 import time
 from collections.abc import Sequence
 from datetime import datetime
@@ -21,6 +20,9 @@ import yaml
 from ops.common.cache import Freshness, TTLCache, combine
 from ops.common.errors import ErrorCode, OpsError, invalid_input
 from ops.common.github import GitHubClient
+from ops.common.markdown import block as _block
+from ops.common.markdown import code as _code
+from ops.common.markdown import plain as _plain
 from ops.common.redact import redact, redact_lines
 from ops.servers.cicd import failures
 from ops.servers.cicd import logs as job_logs
@@ -1236,33 +1238,6 @@ def _accepts_dispatch(definition: str) -> bool:
     if isinstance(triggers, (list, dict)):
         return "workflow_dispatch" in triggers
     return False
-
-
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-
-
-def _plain(text: str, limit: int = 80) -> str:
-    """Untrusted text for an issue title: no markup, mentions or references."""
-    return re.sub(r"[^\w./-]", "_", text)[:limit]
-
-
-def _code(text: str) -> str:
-    """Untrusted text as inline code, so GitHub renders no markup or mentions."""
-    text = _CONTROL.sub(" ", text).replace("\n", " ")[:200]
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
-    fence = "`" * (longest + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") or not text else ""
-    return f"{fence}{pad}{text}{pad}{fence}"
-
-
-def _block(lines: Sequence[str]) -> str:
-    """Untrusted lines as a fenced code block."""
-    cleaned = [_CONTROL.sub(" ", line)[:300] for line in lines]
-    longest = max(
-        (len(run) for line in cleaned for run in re.findall(r"`+", line)), default=0
-    )
-    fence = "`" * max(3, longest + 1)
-    return "\n".join([f"{fence}text", *cleaned, fence])
 
 
 def _escalation_text(

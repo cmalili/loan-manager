@@ -1,0 +1,8 @@
+# Tools for the "Security scanners" CI job (python -m ops.scanners), installed
+# with --require-hashes. To change a version, edit this file, then run from
+# ops/scanners/:
+#   uv pip compile requirements.in --python-version 3.12 --universal --generate-hashes -o requirements.txt
+# gitleaks isn't here: CI builds it with `go install`, which checks it against
+# Go's checksum database.
+bandit==1.9.4
+pip-audit==2.10.1

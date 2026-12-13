@@ -3,8 +3,11 @@
 import asyncio
 import unittest
 
+from ops.common.markdown import block as _block
+from ops.common.markdown import code as _code
+from ops.common.markdown import plain as _plain
 from ops.servers.cicd import failures
-from ops.servers.cicd.service import _accepts_dispatch, _block, _code, _plain
+from ops.servers.cicd.service import _accepts_dispatch
 from ops.tests.support import FAILED_RUN, make_service
 
 
