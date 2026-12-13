@@ -473,6 +473,8 @@ sequenceDiagram
 
 The setup of the `lmops` user is in [`lmops-setup.md`](lmops-setup.md). Christopher's existing Docker daemon (for other projects) keeps running separately; `lmops` can't reach it.
 
+Staging listens on 127.0.0.1:18000 (API) and 127.0.0.1:13000 (frontend), so it never clashes with local development on 8000 and 3000. The frontend image that CI publishes bakes in `http://localhost:18000/api/v1`.
+
 Planned repository layout:
 
 ```text
