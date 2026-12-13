@@ -143,7 +143,7 @@ Everything runs as `lmops`, like the server. Open a shell as `lmops` (`sudo mach
 
 ## Demo: the test branches
 
-Five branches, each based on `master` with one deliberate break. They are never merged; delete them when the demo is done.
+Six branches, each based on `master` with one deliberate break. They are never merged; delete them when the demo is done.
 
 | Branch | Break | Expected category | What the agent does |
 |---|---|---|---|
@@ -152,6 +152,7 @@ Five branches, each based on `master` with one deliberate break. They are never 
 | `test/ci-types` | a type error in `frontend/src/lib/ci-probe.ts` | Frontend type or build | Escalates |
 | `test/ci-dependency` | `fastapi==0.0.999` in `backend/requirements.txt` | Dependency (backend and integration jobs) | Escalates, naming the changed pin |
 | `test/ci-flaky` | a test that fails only on a run's first attempt | Unit test | Reruns; the rerun passes |
+| `test/ci-unknown` | a release-notes check added to the backend job on this branch only, failing on a missing changelog entry | Not recognised | Asks the model (the only branch that does, a cent or two); escalates with its diagnosis |
 
 CI runs on each branch through `workflow_dispatch` (GitHub: **Actions** > **CI** > **Run workflow**, pick the branch). Then, as `lmops` in `~/loan-manager`:
 
@@ -162,11 +163,12 @@ $A --branch test/ci-lint        # escalation issue
 $A --branch test/ci-dependency  # escalation naming backend/requirements.txt
 $A --branch test/ci-types
 $A --branch test/ci-unit        # rerun; run it again after attempt 2 fails: escalation
+$A --branch test/ci-unknown     # model diagnosis, then escalation with an AI note
 ```
 
 `--dry-run` shows the decision without acting; `--no-ai` skips the model; `--json` prints the whole report. Running the agent again on a handled run is safe: a run that's rerunning answers `wait`, a passed one `none`, and an escalated attempt isn't added twice.
 
-For the report: the agent's output for `test/ci-flaky` (classification and rerun) and for `test/ci-lint` (classification and the issue link), and the issue in GitHub.
+For the report: the agent's output for `test/ci-flaky` (classification and rerun) and for `test/ci-unknown` (rules, model diagnosis and the issue link), and that issue in GitHub.
 
 ## Troubleshooting
 
