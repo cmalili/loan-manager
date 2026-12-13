@@ -27,7 +27,7 @@ The CI job **Security scanners** (`.github/workflows/ci.yml`) runs five checks. 
 | Python security rules | bandit 1.9.4 on `backend/app`, `backend/scripts` and `ops` | Medium or high severity, medium or high confidence |
 | Python dependencies | pip-audit 2.10.1 on `backend/requirements-dev.lock` and `ops/requirements.txt` | A known vulnerability in any locked version |
 | npm dependencies | `npm audit --omit=dev` | Any vulnerability in a production dependency |
-| Project rules | `ops/scanners/rules.py` (table in [`git-conventions.md`](git-conventions.md)) | An error: float money, a migration that destroys protected data |
+| Project rules | `ops/scanners/rules.py` (table in [`git-conventions.md`](git-conventions.md)) | An error: float money, a migration that destroys protected data. Warnings (state changes without an audit entry, models without a migration, and others) go to the reviewer |
 
 - **Fail closed.** A scanner that can't run (a missing tool, an unreachable vulnerability database) fails the gate.
 - **What "the change" is.** For a pull request, the commits between its base and its head. For a push, before..after. For a manual run, the branch's commits since `master`.

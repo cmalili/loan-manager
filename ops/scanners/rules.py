@@ -4,17 +4,19 @@ Deterministic, like the other scanners: the same change always gives the same
 findings, so they can be part of the merge gate. An "error" blocks a merge; a
 "warning" is for the reviewer (the PR review agent explains both).
 
-The rules read only what a change adds. A rule can't know intent: a float that
-holds a timeout is fine, one that holds an amount isn't, so the money rule
-looks for money words on the same line, and treats any other float in a
-money module as a warning.
+The rules report only what a change adds; to judge an added line, a rule may
+read the whole file after the change (a migration's upgrade(), the functions
+that call a service function). A rule can't know intent: a float that holds a
+timeout is fine, one that holds an amount isn't, so the money rule looks for
+money words on the same line, and treats any other float in a money module as
+a warning.
 """
 
 from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from ops.scanners.diff import FilePatch, added_lines
@@ -53,11 +55,24 @@ _EXCEPTION = re.compile(r"gitleaks:allow|#\s*nosec\b|pragma:\s*allowlist\s+secre
 _DESTRUCTIVE_SQL = re.compile(
     r"\b(drop\s+table|drop\s+column|truncate|delete\s+from)\b", re.IGNORECASE
 )
+MIGRATIONS = "backend/alembic/versions/"
+SERVICES = "backend/app/services/"
 _MONEY_MODULES = (
     "backend/app/models/",
     "backend/app/schemas/",
-    "backend/app/services/",
+    SERVICES,
 )
+# Business rules 13.1: status changes, new records, payments, penalties,
+# waivers and restructuring must be auditable. The services record an audit
+# entry with this function, either where they change a record or in the
+# function that calls the one that does.
+AUDIT_CALL = "record_audit_log"
+AUDIT_MODULE = SERVICES + "audit.py"
+_SESSION_NAMES = frozenset({"db", "session"})
+_SESSION_WRITES = frozenset({"add", "add_all", "delete", "merge"})
+_SQL_WRITES = frozenset({"insert", "update", "delete"})
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 # Files that define the merge gate itself (see the "gate-change" rule).
 GATE_FILES = (".github/workflows/", "ops/scanners/", "ops/policy.yaml")
 # Where AGENTS.md asks for tests with every change ("high-priority test areas").
@@ -123,6 +138,15 @@ RULES = {
         "warning",
         "Migration couldn't be checked",
         "The migration file couldn't be read or parsed, so its upgrade wasn't checked.",
+    ),
+    "state-change-without-audit": (
+        "warning",
+        "State change without an audit entry",
+        "A service changes stored records (sets a field such as a status, or adds "
+        "or deletes records) in a function that records no audit entry, and "
+        "neither do the functions in the same file that call it. Business rules "
+        "13.1: status changes, new records, payments, penalties, waivers and "
+        "restructuring must be auditable (record_audit_log).",
     ),
 }
 
@@ -324,6 +348,196 @@ def _migration(
     return found
 
 
+def _own_nodes(function: ast.AST) -> Iterator[ast.AST]:
+    """A function's statements and expressions, without nested functions and classes."""
+    stack = [
+        node for node in getattr(function, "body", []) if not isinstance(node, _SCOPES)
+    ]
+    while stack:
+        node = stack.pop()
+        yield node
+        stack.extend(
+            child
+            for child in ast.iter_child_nodes(node)
+            if not isinstance(child, _SCOPES)
+        )
+
+
+def _called_names(function: ast.AST) -> set[str]:
+    """Names a function calls: f(...) and anything.f(...)."""
+    names = set()
+    for node in _own_nodes(function):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                names.add(node.func.id)
+            elif isinstance(node.func, ast.Attribute):
+                names.add(node.func.attr)
+    return names
+
+
+def _base_name(node: ast.AST) -> str | None:
+    """The variable an attribute chain starts from: loan in loan.schedule.status."""
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _short(node: ast.AST) -> str:
+    text = ast.unparse(node)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+def _not_records(function: ast.AST, local_classes: set[str]) -> set[str]:
+    """Variables that hold objects of the function's own making, not stored records.
+
+    result = Summary() in the function, or a parameter typed with a class this
+    module defines (a dataclass for results). A new ORM object only becomes a
+    record through db.add(), which counts by itself.
+    """
+    names = {"self", "cls"}
+    arguments = getattr(function, "args", None)
+    if arguments is not None:
+        for arg in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]:
+            if (
+                arg.annotation is not None
+                and _base_name(arg.annotation) in local_classes
+            ):
+                names.add(arg.arg)
+    for node in _own_nodes(function):
+        value = getattr(node, "value", None)
+        if not (
+            isinstance(node, (ast.Assign, ast.AnnAssign))
+            and isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id[:1].isupper()
+        ):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        names.update(t.id for t in targets if isinstance(t, ast.Name))
+    return names
+
+
+def _record_changes(
+    function: ast.AST, sql_writes: set[str], local_classes: set[str]
+) -> list[tuple[int, int, str]]:
+    """(first line, last line, what) for each statement that changes stored records."""
+    own = _not_records(function, local_classes)
+    changes = []
+    for node in _own_nodes(function):
+        first = getattr(node, "lineno", 0)
+        last = getattr(node, "end_lineno", None) or first
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                for part in ast.walk(target):
+                    if (
+                        isinstance(part, ast.Attribute)
+                        and isinstance(part.ctx, ast.Store)
+                        and _base_name(part) not in own
+                    ):
+                        changes.append((first, last, f"sets {_short(part)}"))
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr in _SESSION_WRITES
+                and isinstance(func.value, (ast.Name, ast.Attribute))
+                and _short(func.value).split(".")[-1] in _SESSION_NAMES
+            ):
+                changes.append((first, last, f"calls {_short(func)}()"))
+            elif isinstance(func, ast.Name) and func.id in sql_writes:
+                changes.append((first, last, f"runs {func.id}()"))
+            elif (
+                isinstance(func, ast.Name)
+                and func.id == "setattr"
+                and node.args
+                and _base_name(node.args[0]) not in own
+            ):
+                changes.append(
+                    (first, last, f"calls setattr() on {_short(node.args[0])}")
+                )
+    return sorted(changes)
+
+
+def _audited(functions: dict[str, list[ast.AST]]) -> set[str]:
+    """Functions that record an audit entry, or whose callers in the file all do.
+
+    The services record the entry in the function that starts an action
+    (record_payment), not in each helper that changes a row along the way.
+    """
+    calls = {
+        name: set().union(*(_called_names(node) for node in nodes))
+        for name, nodes in functions.items()
+    }
+    callers = {
+        name: {
+            other for other, called in calls.items() if name in called and other != name
+        }
+        for name in functions
+    }
+    audited = {name for name, called in calls.items() if AUDIT_CALL in called}
+    grew = True
+    while grew:
+        grew = False
+        for name in functions:
+            if name not in audited and callers[name] and callers[name] <= audited:
+                audited.add(name)
+                grew = True
+    return audited
+
+
+def _unaudited_changes(
+    file: FilePatch, read_file: Callable[[str], str | None]
+) -> list[Finding]:
+    source = read_file(file.path)
+    if source is None:
+        return []  # nothing to judge the added lines against; lint catches the rest
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    functions: dict[str, list[ast.AST]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, _FUNCTIONS):
+            functions.setdefault(node.name, []).append(node)
+    local_classes = {n.name for n in tree.body if isinstance(n, ast.ClassDef)}
+    sql_writes = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and (node.module or "").split(".")[0] == "sqlalchemy"
+        for alias in node.names
+        if alias.name in _SQL_WRITES
+    }
+    audited = _audited(functions)
+    added = {line for line, _ in added_lines(file.patch)}
+    found = []
+    for name, nodes in sorted(functions.items()):
+        if name in audited:
+            continue
+        for function in nodes:
+            for first, last, what in _record_changes(
+                function, sql_writes, local_classes
+            ):
+                if file.status == "added" or added.intersection(range(first, last + 1)):
+                    found.append(
+                        _finding(
+                            "state-change-without-audit",
+                            file.path,
+                            first,
+                            f"{name}() {what}; no audit entry is recorded there "
+                            "or by its callers in this file.",
+                        )
+                    )
+                    break  # one finding per function
+    return found
+
+
+def reads_content(path: str) -> bool:
+    """Whether check() asks read_file for this file (its content after the change)."""
+    return path.endswith(".py") and path.startswith((MIGRATIONS, SERVICES))
+
+
 def check(
     files: list[FilePatch], read_file: Callable[[str], str | None]
 ) -> list[Finding]:
@@ -339,18 +553,20 @@ def check(
                 )
         if file.path.startswith("backend/app/") and file.path.endswith(".py"):
             findings.extend(_money_floats(file))
-        if file.path.startswith("backend/alembic/versions/") and file.path.endswith(
-            ".py"
-        ):
+        if file.path.startswith(MIGRATIONS) and file.path.endswith(".py"):
             findings.extend(_migration(file, read_file))
+        if (
+            file.path.startswith(SERVICES)
+            and file.path.endswith(".py")
+            and file.path != AUDIT_MODULE
+        ):
+            findings.extend(_unaudited_changes(file, read_file))
     paths = [f.path for f in files]
     models = [
         p for p in paths if p.startswith("backend/app/models/") and p.endswith(".py")
     ]
     new_migrations = [
-        f
-        for f in files
-        if f.status == "added" and f.path.startswith("backend/alembic/versions/")
+        f for f in files if f.status == "added" and f.path.startswith(MIGRATIONS)
     ]
     if models and not new_migrations:
         findings.append(

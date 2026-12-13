@@ -165,6 +165,127 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(found, [])
 
 
+CHARGES = "backend/app/services/charges.py"
+CHARGES_SOURCE = """from sqlalchemy import update
+
+from app.services.audit import record_audit_log
+
+
+class Totals:
+    waived = 0
+
+
+def waive_charge(db, charge):
+    charge.status = "waived"
+
+
+def restructure_loan(db, loan, rate):
+    loan.interest_rate = rate
+
+
+def remove_payment(db, payment):
+    db.delete(payment)
+
+
+def close_all(db):
+    db.execute(update(Loan).values(status="closed"))
+
+
+def _mark_paid(item):
+    item.status = "paid"
+
+
+def record_payment(db, loan, item):
+    _mark_paid(item)
+    record_audit_log(db, user_id=None, entity_type="loan", entity_id=loan.id, action_type="payment")
+
+
+def summarize(db, charges):
+    totals = Totals()
+    for charge in charges:
+        totals.waived += 1
+    return totals
+
+
+def _add(total: Totals, part: Totals):
+    total.waived += part.waived
+
+
+def apply_edits(db, borrower, changes):
+    for field, value in changes.items():
+        setattr(borrower, field, value)
+
+
+def _set_overdue(item):
+    item.status = "overdue"
+
+
+def refresh(db, item):
+    _set_overdue(item)
+
+
+def settle(db, loan, item):
+    _set_overdue(item)
+    record_audit_log(db, user_id=None, entity_type="loan", entity_id=loan.id, action_type="settle")
+"""
+
+
+class AuditRuleTests(unittest.TestCase):
+    """Business rules 13.1: changes to stored records leave an audit entry."""
+
+    def check(self, file: FilePatch, source: str | None) -> list:
+        found = rules.check([file], lambda path: source)
+        return [f for f in found if f.rule == "state-change-without-audit"]
+
+    def test_record_changes_without_an_audit_entry_are_pointed_out(self) -> None:
+        found = self.check(new_file(CHARGES, CHARGES_SOURCE), CHARGES_SOURCE)
+        self.assertEqual(
+            [
+                (f.line, f.message.split(";")[0])
+                for f in sorted(found, key=lambda f: f.line)
+            ],
+            [
+                (11, "waive_charge() sets charge.status"),
+                (15, "restructure_loan() sets loan.interest_rate"),
+                (19, "remove_payment() calls db.delete()"),
+                (23, "close_all() runs update()"),
+                (48, "apply_edits() calls setattr() on borrower"),
+                (52, "_set_overdue() sets item.status"),  # refresh() calls it unaudited
+            ],
+        )
+        self.assertEqual({f.severity for f in found}, {"warning"})
+        # Not flagged: _mark_paid (its only caller records the entry), record_payment
+        # and settle (record it themselves), summarize and _add (their own objects).
+
+    def test_only_changes_this_pr_adds_count(self) -> None:
+        # A modified file: only the added status line, in an unaudited function.
+        patch = '@@ -11 +11,2 @@ def waive_charge(db, charge):\n     charge.status = "waived"\n+    loan.interest_rate = rate'
+        source = CHARGES_SOURCE.replace(
+            '    charge.status = "waived"\n',
+            '    charge.status = "waived"\n    loan.interest_rate = rate\n',
+        )
+        found = self.check(FilePatch(CHARGES, "modified", patch), source)
+        self.assertEqual([(f.line, f.path) for f in found], [(12, CHARGES)])
+        # The audit module itself, an unreadable file and other folders: not checked.
+        audit = "backend/app/services/audit.py"
+        self.assertEqual(
+            self.check(new_file(audit, CHARGES_SOURCE), CHARGES_SOURCE), []
+        )
+        self.assertEqual(self.check(new_file(CHARGES, CHARGES_SOURCE), None), [])
+        self.assertEqual(self.check(new_file(CHARGES, "def (:"), "def (:"), [])
+        api = "backend/app/api/routes/charges.py"
+        self.assertEqual(self.check(new_file(api, CHARGES_SOURCE), CHARGES_SOURCE), [])
+
+    def test_todays_services_pass(self) -> None:
+        # Every line of the current services, as if new: no warnings.
+        services = Path(__file__).resolve().parents[2] / "backend/app/services"
+        for path in sorted(services.glob("*.py")):
+            source = path.read_text()
+            relative = f"backend/app/services/{path.name}"
+            with self.subTest(relative):
+                self.assertEqual(self.check(new_file(relative, source), source), [])
+
+
 class ReportTests(unittest.TestCase):
     def test_annotations_escape_github_syntax(self) -> None:
         report = scan.Report("error", "rule x", "line 1\nline 2 50%", "a,b:c.py", 3)

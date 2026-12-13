@@ -43,5 +43,6 @@ Checked on every pull request (`ops/scanners/rules.py`; the server lists them at
 | `gate-change` | warning | The change edits the merge gate itself |
 | `scan-exception` | warning | The change silences a scanner on a line (`gitleaks:allow`, `nosec`) |
 | `unreadable-migration` | warning | A migration couldn't be parsed, so it wasn't checked |
+| `state-change-without-audit` | warning | A service function sets a field on a stored record (a status, an amount), adds or deletes records, or runs an SQL update, and neither it nor the functions in the same file that call it record an audit entry (`record_audit_log`). Business rules 13.1 |
 
 A test value that looks like a secret can be marked with a `gitleaks:allow` comment on its line. The `scan-exception` rule then points it out to the reviewer.

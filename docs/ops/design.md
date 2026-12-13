@@ -185,7 +185,7 @@ Wraps the GitHub repository. Credential: GitHub App `lm-ops-git`. Review tools s
 
 Resources: business rules, `AGENTS.md`, branch conventions. Prompt: `review-pull-request`.
 
-- **Project rules checked on every PR** (from `AGENTS.md`): no `float` for money (`Decimal` and `NUMERIC` only); changes to payment allocation, audit history, auth or schema constraints come with tests; model changes come with an Alembic migration; migrations don't drop financial tables, payment allocations, audit logs or schedule data; no secrets in code.
+- **Project rules checked on every PR** (from `AGENTS.md`): no `float` for money (`Decimal` and `NUMERIC` only); changes to payment allocation, audit history, auth or schema constraints come with tests; model changes come with an Alembic migration; migrations don't drop financial tables, payment allocations, audit logs or schedule data; state changes leave an audit entry (business rules 13.1); no secrets in code.
 - **The merge gate belongs to the scanners.** The required check comes from deterministic scanners in CI (secret scan, Python security rules, pip-audit, npm audit and, since item 6, the project rules above). The agent can make things stricter with `ai-flagged`, which a second required check turns into a merge block; it can't clear a failure. The `git` server checks the project rules with its own copy of the code, so a pull request can't weaken the rules for its own review.
 - **Reviews are comments.** The server writes each review: the deterministic findings first, then the agent's summary and notes, labelled as AI-generated. The event is always `COMMENT`; no tool approves.
 - **Branch names:** `feat/`, `fix/`, `docs/`, `chore/`, `hotfix/`, `release/`.

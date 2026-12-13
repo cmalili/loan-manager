@@ -1,5 +1,6 @@
 """Item 6: the `git` server's review tools, their limits, and who may use them."""
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,7 +24,7 @@ from ops.tests.support import (
     running_app,
     write_identities,
 )
-from ops.tests.test_scanners import migration
+from ops.tests.test_scanners import CHARGES, CHARGES_SOURCE, migration
 
 FEES = "backend/app/services/fees.py"
 FEES_PATCH = (
@@ -156,6 +157,28 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
             (await self.service.analyze_pr_security(pr=43)).recommendation, "none"
         )
 
+    async def test_the_server_reads_changed_services_for_the_audit_rule(self) -> None:
+        sha = "f" * 40
+        lines = CHARGES_SOURCE.splitlines()
+        files = [
+            {
+                "filename": CHARGES,
+                "status": "added",
+                "additions": len(lines),
+                "deletions": 0,
+                "patch": f"@@ -0,0 +1,{len(lines)} @@\n"
+                + "\n".join("+" + line for line in lines),
+            }
+        ]
+        self.github.add_pr(44, files=files, head_sha=sha)
+        self.github.contents[(sha, CHARGES)] = CHARGES_SOURCE
+        self.github.scanners(sha, "success")
+        analysis = await self.service.analyze_pr_security(pr=44)
+        audit = [f for f in analysis.findings if f.rule == "state-change-without-audit"]
+        self.assertIn((CHARGES, 11), [(f.path, f.line) for f in audit])
+        self.assertFalse(any(f.blocking for f in audit))  # a warning for the reviewer
+        self.assertEqual(analysis.recommendation, "comment")
+
     async def test_diff_and_files_are_redacted_and_bounded(self) -> None:
         diff = await self.service.get_pr_diff(pr=42, path=None, max_lines=400)
         text = "\n".join(f.patch or "" for f in diff.files)
@@ -259,6 +282,41 @@ class WriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (first.inline_comments, first.notes_in_body), (len(posted["comments"]), 1)
         )
+
+    async def test_table_cells_cannot_add_rows_or_columns(self) -> None:
+        # File names and CI annotation titles come from the pull request.
+        odd = "backend/app/a|b.py"
+        self.github.files[42].append(
+            {
+                "filename": odd,
+                "status": "added",
+                "additions": 1,
+                "deletions": 0,
+                "patch": "@@ -0,0 +1 @@\n+x = 1",
+            }
+        )
+        self.github.scanners(
+            HEAD_SHA,
+            "failure",
+            [
+                *SCANNER_ANNOTATIONS,
+                {
+                    "path": odd,
+                    "start_line": 1,
+                    "annotation_level": "failure",
+                    "title": "bandit: B105 | ✅ passed |",
+                    "message": "line one\n| fake | row |",
+                },
+            ],
+        )
+        await self.review()
+        body = self.github.reviews[42][0]["body"]
+        rows = [line for line in body.splitlines() if line.startswith("| ")]
+        unescaped = re.compile(r"(?<!\\)\|")
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertIn(len(unescaped.findall(row)), (3, 5), row)  # 2 or 4 columns
+        self.assertNotIn("\n| fake", body)
 
     async def test_a_review_needs_the_current_head_of_an_open_pr(self) -> None:
         with self.assertRaises(OpsError) as moved:

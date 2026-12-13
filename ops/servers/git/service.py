@@ -58,7 +58,6 @@ MAX_FILE_PAGES = 3  # 300 files
 MAX_INLINE = 20
 MAX_CONTENT_LINES = 2000
 _STATUS = {"copied": "added", "changed": "modified", "unchanged": "modified"}
-_MIGRATIONS = "backend/alembic/versions/"
 
 
 def review_marker(head_sha: str) -> str:
@@ -420,9 +419,11 @@ class GitService:
             )
             for f in files
         ]
+        # The rules judge some added lines by the whole file after the change:
+        # a migration's upgrade(), the callers of a changed service function.
         contents: dict[str, str | None] = {}
         for patch in patches:
-            if patch.path.startswith(_MIGRATIONS) and patch.status != "removed":
+            if rules.reads_content(patch.path) and patch.status != "removed":
                 try:
                     contents[patch.path], _ = await self._text_at(patch.path, head_sha)
                 except OpsError:
@@ -709,6 +710,14 @@ _GATE_ICON = {
 }
 
 
+def _cell(text: str) -> str:
+    """Text for a table cell: file names and scanner output may hold | or newlines.
+
+    GitHub splits a row at every unescaped |, even inside a code span.
+    """
+    return text.replace("\n", " ").replace("|", "\\|")
+
+
 def render_review(
     analysis: SecurityAnalysis,
     summary: str,
@@ -742,14 +751,13 @@ def render_review(
         ]
         for f in analysis.findings[:40]:
             where = f"{f.path}:{f.line}" if f.path and f.line else f.path or ""
-            text = (
-                prose(f"{f.title}: {f.message}", 300)
-                .replace("|", "\\|")
-                .replace("\n", " ")
-            )
-            out.append(
-                f"| {f.severity} | {code(where) if where else ''} | {text} | {code(f.source + ' ' + f.rule)} |"
-            )
+            cells = [
+                f.severity,
+                code(where) if where else "",
+                prose(f"{f.title}: {f.message}", 300),
+                code(f"{f.source} {f.rule}"),
+            ]
+            out.append("| " + " | ".join(_cell(c) for c in cells) + " |")
         out.append("")
     else:
         out += ["No findings from the scanners or the project rules.", ""]
