@@ -73,7 +73,9 @@ class IdentitiesTests(unittest.IsolatedAsyncioTestCase):
         cases = {
             "must contain": {"identities": []},
             "role must be": {"identities": [{**good, "role": "admin"}]},
-            "64 lowercase hex": {"identities": [{**good, "key_sha256": "abc"}]},
+            "64 lowercase hex characters \\(got 3 characters\\)": {
+                "identities": [{**good, "key_sha256": "abc"}]
+            },
             "duplicate": {
                 "identities": [good, {**good, "name": "monitoring-agent-staging"}]
             },

@@ -63,17 +63,20 @@ rm ~/Downloads/lm-ops-cicd.*.private-key.pem
 
 If the App got another name, adjust the file name in the second command. The key now exists only under `lmops`, readable by `lmops` alone.
 
-### 3. Create the operator-console key (as `cmalili`)
+### 3. Create the operator-console key and register it (as `cmalili`)
 
-In your own clone of the repository (the commands assume `~/loan-manager`):
+Run these from inside your own clone of the repository (they assume `~/loan-manager`; the script path is relative to it):
 
 ```bash
-cd ~/loan-manager && git switch master && git pull
-python3 ops/common/keys.py new --identity operator-console --role operator \
-  --out ~/.config/lm-ops/operator-console.key
+cd ~/loan-manager && git switch master && git pull --ff-only
+[ -f ~/.config/lm-ops/operator-console.key ] || python3 ops/common/keys.py new \
+  --identity operator-console --role operator --out ~/.config/lm-ops/operator-console.key
+HASH=$(python3 ops/common/keys.py hash --key-file ~/.config/lm-ops/operator-console.key) && echo "$HASH"
+printf '{"identities": [\n  {"name": "operator-console", "role": "operator", "key_sha256": "%s"}\n]}\n' "$HASH" \
+  | sudo -u lmops tee /home/lmops/.config/lm-ops/identities.json
 ```
 
-It writes the key to a file only you can read and prints an entry like `{"name": "operator-console", "role": "operator", "key_sha256": "..."}`. Copy the entry; it holds only the hash, which is safe to paste.
+The key goes to a file only you can read, and is created only if it doesn't exist yet. Its hash (64 characters, 0-9 and a-f) goes into the server's identities file, written as `lmops`. The hash isn't secret, so it's fine on screen. Nothing is copied by hand: a hash with a missing character or an extra space is rejected when the server starts.
 
 ### 4. Install and configure the server (as `lmops`)
 
@@ -90,14 +93,6 @@ python3 -m venv --upgrade-deps ~/.local/share/lm-ops/venv
 ```
 
 If `python3 -m venv` says `ensurepip is not available`, run `sudo apt install python3.10-venv` in your own terminal (`lmops` can't use sudo), then repeat it.
-
-Create the identities file with the entry from step 3 (`nano ~/.config/lm-ops/identities.json`):
-
-```json
-{"identities": [
-  {"name": "operator-console", "role": "operator", "key_sha256": "PASTE-THE-HASH"}
-]}
-```
 
 Create the settings file (`nano ~/.config/lm-ops/cicd.env`), with your App ID:
 
@@ -116,7 +111,7 @@ cd ~/loan-manager
 ~/.local/share/lm-ops/venv/bin/python -m ops.servers.cicd --env-file ~/.config/lm-ops/cicd.env --check
 ```
 
-Expected: `Settings: OK`, then `GitHub (github-app): OK. Latest run for branch master: ...`, then one `GHCR:` line per image with its digest. A `FAILED` line names the problem and the fix. Then start it:
+Expected: `Settings: OK`, then `GitHub (github-app): OK. Latest run for branch master: ...`, then one `GHCR:` line per image with its digest. A `FAILED` line names the problem and the fix. Then start it with the same command, without `--check`:
 
 ```bash
 ~/.local/share/lm-ops/venv/bin/python -m ops.servers.cicd --env-file ~/.config/lm-ops/cicd.env
@@ -138,20 +133,35 @@ python3 -m venv --upgrade-deps ~/.local/share/lm-ops/console-venv
 ~/.local/share/lm-ops/console-venv/bin/pip install --require-hashes -r ~/loan-manager/ops/requirements.txt
 ```
 
-In the desktop app open **Settings** > **Developer** > **Edit Config**. That opens `~/.config/Claude/claude_desktop_config.json`. Add this entry inside `"mcpServers"`, next to your `filesystem` and `linkedin` entries (mind the commas; paths must be absolute):
+The desktop app reads its local MCP servers from `~/.config/Claude/claude_desktop_config.json`. Some versions open it from **Settings** > **Developer** > **Edit Config**; the Linux app used here (18.x) has no Developer menu, so edit the file directly. This adds the entry, keeps your other servers, and saves a backup (`claude_desktop_config.json.bak`):
 
-```json
-"lm-ops-cicd": {
-  "command": "/home/cmalili/.local/share/lm-ops/console-venv/bin/python",
-  "args": ["-m", "ops.console.bridge",
-           "--url", "http://127.0.0.1:18101/mcp",
-           "--key-file", "/home/cmalili/.config/lm-ops/operator-console.key",
-           "--name", "lm-ops-cicd"],
-  "env": {"PYTHONPATH": "/home/cmalili/loan-manager"}
+```bash
+python3 - <<'EOF'
+import json, shutil
+from pathlib import Path
+
+home = Path.home()
+path = home / ".config/Claude/claude_desktop_config.json"
+config = json.loads(path.read_text())
+shutil.copy2(path, path.with_suffix(".json.bak"))
+config.setdefault("mcpServers", {})["lm-ops-cicd"] = {
+    "command": str(home / ".local/share/lm-ops/console-venv/bin/python"),
+    "args": ["-m", "ops.console.bridge",
+             "--url", "http://127.0.0.1:18101/mcp",
+             "--key-file", str(home / ".config/lm-ops/operator-console.key"),
+             "--name", "lm-ops-cicd"],
+    "env": {"PYTHONPATH": str(home / "loan-manager")},
 }
+path.write_text(json.dumps(config, indent=2) + "\n")
+print("Saved. Servers:", ", ".join(config["mcpServers"]))
+EOF
 ```
 
-Quit the desktop app completely and start it again. The `lm-ops-cicd` connector should list three tools. If it doesn't, its log is `~/.config/Claude/logs/mcp-server-lm-ops-cicd.log`.
+It prints the servers now in the file, for example `Saved. Servers: filesystem, linkedin, lm-ops-cicd`. The file can hold other servers' credentials, so don't paste it anywhere.
+
+Quit the desktop app completely (Quit from its menu, or Ctrl+Q; closing the window may leave it running) and start it again. The `lm-ops-cicd` connector should list three tools. If it doesn't, its log is `~/.config/Claude/logs/mcp-server-lm-ops-cicd.log`.
+
+Keep this clone on `master` (or a branch that includes `ops/`): the desktop app runs the bridge from it. The console works only while the server runs; after a restart of the laptop, start the server again (step 5) until item 17 makes it a service.
 
 ### 7. Try it
 
@@ -177,6 +187,8 @@ Each line has the time, correlation ID, identity (`operator-console`), tool, arg
 | `--check`: `The App doesn't have the permissions` | Set the three read permissions (step 1.5); then accept the new permissions on the installation. |
 | `--check`: `UPSTREAM_AUTH_FAILED` | Wrong App ID, or the key belongs to another App. Generate a new key (step 1.8) and repeat step 2. |
 | `... is readable by other users; run: chmod 600 ...` | Run that `chmod` as the file's owner. |
+| `identities[0]: key_sha256 must be 64 lowercase hex characters` | The identities file doesn't hold a real hash (a placeholder, or a copy error). Run step 3 again. |
+| `can't open file '.../ops/common/keys.py'` | Step 3 runs from inside your clone: `cd ~/loan-manager` first. |
 | Desktop app: `CONSOLE_KEY_REJECTED` | The identities file doesn't hold your key's hash. `python3 ops/common/keys.py hash --key-file ~/.config/lm-ops/operator-console.key` prints it; fix the file and restart the server (the file is read at startup until item 4). |
 | Desktop app: the connector doesn't appear | JSON syntax in the config, a relative path, or the app wasn't fully restarted. Check `~/.config/Claude/logs/mcp.log`. |
 

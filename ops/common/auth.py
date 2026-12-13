@@ -66,7 +66,11 @@ def load_identities(path: Path) -> dict[str, Identity]:
         if role not in ROLES:
             raise ValueError(f"{where}: role must be one of {', '.join(ROLES)}")
         if not isinstance(digest, str) or not _SHA256.match(digest):
-            raise ValueError(f"{where}: key_sha256 must be 64 lowercase hex characters")
+            got = f"{len(digest)} characters" if isinstance(digest, str) else "no text"
+            raise ValueError(
+                f"{where}: key_sha256 must be 64 lowercase hex characters (got {got}). "
+                "Print the right value with: python3 ops/common/keys.py hash --key-file <key file>"
+            )
         if name in names or digest in by_digest:
             raise ValueError(f"{where}: duplicate name or key")
         names.add(name)
