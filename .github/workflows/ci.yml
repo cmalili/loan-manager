@@ -1,0 +1,293 @@
+# CI for Loan Manager: the release checklist in docs/deployment.md, automated.
+#
+#   Checklist step                                   Job
+#   1. Backend unit tests, lint and format checks    backend
+#   2. PostgreSQL integration tests                  integration
+#   3. Frontend typecheck, lint, format, build       frontend
+#   4. npm audit --omit=dev                          frontend
+#   5. alembic upgrade head                          integration, images (rehearsal)
+#   6. One admin user exists                         images (rehearsal)
+#   9. MVP release rehearsal                         images (rehearsal)
+#
+# Steps 7 (CORS origins) and 8 (backups) depend on the target environment and
+# stay manual. Images are built once, rehearsed, and pushed to GHCR tagged with
+# the commit SHA, only for pushes to master after every check has passed.
+# Security choices are explained in docs/ops/design.md (threats T12 and T15):
+# GitHub-hosted runners only, no pull_request_target, least-privilege tokens,
+# and actions pinned to commit SHAs.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+  # Staging serves the API on 127.0.0.1:18000 (docs/ops/design.md). The frontend
+  # image bakes this URL in at build time, so the published image fits staging.
+  STAGING_API_BASE_URL: http://localhost:18000/api/v1
+
+jobs:
+  backend:
+    name: Backend lint and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install dependencies
+        id: deps
+        run: python -m pip install -r requirements-dev.txt
+
+      # The checks below run even if an earlier one fails, so one run shows
+      # every problem at once.
+      - name: Lint (ruff check)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ruff check --output-format=github .
+
+      - name: Format check (ruff format)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ruff format --check .
+
+      - name: Unit tests
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m unittest discover -s tests/unit -v
+
+  integration:
+    name: Backend integration tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: loan_manager_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d loan_manager_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      LOAN_MANAGER_INTEGRATION_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/loan_manager_ci
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Apply migrations to an empty database (checklist step 5)
+        env:
+          DATABASE_URL: ${{ env.LOAN_MANAGER_INTEGRATION_DATABASE_URL }}
+        run: alembic upgrade head
+
+      - name: Integration tests
+        run: python -m unittest discover -s tests/integration -v
+
+  frontend:
+    name: Frontend checks and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        id: deps
+        run: npm ci
+
+      - name: Type check
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npm run typecheck
+
+      - name: Lint
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npm run lint
+
+      - name: Format check
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npm run format:check
+
+      - name: Production build
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        env:
+          NEXT_PUBLIC_API_BASE_URL: ${{ env.STAGING_API_BASE_URL }}
+        run: npm run build
+
+      - name: Audit production dependencies (checklist step 4)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npm audit --omit=dev
+
+  images:
+    name: Images and release rehearsal
+    needs: [backend, integration, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # used only by the push step, which runs for pushes to master
+    env:
+      BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/loan-manager-backend:${{ github.sha }}
+      FRONTEND_IMAGE: ghcr.io/${{ github.repository_owner }}/loan-manager-frontend:${{ github.sha }}
+      COMPOSE_PROJECT_NAME: loan-manager-rehearsal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build backend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          load: true
+          tags: ${{ env.BACKEND_IMAGE }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Build frontend image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: frontend
+          load: true
+          build-args: NEXT_PUBLIC_API_BASE_URL=${{ env.STAGING_API_BASE_URL }}
+          tags: ${{ env.FRONTEND_IMAGE }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
+
+      # docs/mvp-release-candidate.md, run against the images just built and the
+      # production Compose file in production mode, with throwaway secrets.
+      - name: Release rehearsal (checklist steps 5, 6 and 9)
+        run: |
+          set -euo pipefail
+
+          db_password="$(openssl rand -hex 16)"
+          auth_secret="$(openssl rand -hex 32)"
+          admin_password="$(openssl rand -hex 16)"
+          echo "::add-mask::$db_password"
+          echo "::add-mask::$auth_secret"
+          echo "::add-mask::$admin_password"
+
+          cat > "$RUNNER_TEMP/rehearsal.env" <<EOF
+          POSTGRES_DB=loan_manager
+          POSTGRES_USER=loan_manager
+          POSTGRES_PASSWORD=$db_password
+          DATABASE_URL=postgresql+psycopg://loan_manager:$db_password@postgres:5432/loan_manager
+          AUTH_SECRET_KEY=$auth_secret
+          CORS_ALLOWED_ORIGINS=https://staging.loan-manager.invalid
+          NEXT_PUBLIC_API_BASE_URL=$STAGING_API_BASE_URL
+          EOF
+
+          # Point Compose at the exact images built above instead of building.
+          cat > "$RUNNER_TEMP/compose.images.yml" <<EOF
+          services:
+            backend:
+              image: $BACKEND_IMAGE
+            frontend:
+              image: $FRONTEND_IMAGE
+          EOF
+
+          compose() {
+            docker compose \
+              -f docker-compose.production.yml \
+              -f "$RUNNER_TEMP/compose.images.yml" \
+              --env-file "$RUNNER_TEMP/rehearsal.env" "$@"
+          }
+
+          compose up -d --wait postgres
+          compose run --rm --no-deps backend alembic upgrade head
+          compose run --rm --no-deps \
+            -e ADMIN_EMAIL=admin@example.com \
+            -e ADMIN_FULL_NAME="Rehearsal Admin" \
+            -e ADMIN_PASSWORD="$admin_password" \
+            backend python scripts/create_admin.py
+          compose up -d --no-build --wait --wait-timeout 180 backend frontend
+
+          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS http://127.0.0.1:8000/ready
+          curl -fsS -o /dev/null -w "frontend /login: %{http_code}\n" http://127.0.0.1:3000/login
+          curl -fsS -X POST http://127.0.0.1:8000/api/v1/auth/login \
+            -H "Content-Type: application/json" \
+            -d "{\"email\": \"admin@example.com\", \"password\": \"$admin_password\"}" \
+            | python3 -c 'import json, sys; assert json.load(sys.stdin)["access_token"]; print("admin login: ok")'
+
+      - name: Show service logs
+        if: failure()
+        run: |
+          docker compose -f docker-compose.production.yml -f "$RUNNER_TEMP/compose.images.yml" \
+            --env-file "$RUNNER_TEMP/rehearsal.env" logs --no-color || true
+
+      - name: Tear down the rehearsal
+        if: always()
+        run: |
+          docker compose -f docker-compose.production.yml -f "$RUNNER_TEMP/compose.images.yml" \
+            --env-file "$RUNNER_TEMP/rehearsal.env" down -v || true
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push images tagged with the commit SHA
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: |
+          docker push "$BACKEND_IMAGE"
+          docker push "$FRONTEND_IMAGE"
