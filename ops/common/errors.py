@@ -31,6 +31,8 @@ class ErrorCode(str, enum.Enum):
     UPSTREAM_RATE_LIMITED = "UPSTREAM_RATE_LIMITED"
     UPSTREAM_AUTH_FAILED = "UPSTREAM_AUTH_FAILED"
     UPSTREAM_PERMISSION_DENIED = "UPSTREAM_PERMISSION_DENIED"
+    CONFLICT = "CONFLICT"
+    BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
     INTERNAL = "INTERNAL"
 
 
@@ -61,6 +63,16 @@ _DEFAULTS: dict[ErrorCode, tuple[str, bool]] = {
     ),
     ErrorCode.UPSTREAM_PERMISSION_DENIED: (
         "An operator must grant the missing permission to the server's GitHub App.",
+        False,
+    ),
+    ErrorCode.CONFLICT: (
+        "The target isn't in a state that allows this (for example, the run is still "
+        "running, or it passed). Check its state with get_pipeline_status first.",
+        False,
+    ),
+    ErrorCode.BUDGET_EXHAUSTED: (
+        "This failure has used its retry budget. Escalate it (escalate_failure) "
+        "instead of retrying.",
         False,
     ),
     ErrorCode.INTERNAL: (

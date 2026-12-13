@@ -1,0 +1,205 @@
+"""Agent settings, from an env file (and LM_OPS_* variables), checked at startup.
+
+Like the servers' settings, these hold paths, never secrets: the agent's key
+and the model API key live in files only their owner can read.
+
+  LM_OPS_AGENT_IDENTITY     identity name, e.g. incident-agent-staging
+  LM_OPS_AGENT_KEY_FILE     its lm-ops key (mode 600)
+  LM_OPS_CICD_URL           default http://127.0.0.1:18101/mcp
+  LM_OPS_MODEL              default gpt-6.1-terra
+  LM_OPS_REASONING_EFFORT   default low ("default": let the model decide)
+  LM_OPS_OPENAI_KEY_FILE    model API key (mode 600); unset = rules only, no AI
+  LM_OPS_OPENAI_URL         default https://api.openai.com/v1
+  LM_OPS_MODEL_PRICES       "input,cached,output" USD per million tokens, for
+                            a model this file doesn't know
+  LM_OPS_WEEKLY_CAP_USD     default 3 (rolling 7 days, all agents of this user)
+  LM_OPS_RUN_CAP_USD        default 0.50 (one job)
+  LM_OPS_SPEND_LEDGER       default ~/.local/state/lm-ops/model-spend.jsonl
+  LM_OPS_MAX_MODEL_STEPS    default 8 (model calls per job)
+  LM_OPS_MAX_OUTPUT_TOKENS  default 4000 (per model call, reasoning included)
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from ops.agents.spend import KNOWN_PRICES, Prices
+from ops.common.keys import IDENTITY_NAME
+from ops.common.settings import ConfigError, private_file_problem
+
+DEFAULT_MODEL = "gpt-6.1-terra"
+# "default" sends no reasoning setting, for models that don't accept one.
+EFFORTS = ("default", "none", "minimal", "low", "medium", "high")
+
+
+@dataclass(frozen=True)
+class AgentSettings:
+    identity: str
+    key_file: Path
+    cicd_url: str
+    model: str
+    reasoning_effort: str
+    openai_key_file: Path | None
+    openai_url: str
+    prices: Prices
+    weekly_cap_usd: Decimal
+    run_cap_usd: Decimal
+    ledger_file: Path
+    max_steps: int
+    max_output_tokens: int
+
+    @property
+    def ai_enabled(self) -> bool:
+        return self.openai_key_file is not None
+
+
+def _loopback(host: str | None) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host or "").is_loopback
+    except ValueError:
+        return False
+
+
+def _usd(value: str, name: str, problems: list[str]) -> Decimal:
+    try:
+        amount = Decimal(value)
+    except InvalidOperation:
+        problems.append(f"{name} must be an amount in USD, like 3 or 0.50")
+        return Decimal(0)
+    if not Decimal(0) < amount <= Decimal(100):
+        problems.append(f"{name} must be more than 0 and at most 100 (USD)")
+    return amount
+
+
+def _int(value: str, name: str, low: int, high: int, problems: list[str]) -> int:
+    if not re.fullmatch(r"\d+", value) or not low <= int(value) <= high:
+        problems.append(f"{name} must be a whole number from {low} to {high}")
+        return low
+    return int(value)
+
+
+def load_agent_settings(
+    env: Mapping[str, str], *, home: Path | None = None
+) -> AgentSettings:
+    """Every problem is collected, so one run of --check lists them all."""
+    problems: list[str] = []
+    home = home or Path.home()
+
+    def path(name: str, default: str | None = None) -> Path | None:
+        value = env.get(name, default)
+        return Path(value).expanduser() if value else None
+
+    identity = env.get("LM_OPS_AGENT_IDENTITY", "")
+    if not IDENTITY_NAME.match(identity):
+        problems.append(
+            "LM_OPS_AGENT_IDENTITY must be an identity name, like incident-agent-staging"
+        )
+
+    key_file = path("LM_OPS_AGENT_KEY_FILE")
+    if key_file is None:
+        problems.append("LM_OPS_AGENT_KEY_FILE is required (the agent's lm-ops key)")
+    elif problem := private_file_problem(key_file, "LM_OPS_AGENT_KEY_FILE"):
+        problems.append(problem)
+
+    cicd_url = env.get("LM_OPS_CICD_URL", "http://127.0.0.1:18101/mcp")
+    parts = urlsplit(cicd_url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        problems.append(
+            "LM_OPS_CICD_URL must be a URL, like http://127.0.0.1:18101/mcp"
+        )
+    elif parts.scheme == "http" and not _loopback(parts.hostname):
+        # The key travels in a header: plain HTTP only on this machine.
+        problems.append("LM_OPS_CICD_URL may use http only on this machine (127.0.0.1)")
+
+    model = env.get("LM_OPS_MODEL", DEFAULT_MODEL)
+    effort = env.get("LM_OPS_REASONING_EFFORT", "low")
+    if effort not in EFFORTS:
+        problems.append(f"LM_OPS_REASONING_EFFORT must be one of {', '.join(EFFORTS)}")
+
+    openai_key_file = path("LM_OPS_OPENAI_KEY_FILE")
+    if openai_key_file is not None and (
+        problem := private_file_problem(openai_key_file, "LM_OPS_OPENAI_KEY_FILE")
+    ):
+        problems.append(problem)
+    openai_url = env.get("LM_OPS_OPENAI_URL", "https://api.openai.com/v1").rstrip("/")
+    if urlsplit(openai_url).scheme != "https":
+        problems.append("LM_OPS_OPENAI_URL must use https")
+
+    prices = KNOWN_PRICES.get(model)
+    if "LM_OPS_MODEL_PRICES" in env:
+        try:
+            values = [Decimal(v) for v in env["LM_OPS_MODEL_PRICES"].split(",")]
+            if len(values) != 3 or min(values) < 0:
+                raise InvalidOperation
+            prices = Prices(*values)
+        except InvalidOperation:
+            problems.append(
+                "LM_OPS_MODEL_PRICES must be three amounts: input,cached,output"
+            )
+    if prices is None and openai_key_file is not None:
+        # Without prices the spending cap can't be enforced: refuse to start.
+        problems.append(
+            f"No prices known for model {model}; set LM_OPS_MODEL_PRICES "
+            "(USD per million tokens: input,cached,output)"
+        )
+    if prices is None:
+        prices = Prices(Decimal(0), Decimal(0), Decimal(0))  # AI off: never used
+
+    weekly = _usd(
+        env.get("LM_OPS_WEEKLY_CAP_USD", "3"), "LM_OPS_WEEKLY_CAP_USD", problems
+    )
+    per_run = _usd(
+        env.get("LM_OPS_RUN_CAP_USD", "0.50"), "LM_OPS_RUN_CAP_USD", problems
+    )
+    ledger = (
+        path("LM_OPS_SPEND_LEDGER") or home / ".local/state/lm-ops/model-spend.jsonl"
+    )
+    steps = _int(
+        env.get("LM_OPS_MAX_MODEL_STEPS", "8"),
+        "LM_OPS_MAX_MODEL_STEPS",
+        1,
+        20,
+        problems,
+    )
+    tokens = _int(
+        env.get("LM_OPS_MAX_OUTPUT_TOKENS", "4000"),
+        "LM_OPS_MAX_OUTPUT_TOKENS",
+        256,
+        32000,
+        problems,
+    )
+
+    if problems:
+        raise ConfigError("Agent settings have problems:\n- " + "\n- ".join(problems))
+    assert key_file is not None
+    return AgentSettings(
+        identity=identity,
+        key_file=key_file,
+        cicd_url=cicd_url,
+        model=model,
+        reasoning_effort=effort,
+        openai_key_file=openai_key_file,
+        openai_url=openai_url,
+        prices=prices,
+        weekly_cap_usd=weekly,
+        run_cap_usd=per_run,
+        ledger_file=ledger,
+        max_steps=steps,
+        max_output_tokens=tokens,
+    )
+
+
+def read_model_key(path: Path) -> str:
+    """The model API key; the file was checked by load_agent_settings."""
+    key = path.read_text(encoding="utf-8").strip()
+    if not key or any(c.isspace() for c in key):
+        raise ConfigError(f"{path} should hold one API key on one line")
+    return key

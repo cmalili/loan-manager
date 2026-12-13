@@ -38,14 +38,30 @@ class CicdServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.is_error, result.content)
         return result.structured_content
 
-    async def test_discovery_lists_read_only_tools_resources_and_prompt(self) -> None:
+    async def test_discovery_lists_tools_resources_and_prompt(self) -> None:
         tools = {tool.name: tool for tool in (await self.client.list_tools()).tools}
-        self.assertEqual(
-            set(tools), {"get_pipeline_status", "get_run_logs", "list_artifacts"}
-        )
+        reads = {
+            "get_pipeline_status",
+            "get_run_logs",
+            "list_artifacts",
+            "analyze_failure",
+        }
+        writes = {
+            "rerun_failed_jobs",
+            "cancel_pipeline",
+            "trigger_pipeline",
+            "escalate_failure",
+        }
+        self.assertEqual(set(tools), reads | writes)
         for tool in tools.values():
-            self.assertTrue(tool.annotations.read_only_hint)
-            self.assertIsNotNone(tool.output_schema)
+            with self.subTest(tool.name):
+                # @read grants rely on this hint, so a write tool must never claim it.
+                self.assertEqual(tool.annotations.read_only_hint, tool.name in reads)
+                self.assertTrue(tool.annotations.idempotent_hint)
+                self.assertIsNotNone(tool.output_schema)
+        self.assertTrue(tools["cancel_pipeline"].annotations.destructive_hint)
+        for name in writes - {"escalate_failure"}:
+            self.assertIn("reason", tools[name].input_schema["required"])
         limit = tools["get_pipeline_status"].input_schema["properties"]["limit"]
         self.assertEqual((limit["minimum"], limit["maximum"]), (1, 20))
         resources = {str(r.uri) for r in (await self.client.list_resources()).resources}

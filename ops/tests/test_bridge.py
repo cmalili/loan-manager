@@ -46,7 +46,17 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 checklist = await client.read_resource("cicd://docs/release-checklist")
                 prompt = await client.get_prompt("triage-pipeline-failure", {})
         self.assertEqual(
-            sorted(tools), ["get_pipeline_status", "get_run_logs", "list_artifacts"]
+            sorted(tools),
+            [
+                "analyze_failure",
+                "cancel_pipeline",
+                "escalate_failure",
+                "get_pipeline_status",
+                "get_run_logs",
+                "list_artifacts",
+                "rerun_failed_jobs",
+                "trigger_pipeline",
+            ],
         )
         self.assertFalse(result.is_error)
         self.assertEqual(result.structured_content["runs"][1]["conclusion"], "failure")
@@ -69,7 +79,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         ) as client:
             tools = (await client.list_tools()).tools
             result = await client.call_tool("get_pipeline_status", {})
-        self.assertEqual(len(tools), 3)
+        self.assertEqual(len(tools), 8)
         error = json.loads(result.content[0].text)["error"]
         self.assertTrue(result.is_error)
         self.assertEqual(error["code"], "CONSOLE_SERVER_DOWN")

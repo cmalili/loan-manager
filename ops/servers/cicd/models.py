@@ -129,3 +129,91 @@ class Artifacts(BaseModel):
     images: list[ImageRef]
     note: str
     freshness: FreshnessInfo
+
+
+class FailedJob(BaseModel):
+    id: int | None = Field(
+        description="Job ID; None for a run that failed before any job started"
+    )
+    name: str
+    conclusion: str | None
+    url: str | None
+    category: str = Field(
+        description="Category ID from the failure table, e.g. unit_test"
+    )
+    category_title: str
+    step: str | None = Field(description="The failed step that decided the category")
+    evidence: list[str] = Field(
+        description="At most 3 redacted log lines behind the category"
+    )
+    failing_tests: list[str] = Field(
+        description="Failed unittest tests, as Class.test_name"
+    )
+    consistent_failure: bool = Field(
+        description="The same tests also failed in the previous attempt, so it isn't flaky"
+    )
+    next_step: str
+    max_reruns: int = Field(
+        description="Reruns this kind of failure justifies, per run"
+    )
+    reruns_left: int
+
+
+class DependencyChange(BaseModel):
+    file: str
+    changes: list[str] = Field(
+        description="Changed lines (redacted); empty for lock files"
+    )
+
+
+class FailureAnalysis(BaseModel):
+    run: RunSummary
+    recommendation: Literal["rerun", "escalate", "none", "wait"] = Field(
+        description="rerun: every failed job has reruns left; escalate: a person must "
+        "look; none: nothing failed; wait: the run hasn't finished"
+    )
+    summary: str
+    jobs: list[FailedJob]
+    compared_with: str | None = Field(
+        None,
+        description="Commit of the last green run used for the dependency comparison",
+    )
+    dependency_changes: list[DependencyChange] = []
+    data_notice: str
+    hints: list[str]
+    freshness: FreshnessInfo
+
+
+class ActionResult(BaseModel):
+    action: str
+    run_id: int
+    performed: bool = Field(
+        description="False when there was nothing to do (already requested or already finished)"
+    )
+    message: str
+    run: RunSummary = Field(description="The run as it was just before the action")
+
+
+class TriggeredRun(BaseModel):
+    performed: bool = Field(
+        description="False when the commit already had a run of this workflow (one run per commit)"
+    )
+    branch: str
+    commit_sha: str
+    workflow: str
+    run_id: int | None
+    run_url: str | None
+    message: str
+
+
+class Escalation(BaseModel):
+    run_id: int
+    performed: bool = Field(
+        description="False when this run attempt was already escalated"
+    )
+    created: bool = Field(
+        description="True: opened a new issue. False: added to the open issue for this branch"
+    )
+    issue_number: int
+    issue_url: str
+    message: str

@@ -163,24 +163,62 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cicd_grants_per_identity(self) -> None:
         policy = Policy.from_file(POLICY_FILE)
-        read_tools = {"get_pipeline_status", "get_run_logs", "list_artifacts"}
+        reads = {
+            "get_pipeline_status",
+            "get_run_logs",
+            "list_artifacts",
+            "analyze_failure",
+        }
+        writes = {
+            "rerun_failed_jobs",
+            "cancel_pipeline",
+            "escalate_failure",
+            "trigger_pipeline",
+        }
         expected = {
-            "operator-console": read_tools,
-            "monitoring-agent-staging": read_tools,
-            "deployment-agent-staging": {"get_pipeline_status", "list_artifacts"},
-            "incident-agent-staging": {"get_pipeline_status", "get_run_logs"},
-            "pr-review-agent": {"get_pipeline_status", "get_run_logs"},
+            "operator-console": reads,  # writes need an approval (item 8)
+            "monitoring-agent-staging": reads,
+            "deployment-agent-staging": {
+                "get_pipeline_status",
+                "list_artifacts",
+                "trigger_pipeline",
+            },
+            "incident-agent-staging": {
+                "get_pipeline_status",
+                "get_run_logs",
+                "analyze_failure",
+                "rerun_failed_jobs",
+                "cancel_pipeline",
+                "escalate_failure",
+            },
+            "pr-review-agent": {
+                "get_pipeline_status",
+                "get_run_logs",
+                "analyze_failure",
+            },
         }
         for identity, tools in expected.items():
             granted = {
                 tool
-                for tool in read_tools
+                for tool in reads | writes
                 if (
-                    await policy.decide(identity, "cicd", "tools", tool, read_only=True)
+                    await policy.decide(
+                        identity, "cicd", "tools", tool, read_only=tool in reads
+                    )
                 ).allowed
             }
             with self.subTest(identity):
                 self.assertEqual(granted, tools)
+
+    async def test_read_grants_never_reach_write_tools(self) -> None:
+        """`@read` covers analyze_failure, but no write tool, even with a read-looking name."""
+        policy = Policy.from_file(POLICY_FILE)
+        for tool in ("rerun_failed_jobs", "escalate_failure", "trigger_pipeline"):
+            decision = await policy.decide(
+                "monitoring-agent-staging", "cicd", "tools", tool, read_only=False
+            )
+            with self.subTest(tool):
+                self.assertFalse(decision.allowed)
 
 
 if __name__ == "__main__":

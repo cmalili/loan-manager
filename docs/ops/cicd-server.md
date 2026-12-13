@@ -1,6 +1,6 @@
 # The `cicd` MCP server (build item 3)
 
-The first MCP server of the ops layer ([design](design.md), section 4.2). It answers questions about CI: which runs passed or failed, why a job failed, and which images a commit published. It is read-only: it can't start, rerun or cancel anything (those tools come in items 5 and 8).
+The first MCP server of the ops layer ([design](design.md), section 4.2). It answers questions about CI: which runs passed or failed, why a job failed, and which images a commit published. Since item 5 it also classifies failures and has write tools (rerun, cancel, trigger, escalate) for the roles that hold them: see [`incident-agent.md`](incident-agent.md). This guide covers the server and its read tools.
 
 Lesson: **MCP Server Design Patterns for Infrastructure**. The table at the end maps each idea in the lesson to the code.
 
@@ -25,13 +25,13 @@ Every tool answer includes `freshness`: `live` (fetched now), `cache` (within it
 flowchart LR
     APP["Claude desktop app<br/>(user cmalili)"] -->|stdio| BR["console bridge<br/>ops/console/bridge.py"]
     BR -->|"HTTP 127.0.0.1:18101/mcp<br/>operator-console key"| SRV["cicd server<br/>(user lmops)"]
-    SRV -->|"installation token:<br/>1 hour, this repo, read-only"| GH["GitHub API<br/>Actions, contents, PRs"]
+    SRV -->|"installation tokens: 1 hour, this repo;<br/>read-only for reads, write for write tools"| GH["GitHub API<br/>Actions, contents, PRs, issues"]
     SRV -->|"anonymous pull token"| GHCR["ghcr.io<br/>image digests"]
     SRV --> AUD["audit log<br/>one JSON line per call"]
 ```
 
 - The server runs as `lmops`, listens on 127.0.0.1 only, and refuses requests without a known key (HTTP 401) or with another host name in the `Host` header (protection against DNS rebinding from a web page).
-- It reaches GitHub as its own GitHub App, `lm-ops-cicd`. Each token lasts at most an hour, covers only this repository, and asks only for read permissions. Job logs are downloaded from GitHub's storage without the token.
+- It reaches GitHub as its own GitHub App, `lm-ops-cicd`. Each token lasts at most an hour and covers only this repository. Reads use a token with read permissions only; the write tools (item 5) use a second token that adds Actions write and Issues write. Job logs are downloaded from GitHub's storage without a token.
 - The Claude desktop app runs local MCP servers as programs that talk over standard input and output. The bridge is that program: it adds the `operator-console` key and forwards each request over HTTP (decision D13 in the design).
 - Servers store only the SHA-256 of each key, in `~/.config/lm-ops/identities.json` under `lmops`.
 
@@ -47,7 +47,7 @@ You need: PR merged, about 30 minutes, your browser signed in to GitHub, and two
 2. **GitHub App name:** `lm-ops-cicd`. Names are unique across GitHub; if it's taken, use `lm-ops-cicd-cmalili`.
 3. **Homepage URL:** `https://github.com/cmalili/loan-manager`.
 4. **Webhook:** untick **Active** (webhooks come in item 7).
-5. **Repository permissions:** Actions **Read-only**, Contents **Read-only**, Pull requests **Read-only**. Metadata becomes read-only by itself. Leave everything else at No access.
+5. **Repository permissions:** Actions **Read-only**, Contents **Read-only**, Pull requests **Read-only**. Metadata becomes read-only by itself. Leave everything else at No access. (Item 5 raises Actions and Issues to Read and write: [`incident-agent.md`](incident-agent.md), step 2.)
 6. **Where can this GitHub App be installed?** Only on this account. Click **Create GitHub App**.
 7. On the App's page, write down the **App ID**.
 8. Under **Private keys**, click **Generate a private key**. A `.pem` file downloads.
@@ -159,7 +159,7 @@ EOF
 
 It prints the servers now in the file, for example `Saved. Servers: filesystem, linkedin, lm-ops-cicd`. The file can hold other servers' credentials, so don't paste it anywhere.
 
-Quit the desktop app completely (Quit from its menu, or Ctrl+Q; closing the window may leave it running) and start it again. The `lm-ops-cicd` connector should list three tools. If it doesn't, its log is `~/.config/Claude/logs/mcp-server-lm-ops-cicd.log`.
+Quit the desktop app completely (Quit from its menu, or Ctrl+Q; closing the window may leave it running) and start it again. The `lm-ops-cicd` connector should list the tools the operator may use (three in item 3; four since item 5, with `analyze_failure`). If it doesn't, its log is `~/.config/Claude/logs/mcp-server-lm-ops-cicd.log`.
 
 Keep this clone on `master` (or a branch that includes `ops/`): the desktop app runs the bridge from it. The console works only while the server runs; after a restart of the laptop, start the server again (step 5) until item 17 makes it a service.
 
@@ -199,13 +199,13 @@ Each line has the time, correlation ID, identity (`operator-console`), tool, arg
 | Lesson idea | In this server |
 |---|---|
 | Domain separation | One server for CI/CD only, with its own GitHub App, port and audit log. |
-| Capability abstraction | Three tools that answer questions, not raw API calls. `logs.py` turns a 400-line job log into the failed step, its errors and its last lines. |
-| State management | Runs are long-running: `get_pipeline_status` reports queued and running states and suggests when to check again. Item 5's write tools return run IDs for it. |
+| Capability abstraction | Tools that answer questions or do one whole job (rerun within budget, escalate), not raw API calls. `logs.py` turns a 400-line job log into the failed step, its errors and its last lines. |
+| State management | Runs are long-running: `get_pipeline_status` reports queued and running states and suggests when to check again. The write tools (item 5) return run IDs for it. |
 | Input validation | Every argument has a schema with limits (`limit` 1-20, SHA format, workflow file names), plus a check of git's branch-name rules. Errors list the bad fields. |
 | Structured errors | `ops/common/errors.py`: code, message, suggested fix, whether retrying is safe, correlation ID. |
-| Idempotency | All three tools are read-only and marked so (`readOnlyHint`, `idempotentHint`). Write tools (item 5) take idempotency keys. |
+| Idempotency | Read tools are marked so (`readOnlyHint`, `idempotentHint`). The write tools (item 5) derive their idempotency from what they act on: one rerun per run attempt, one run per commit and workflow, one issue entry per attempt. |
 | Graceful degradation | When GitHub fails, cached answers come back marked `stale`; with no cache, the error includes what githubstatus.com reports. If GHCR fails, only the images are marked unknown. The bridge keeps the tool list while the server is down. |
-| Transaction safety | Nothing to roll back in a read-only server. It matters for deploys (item 10). |
+| Transaction safety | Each write is one GitHub call made after a fresh check of the run's state; there's nothing to roll back. It matters for deploys (item 10). |
 | Discovery with caching | Each kind of data has its own time-to-live (`TTL` in `service.py`): 20 s for run lists, 10 s for a running run, 10 min for a finished run's jobs, 1 h for a finished job's log. |
 | Resource metadata | Results carry status, durations, failed steps, image digests and suggested next calls. |
 | Hierarchical discovery | Workflow, then run, then job, then step, then log. |
