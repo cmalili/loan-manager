@@ -18,20 +18,31 @@ dpkg -l docker-ce docker.io 2>/dev/null | awk '/^ii/ {print $2, $3}'
 command -v dockerd-rootless-setuptool.sh || echo "setup tool not installed yet"
 ```
 
-This guide assumes Docker's own packages (`docker-ce`). If the second command lists `docker.io` instead, stop here: the steps differ.
+The second command decides which install path you take in step 6:
+
+- **Path A, `docker-ce`** (Docker's own packages): rootless Docker comes from the `docker-ce-rootless-extras` package.
+- **Path B, `docker.io`** (Ubuntu's package, the usual case on Pop!_OS) **or no Docker at all**: `lmops` installs its own rootless Docker into its home folder with Docker's install script. `docker-ce-rootless-extras` isn't available, because it only exists in Docker's own repository.
+
+Either way, the system Docker stays as it is.
 
 ## 1. Install the prerequisites
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y uidmap dbus-user-session systemd-container docker-ce-rootless-extras
+sudo apt-get install -y uidmap dbus-user-session systemd-container
+```
+
+Path A only:
+
+```bash
+sudo apt-get install -y docker-ce-rootless-extras
 ```
 
 - `uidmap` provides `newuidmap` and `newgidmap`, which rootless Docker needs.
 - `systemd-container` provides `machinectl`, used in step 5.
 - `docker-ce-rootless-extras` provides the setup tool. On Ubuntu 24.04-based systems it also ships the AppArmor profile that rootless Docker needs.
 
-On a 24.04-based Pop!_OS, reload AppArmor so the new profile is active:
+Path A on a 24.04-based Pop!_OS: reload AppArmor so the new profile is active.
 
 ```bash
 sudo systemctl restart apparmor.service
@@ -88,19 +99,37 @@ Use this, not `sudo -iu lmops` or `su`. Those don't start the user's systemd ses
 
 ## 6. Install rootless Docker (inside the `lmops` shell)
 
+Path A (`docker-ce`):
+
 ```bash
 dockerd-rootless-setuptool.sh check
 dockerd-rootless-setuptool.sh install
 ```
 
-Don't add `--force`. If the tool aborts saying rootful Docker "is running and accessible", `lmops` can reach your normal Docker daemon, which is the thing this setup prevents. Stop and check `id` again.
+Path B (`docker.io` or no Docker): download Docker's rootless install script, read it, then run it. It installs Docker's static binaries into `~/bin` of `lmops` and then runs the same setup tool.
+
+```bash
+curl -fsSL https://get.docker.com/rootless -o rootless-install.sh
+less rootless-install.sh
+sh rootless-install.sh
+```
+
+On either path, don't force anything: no `--force` (path A) and no `FORCE_ROOTLESS_INSTALL` (path B). If the install aborts saying rootful Docker is "running and accessible", `lmops` can reach your normal Docker daemon, which is the thing this setup prevents. Stop and check `id lmops` again.
 
 ## 7. Start it and point the Docker client at it (inside the `lmops` shell)
 
+Path B only, so the shell finds the new binaries:
+
 ```bash
-systemctl --user enable --now docker
+echo 'export PATH=$HOME/bin:$PATH' >> ~/.bashrc
+```
+
+Both paths:
+
+```bash
 echo 'export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock' >> ~/.bashrc
 source ~/.bashrc
+systemctl --user enable --now docker
 ```
 
 The setup tool already makes `rootless` the Docker CLI's active context. `DOCKER_HOST` is for the tools added later (Terraform's Docker provider, Python's Docker SDK).
@@ -128,6 +157,7 @@ A screenshot of this output is the evidence for build item 1.
 - Open an `lmops` shell: `sudo machinectl shell lmops@`. Leave it with `exit`.
 - Later items keep secrets in `~/.config/lm-ops/` inside `lmops`, each file readable only by `lmops` (`chmod 600`).
 - `lmops`'s images and containers are separate from yours, so images are pulled again for it.
+- Upgrades: path A upgrades with `apt`. On path B, run the install script again; when it finds an existing install, it prints the upgrade steps.
 
 ## Undo
 
@@ -152,6 +182,7 @@ sudo userdel -r lmops
 - **"Failed to connect to bus"**: you opened the session with `sudo -iu` or `su`. Use `sudo machinectl shell lmops@`.
 - **"OCI runtime create failed"** on `docker run`: the user's D-Bus isn't running. Check `dbus-user-session` is installed (step 1), leave the shell, and open it again.
 - **AppArmor or user-namespace errors on a 24.04-based system**: make sure `docker-ce-rootless-extras` came from Docker's repository, and restart AppArmor (step 1).
-- **The `check` step prints instructions**: follow them, or paste the output into the build notes.
+- **`E: Unable to locate package docker-ce-rootless-extras`**: the system uses Ubuntu's `docker.io`, so take path B.
+- **The `check` step or the install script prints instructions** (for example about `newuidmap`, `iptables`, `XDG_RUNTIME_DIR` or user namespaces): follow them, or paste the output into the build notes.
 
-Source: Docker's documentation on [rootless mode](https://docs.docker.com/engine/security/rootless/) and [its troubleshooting page](https://docs.docker.com/engine/security/rootless/troubleshoot/).
+Sources: Docker's documentation on [rootless mode](https://docs.docker.com/engine/security/rootless/) and [its troubleshooting page](https://docs.docker.com/engine/security/rootless/troubleshoot/); Docker's [rootless install script](https://get.docker.com/rootless).
