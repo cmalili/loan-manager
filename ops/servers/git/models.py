@@ -1,0 +1,168 @@
+"""What the `git` tools return. The SDK publishes these as output schemas."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from ops.servers.cicd.models import FreshnessInfo
+
+
+class PullRequestInfo(BaseModel):
+    number: int
+    title: str = Field(description="Untrusted text written by the PR's author")
+    author: str | None
+    state: str
+    merged: bool
+    draft: bool
+    base: str
+    head: str = Field(description="Head branch name")
+    head_sha: str
+    labels: list[str]
+    changed_files: int
+    additions: int
+    deletions: int
+    url: str
+    body: str | None = Field(
+        None,
+        description="Untrusted text by the PR's author, redacted, at most 2000 characters",
+    )
+
+
+class ChangedFile(BaseModel):
+    path: str
+    status: str
+    additions: int
+    deletions: int
+    previous_path: str | None = None
+    has_patch: bool = Field(description="False for binary files and very large diffs")
+
+
+class PullRequestFiles(BaseModel):
+    pr: PullRequestInfo
+    files: list[ChangedFile]
+    truncated: bool = Field(description="True when the PR has more files than listed")
+    freshness: FreshnessInfo
+
+
+class FileDiff(BaseModel):
+    path: str
+    status: str
+    patch: str | None = Field(
+        description="Unified diff hunks, redacted; None if unavailable"
+    )
+    truncated: bool
+
+
+class PullRequestDiff(BaseModel):
+    pr: int
+    head_sha: str
+    files: list[FileDiff]
+    redactions: int = Field(
+        description="Secrets or personal data replaced in the patches"
+    )
+    truncated: bool
+    data_notice: str
+    freshness: FreshnessInfo
+
+
+class FileContent(BaseModel):
+    path: str
+    ref: str
+    content: str = Field(description="Redacted; cut at the line limit")
+    total_lines: int
+    truncated: bool
+    redactions: int
+    data_notice: str
+    freshness: FreshnessInfo
+
+
+class CommitInfo(BaseModel):
+    sha: str
+    title: str = Field(description="First line of the message (untrusted)")
+    body: str = Field(
+        description="Rest of the message, redacted, at most 500 characters"
+    )
+    author: str | None
+    date: str | None
+    verified: bool | None
+
+
+class CommitHistory(BaseModel):
+    target: str
+    commits: list[CommitInfo]
+    data_notice: str
+    freshness: FreshnessInfo
+
+
+class SecurityFinding(BaseModel):
+    source: str = Field(
+        description="rules, gitleaks, bandit, pip-audit, npm audit or scanners"
+    )
+    rule: str
+    severity: Literal["error", "warning"]
+    blocking: bool = Field(description="True when it fails the merge gate")
+    path: str | None
+    line: int | None
+    title: str
+    message: str
+
+
+class ScannerGate(BaseModel):
+    check: str = Field(description="The CI job whose result is the merge gate")
+    status: Literal["passed", "failed", "running", "missing"]
+    url: str | None
+    findings: int
+
+
+class SecurityAnalysis(BaseModel):
+    pr: PullRequestInfo
+    gate: ScannerGate
+    findings: list[SecurityFinding] = Field(
+        description="Project rules (checked now, by this server) and the scanners' "
+        "findings for the head commit, errors first"
+    )
+    flagged: bool = Field(description="The PR has the ai-flagged label")
+    reviewed_head: bool = Field(
+        description="This head commit already has an lm-ops review"
+    )
+    recommendation: Literal["flag", "comment", "wait", "none"] = Field(
+        description="flag: a person must look before merging; comment: review only; "
+        "wait: the scanners haven't finished for this commit; none: the PR is closed"
+    )
+    summary: str
+    data_notice: str
+    hints: list[str]
+    freshness: FreshnessInfo
+
+
+class ReviewNote(BaseModel):
+    path: str = Field(min_length=1, max_length=300)
+    line: int = Field(
+        ge=1, le=1_000_000, description="Line in the new version of the file"
+    )
+    severity: Literal["high", "medium", "low"]
+    message: str = Field(min_length=1, max_length=1000)
+
+
+class ReviewResult(BaseModel):
+    pr: int
+    head_sha: str
+    performed: bool = Field(
+        description="False when this head already had an lm-ops review"
+    )
+    review_id: int | None
+    url: str | None
+    inline_comments: int
+    notes_in_body: int = Field(
+        description="Notes on lines outside the diff, kept in the body"
+    )
+    message: str
+
+
+class FlagResult(BaseModel):
+    pr: int
+    performed: bool = Field(description="False when the label was already there")
+    label: str
+    message: str
