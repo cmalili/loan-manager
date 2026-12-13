@@ -1,0 +1,125 @@
+﻿2026-12-13T12:53:55.8174742Z Current runner version: '2.338.2'
+2026-12-13T12:54:33.0904959Z ##[group]Run npm run build
+2026-12-13T12:54:33.0905131Z [36;1mnpm run build[0m
+2026-12-13T12:54:33.0930711Z shell: /usr/bin/bash -e {0}
+2026-12-13T12:54:33.0930847Z env:
+2026-12-13T12:54:33.0930961Z   PYTHON_VERSION: 3.12
+2026-12-13T12:54:33.0931084Z   NODE_VERSION: 22
+2026-12-13T12:54:33.0931240Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:54:33.0931554Z   NEXT_TELEMETRY_DISABLED: 1
+2026-12-13T12:54:33.0931722Z   NEXT_PUBLIC_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:54:33.0931893Z ##[endgroup]
+2026-12-13T12:54:33.1528500Z 
+2026-12-13T12:54:33.1529030Z > loan-manager-frontend@0.1.0 build
+2026-12-13T12:54:33.1529339Z > next build
+2026-12-13T12:54:33.1529454Z 
+2026-12-13T12:54:33.4492532Z ⚠ No build cache found. Please configure build caching for faster rebuilds. Read more: https://nextjs.org/docs/messages/no-cache
+2026-12-13T12:54:33.4964111Z    ▲ Next.js 15.5.18
+2026-12-13T12:54:33.4964658Z 
+2026-12-13T12:54:33.5195380Z    Creating an optimized production build ...
+2026-12-13T12:54:37.9842520Z  ✓ Compiled successfully in 3.1s
+2026-12-13T12:54:37.9852663Z    Linting and checking validity of types ...
+2026-12-13T12:54:40.0418729Z    Collecting page data ...
+2026-12-13T12:54:40.8411918Z    Generating static pages (0/10) ...
+2026-12-13T12:54:41.1816598Z    Generating static pages (2/10) 
+2026-12-13T12:54:41.1817072Z    Generating static pages (4/10) 
+2026-12-13T12:54:41.1817588Z    Generating static pages (7/10) 
+2026-12-13T12:54:41.2907572Z  ✓ Generating static pages (10/10)
+2026-12-13T12:54:41.6305892Z    Finalizing page optimization ...
+2026-12-13T12:54:41.6306246Z    Collecting build traces ...
+2026-12-13T12:54:49.7714363Z 
+2026-12-13T12:54:49.7732261Z Route (app)                                 Size  First Load JS
+2026-12-13T12:54:49.7733023Z ┌ ○ /                                    1.42 kB         104 kB
+2026-12-13T12:54:49.7733450Z ├ ○ /_not-found                            996 B         103 kB
+2026-12-13T12:54:49.7733893Z ├ ○ /borrowers                           5.02 kB         112 kB
+2026-12-13T12:54:49.7734458Z ├ ○ /dashboard                           3.78 kB         111 kB
+2026-12-13T12:54:49.7734848Z ├ ○ /loans                               4.65 kB         112 kB
+2026-12-13T12:54:49.7736492Z ├ ○ /login                               2.76 kB         105 kB
+2026-12-13T12:54:49.7736913Z ├ ○ /overdue                             4.79 kB         112 kB
+2026-12-13T12:54:49.7737330Z └ ○ /payments                            5.04 kB         112 kB
+2026-12-13T12:54:49.7737663Z + First Load JS shared by all             102 kB
+2026-12-13T12:54:49.7738027Z   ├ chunks/255-4f84124391a7dac4.js       46.2 kB
+2026-12-13T12:54:49.7738360Z   ├ chunks/4bd1b696-c023c6e3521b1417.js  54.2 kB
+2026-12-13T12:54:49.7738686Z   └ other shared chunks (total)          1.93 kB
+2026-12-13T12:54:49.7738858Z 
+2026-12-13T12:54:49.7738863Z 
+2026-12-13T12:54:49.7739030Z ○  (Static)  prerendered as static content
+2026-12-13T12:54:49.7739190Z 
+2026-12-13T12:54:49.8209054Z ##[group]Run npm audit --omit=dev
+2026-12-13T12:54:49.8209241Z [36;1mnpm audit --omit=dev[0m
+2026-12-13T12:54:49.8235201Z shell: /usr/bin/bash -e {0}
+2026-12-13T12:54:49.8235342Z env:
+2026-12-13T12:54:49.8235455Z   PYTHON_VERSION: 3.12
+2026-12-13T12:54:49.8235577Z   NODE_VERSION: 22
+2026-12-13T12:54:49.8235729Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:54:49.8235903Z   NEXT_TELEMETRY_DISABLED: 1
+2026-12-13T12:54:49.8236051Z ##[endgroup]
+2026-12-13T12:54:50.8489956Z # npm audit report
+2026-12-13T12:54:50.8490184Z 
+2026-12-13T12:54:50.8490277Z nanoid  <=3.3.17
+2026-12-13T12:54:50.8490469Z Severity: high
+2026-12-13T12:54:50.8491076Z nanoid: non-secure generators can loop indefinitely with negative size - https://github.com/advisories/GHSA-28wg-ghj8-5hjv
+2026-12-13T12:54:50.8491895Z nanoid: custom generators can loop indefinitely when size is zero - https://github.com/advisories/GHSA-2v37-7h3g-55p8
+2026-12-13T12:54:50.8492471Z fix available via `npm audit fix`
+2026-12-13T12:54:50.8492720Z node_modules/nanoid
+2026-12-13T12:54:50.8492834Z 
+2026-12-13T12:54:50.8492940Z next  <=16.3.0-preview.10
+2026-12-13T12:54:50.8493148Z Severity: critical
+2026-12-13T12:54:50.8493706Z Next.js: Denial of Service in App Router using Server Actions - https://github.com/advisories/GHSA-m99w-x7hq-7vfj
+2026-12-13T12:54:50.8494588Z Next.js: Server-Side Request Forgery in Server Actions on custom servers - https://github.com/advisories/GHSA-89xv-2m56-2m9x
+2026-12-13T12:54:50.8495673Z Next.js: Cache confusion of response bodies for requests with bodies - https://github.com/advisories/GHSA-68g3-v927-f742
+2026-12-13T12:54:50.8496571Z Next.js: Cache confusion of response bodies for requests with bodies containing invalid UTF-8 byte sequences - https://github.com/advisories/GHSA-4633-3j49-mh5q
+2026-12-13T12:54:50.8497327Z Next.js: Unbounded Server Action payload in Edge runtime - https://github.com/advisories/GHSA-4c39-4ccg-62r3
+2026-12-13T12:54:50.8498108Z Next.js: Server-Side Request Forgery in rewrites via attacker-controlled destination hostname - https://github.com/advisories/GHSA-p9j2-gv94-2wf4
+2026-12-13T12:54:50.8498893Z Next.js: Denial of Service in the Image Optimization API using SVGs - https://github.com/advisories/GHSA-q8wf-6r8g-63ch
+2026-12-13T12:54:50.8499630Z Next.js: Unauthenticated disclosure of internal Server Function endpoints - https://github.com/advisories/GHSA-955p-x3mx-jcvp
+2026-12-13T12:54:50.8500377Z Next.js: Unauthenticated Remote Code Execution on windows-hosted servers - https://github.com/advisories/GHSA-p293-qw3h-jr36
+2026-12-13T12:54:50.8501203Z Next.js: Unauthenticated Remote Code Execution in Image Optimization API when AVIF files are used - https://github.com/advisories/GHSA-2xp9-vwfh-vxw4
+2026-12-13T12:54:50.8502015Z Next.js has cache poisoning of SSG and ISR pages in self-hosted applications - https://github.com/advisories/GHSA-4jqv-mc3x-m676
+2026-12-13T12:54:50.8502944Z Next.js has cache poisoning in SSG/ISR rendering that leads to cross-user content substitution and persistent denial of service - https://github.com/advisories/GHSA-mcj8-r9mp-w47p
+2026-12-13T12:54:50.8503776Z Next.js: Unauthenticated Remote Code Execution in Image Optimization API when SVG files are used - https://github.com/advisories/GHSA-2464-fhr4-w9xw
+2026-12-13T12:54:50.8504542Z Next.js: Denial of Service in App Router using Server Actions - https://github.com/advisories/GHSA-p3m5-59mp-jv5r
+2026-12-13T12:54:50.8505217Z Next.js: SVG rejection bypass in the image optimization - https://github.com/advisories/GHSA-7qx7-33qx-rqx2
+2026-12-13T12:54:50.8505736Z Next.js: HttpOnly cookie exposure through internal response header on Next.js Edge runtime routes - https://github.com/advisories/GHSA-f3mh-rxg3-f5g2
+2026-12-13T12:54:50.8506354Z Next.js: Cross-client response injection and disclosure in self-hosted Next.js applications forwarding fetched responses - https://github.com/advisories/GHSA-pc58-hwjq-p385
+2026-12-13T12:54:50.8506758Z Depends on vulnerable versions of postcss
+2026-12-13T12:54:50.8507116Z Depends on vulnerable versions of sharp
+2026-12-13T12:54:50.8507302Z fix available via `npm audit fix --force`
+2026-12-13T12:54:50.8507541Z Will install next@15.5.29, which is outside the stated dependency range
+2026-12-13T12:54:50.8507739Z node_modules/next
+2026-12-13T12:54:50.8507809Z 
+2026-12-13T12:54:50.8507869Z postcss  <=8.5.22
+2026-12-13T12:54:50.8507983Z Severity: high
+2026-12-13T12:54:50.8508390Z PostCSS: Arbitrary file read and information disclosure via attacker-controlled sourceMappingURL in CSS comments - https://github.com/advisories/GHSA-6g55-p6wh-862q
+2026-12-13T12:54:50.8509377Z PostCSS: incomplete fix of GHSA-6g55-p6wh-862q — attacker-controlled sourceMappingURL reads arbitrary .map files when `from` is unset - https://github.com/advisories/GHSA-fxqj-rqcc-2cmp
+2026-12-13T12:54:50.8510058Z PostCSS: Path Traversal in Previous Source Map Auto-Loading (sourceMappingURL) leads to Arbitrary .map File Disclosure - https://github.com/advisories/GHSA-r28c-9q8g-f849
+2026-12-13T12:54:50.8510455Z fix available via `npm audit fix --force`
+2026-12-13T12:54:50.8510682Z Will install next@15.5.29, which is outside the stated dependency range
+2026-12-13T12:54:50.8510882Z node_modules/postcss
+2026-12-13T12:54:50.8510959Z 
+2026-12-13T12:54:50.8511015Z sharp  <=0.35.5-rc.1
+2026-12-13T12:54:50.8511136Z Severity: high
+2026-12-13T12:54:50.8511517Z sharp inherited vulnerabilities in libvips: CVE-2026-33327, CVE-2026-33328, CVE-2026-35590, CVE-2026-35591 - https://github.com/advisories/GHSA-f88m-g3jw-g9cj
+2026-12-13T12:54:50.8512201Z sharp: Vulnerabilities in libheif: GHSA-g89c-p67h-r497 and GHSA-2jg2-4ch7-h545 - https://github.com/advisories/GHSA-rgj7-g3m4-5g8c
+2026-12-13T12:54:50.8512662Z sharp : Vulnerability in librsvg dependency CVE-2026-96889 - https://github.com/advisories/GHSA-wq5f-xc86-pv6w
+2026-12-13T12:54:50.8512953Z fix available via `npm audit fix --force`
+2026-12-13T12:54:50.8513181Z Will install next@15.5.29, which is outside the stated dependency range
+2026-12-13T12:54:50.8513378Z node_modules/sharp
+2026-12-13T12:54:50.8513453Z 
+2026-12-13T12:54:50.8513517Z source-map-js  1.0.0 - 1.2.1
+2026-12-13T12:54:50.8513647Z Severity: high
+2026-12-13T12:54:50.8515349Z source-map-js allows event-loop denial of service through indexed source-map section offsets - https://github.com/advisories/GHSA-68fv-2mgg-jv7q
+2026-12-13T12:54:50.8516059Z fix available via `npm audit fix`
+2026-12-13T12:54:50.8516292Z node_modules/source-map-js
+2026-12-13T12:54:50.8516461Z 
+2026-12-13T12:54:50.8516594Z 5 vulnerabilities (4 high, 1 critical)
+2026-12-13T12:54:50.8516771Z 
+2026-12-13T12:54:50.8516922Z To address issues that do not require attention, run:
+2026-12-13T12:54:50.8517169Z   npm audit fix
+2026-12-13T12:54:50.8517270Z 
+2026-12-13T12:54:50.8517363Z To address all issues, run:
+2026-12-13T12:54:50.8517568Z   npm audit fix --force
+2026-12-13T12:54:50.8695160Z ##[error]Process completed with exit code 1.
+2026-12-13T12:54:50.9951386Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-13T12:54:50.9978267Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-13T12:54:51.0289070Z Cleaning up orphan processes

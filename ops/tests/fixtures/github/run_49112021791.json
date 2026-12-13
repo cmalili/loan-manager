@@ -1,0 +1,18 @@
+{
+  "id": 49112021791,
+  "name": "CI",
+  "path": ".github/workflows/ci.yml",
+  "run_number": 1,
+  "run_attempt": 1,
+  "event": "pull_request",
+  "status": "completed",
+  "conclusion": "failure",
+  "head_branch": "chore/ci-pipeline",
+  "head_sha": "bbfee688b4f929675f18b6da7a6fb4e3a2d2d4ba",
+  "display_title": "ci: automate the release checklist (item 2)",
+  "html_url": "https://github.com/cmalili/loan-manager/actions/runs/49112021791",
+  "created_at": "2026-12-13T12:53:53Z",
+  "run_started_at": "2026-12-13T12:53:53Z",
+  "updated_at": "2026-12-13T12:54:53Z",
+  "pull_requests": []
+}

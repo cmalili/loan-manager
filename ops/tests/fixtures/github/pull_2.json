@@ -1,0 +1,15 @@
+{
+  "number": 2,
+  "title": "ci: automate the release checklist (item 2)",
+  "state": "closed",
+  "merged": true,
+  "merge_commit_sha": "3f349fe018191d9c6263d6ea3e219049a318b651",
+  "html_url": "https://github.com/cmalili/loan-manager/pull/2",
+  "head": {
+    "ref": "chore/ci-pipeline",
+    "sha": "08f127387768eb452edd1fbabb160f631c94561b"
+  },
+  "base": {
+    "ref": "master"
+  }
+}

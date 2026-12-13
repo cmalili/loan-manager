@@ -1,0 +1,70 @@
+﻿2026-12-13T12:53:56.2923531Z Current runner version: '2.338.2'
+2026-12-13T12:54:16.1326451Z ##[group]Run alembic upgrade head
+2026-12-13T12:54:16.1326640Z [36;1malembic upgrade head[0m
+2026-12-13T12:54:16.1353637Z shell: /usr/bin/bash -e {0}
+2026-12-13T12:54:16.1353776Z env:
+2026-12-13T12:54:16.1353885Z   PYTHON_VERSION: 3.12
+2026-12-13T12:54:16.1354004Z   NODE_VERSION: 22
+2026-12-13T12:54:16.1354158Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:54:16.1354709Z   LOAN_MANAGER_INTEGRATION_DATABASE_URL: ***localhost:5432/loan_manager_ci
+2026-12-13T12:54:16.1355022Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:16.1355245Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-12-13T12:54:16.1355466Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:16.1355802Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:16.1356000Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:16.1356232Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-12-13T12:54:16.1356530Z   DATABASE_URL: ***localhost:5432/loan_manager_ci
+2026-12-13T12:54:16.1356687Z ##[endgroup]
+2026-12-13T12:54:16.5029622Z INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+2026-12-13T12:54:16.5030035Z INFO  [alembic.runtime.migration] Will assume transactional DDL.
+2026-12-13T12:54:16.5160697Z INFO  [alembic.runtime.migration] Running upgrade  -> b10787dd0d5f, create initial schema
+2026-12-13T12:54:16.6123598Z INFO  [alembic.runtime.migration] Running upgrade b10787dd0d5f -> 2960f8f6d267, add late charge interest period tracking
+2026-12-13T12:54:16.6758921Z ##[group]Run python -m unittest discover -s tests/integration -v
+2026-12-13T12:54:16.6759203Z [36;1mpython -m unittest discover -s tests/integration -v[0m
+2026-12-13T12:54:16.6785509Z shell: /usr/bin/bash -e {0}
+2026-12-13T12:54:16.6785652Z env:
+2026-12-13T12:54:16.6785758Z   PYTHON_VERSION: 3.12
+2026-12-13T12:54:16.6785877Z   NODE_VERSION: 22
+2026-12-13T12:54:16.6786032Z   STAGING_API_BASE_URL: http://localhost:18000/api/v1
+2026-12-13T12:54:16.6786556Z   LOAN_MANAGER_INTEGRATION_DATABASE_URL: ***localhost:5432/loan_manager_ci
+2026-12-13T12:54:16.6786811Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:16.6787032Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+2026-12-13T12:54:16.6787249Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:16.6787565Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:16.6787762Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+2026-12-13T12:54:16.6787999Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+2026-12-13T12:54:16.6788169Z ##[endgroup]
+2026-12-13T12:54:17.0152736Z test_api_workflow (unittest.loader._FailedTest.test_api_workflow) ... ERROR
+2026-12-13T12:54:17.0153062Z 
+2026-12-13T12:54:17.0153162Z ======================================================================
+2026-12-13T12:54:17.0153508Z ERROR: test_api_workflow (unittest.loader._FailedTest.test_api_workflow)
+2026-12-13T12:54:17.0153856Z ----------------------------------------------------------------------
+2026-12-13T12:54:17.0154191Z ImportError: Failed to import test module: test_api_workflow
+2026-12-13T12:54:17.0154474Z Traceback (most recent call last):
+2026-12-13T12:54:17.0159253Z   File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+2026-12-13T12:54:17.0159560Z     module = self._get_module_from_name(name)
+2026-12-13T12:54:17.0159730Z              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-12-13T12:54:17.0160061Z   File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+2026-12-13T12:54:17.0160341Z     __import__(name)
+2026-12-13T12:54:17.0160621Z   File "/home/runner/work/loan-manager/loan-manager/backend/tests/integration/test_api_workflow.py", line 21, in <module>
+2026-12-13T12:54:17.0160939Z     from fastapi.testclient import TestClient  # noqa: E402
+2026-12-13T12:54:17.0161121Z     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-12-13T12:54:17.0161403Z   File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/fastapi/testclient.py", line 1, in <module>
+2026-12-13T12:54:17.0161721Z     from starlette.testclient import TestClient as TestClient  # noqa
+2026-12-13T12:54:17.0161925Z     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-12-13T12:54:17.0162238Z   File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/starlette/testclient.py", line 34, in <module>
+2026-12-13T12:54:17.0162529Z     raise RuntimeError(
+2026-12-13T12:54:17.0162745Z RuntimeError: The starlette.testclient module requires the httpx2 package to be installed.
+2026-12-13T12:54:17.0163256Z You can install this with:
+2026-12-13T12:54:17.0163387Z     $ pip install httpx2
+2026-12-13T12:54:17.0163465Z 
+2026-12-13T12:54:17.0163468Z 
+2026-12-13T12:54:17.0163470Z 
+2026-12-13T12:54:17.0163559Z ----------------------------------------------------------------------
+2026-12-13T12:54:17.0163737Z Ran 1 test in 0.000s
+2026-12-13T12:54:17.0163811Z 
+2026-12-13T12:54:17.0163856Z FAILED (errors=1)
+2026-12-13T12:54:17.0640760Z ##[error]Process completed with exit code 1.
+2026-12-13T12:54:18.0532658Z ##[command]/usr/bin/docker network rm github_network_d92420069d78486ebb77ec8c0c464ed9
+2026-12-13T12:54:18.1039245Z github_network_d92420069d78486ebb77ec8c0c464ed9
+2026-12-13T12:54:18.1094457Z Cleaning up orphan processes

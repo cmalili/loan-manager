@@ -171,6 +171,44 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: npm audit --omit=dev
 
+  # The ops layer (docs/ops/design.md): MCP servers and tools that run on the
+  # laptop under the lmops user, with the laptop's Python (Pop!_OS 22.04: 3.10).
+  # Not part of the release images, so the images job doesn't wait for it.
+  ops:
+    name: Ops servers lint and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: ops/requirements.txt
+
+      # Every package is pinned with its hash (ops/requirements.txt), so a
+      # tampered or swapped package fails the install (threat T15).
+      - name: Install dependencies
+        id: deps
+        run: |
+          python -m pip install --require-hashes -r ops/requirements.txt
+          python -m pip install ruff==0.15.13
+
+      - name: Lint (ruff check)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ruff check --output-format=github ops
+
+      - name: Format check (ruff format)
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: ruff format --check ops
+
+      - name: Unit and protocol tests
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m unittest discover -s ops/tests -t . -v
+
   images:
     name: Images and release rehearsal
     needs: [backend, integration, frontend]

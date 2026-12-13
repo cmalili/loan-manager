@@ -1,0 +1,202 @@
+# The `cicd` MCP server (build item 3)
+
+The first MCP server of the ops layer ([design](design.md), section 4.2). It answers questions about CI: which runs passed or failed, why a job failed, and which images a commit published. It is read-only: it can't start, rerun or cancel anything (those tools come in items 5 and 8).
+
+Lesson: **MCP Server Design Patterns for Infrastructure**. The table at the end maps each idea in the lesson to the code.
+
+## What it offers
+
+| Kind | Name | What it gives |
+|---|---|---|
+| Tool | `get_pipeline_status` | Runs for a branch, a pull request or a commit (default: `master`), newest first, with each run's jobs and failed steps |
+| Tool | `get_run_logs` | For a run's failed jobs (or one named job): the failed step, its exit code, its error lines and the last lines of its output |
+| Tool | `list_artifacts` | Files a run uploaded, and the images published to GHCR for its commit, with digests and `docker pull` commands |
+| Resource | `cicd://workflows` | The repository's workflows |
+| Resource | `cicd://workflows/{file}` | A workflow file as it is on `master` |
+| Resource | `cicd://docs/release-checklist` | The release checklist from `docs/deployment.md` |
+| Resource | `cicd://docs/migration-policy` | The migration policy from `docs/deployment.md` |
+| Prompt | `triage-pipeline-failure` | Instructions for classifying a failed run with the failure categories in the design (section 4.2) |
+
+Every tool answer includes `freshness`: `live` (fetched now), `cache` (within its time-to-live) or `stale` (GitHub is failing, so this is the last good answer, with a note saying so). Failures come back in one shape: a code, a message, a suggested fix, whether retrying is safe, and a correlation ID that finds the call in the audit log.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    APP["Claude desktop app<br/>(user cmalili)"] -->|stdio| BR["console bridge<br/>ops/console/bridge.py"]
+    BR -->|"HTTP 127.0.0.1:18101/mcp<br/>operator-console key"| SRV["cicd server<br/>(user lmops)"]
+    SRV -->|"installation token:<br/>1 hour, this repo, read-only"| GH["GitHub API<br/>Actions, contents, PRs"]
+    SRV -->|"anonymous pull token"| GHCR["ghcr.io<br/>image digests"]
+    SRV --> AUD["audit log<br/>one JSON line per call"]
+```
+
+- The server runs as `lmops`, listens on 127.0.0.1 only, and refuses requests without a known key (HTTP 401) or with another host name in the `Host` header (protection against DNS rebinding from a web page).
+- It reaches GitHub as its own GitHub App, `lm-ops-cicd`. Each token lasts at most an hour, covers only this repository, and asks only for read permissions. Job logs are downloaded from GitHub's storage without the token.
+- The Claude desktop app runs local MCP servers as programs that talk over standard input and output. The bridge is that program: it adds the `operator-console` key and forwards each request over HTTP (decision D13 in the design).
+- Servers store only the SHA-256 of each key, in `~/.config/lm-ops/identities.json` under `lmops`.
+
+Code: `ops/common/` (errors, cache, keys, audit, GitHub client, server base), `ops/servers/cicd/` (this server), `ops/console/bridge.py`, tests in `ops/tests/` (run on Python 3.10 in CI, job `ops`).
+
+## Set it up
+
+You need: PR merged, about 30 minutes, your browser signed in to GitHub, and two terminals.
+
+### 1. Create the GitHub App (browser)
+
+1. Open <https://github.com/settings/apps/new>.
+2. **GitHub App name:** `lm-ops-cicd`. Names are unique across GitHub; if it's taken, use `lm-ops-cicd-cmalili`.
+3. **Homepage URL:** `https://github.com/cmalili/loan-manager`.
+4. **Webhook:** untick **Active** (webhooks come in item 7).
+5. **Repository permissions:** Actions **Read-only**, Contents **Read-only**, Pull requests **Read-only**. Metadata becomes read-only by itself. Leave everything else at No access.
+6. **Where can this GitHub App be installed?** Only on this account. Click **Create GitHub App**.
+7. On the App's page, write down the **App ID**.
+8. Under **Private keys**, click **Generate a private key**. A `.pem` file downloads.
+9. In the left menu, **Install App** > **Install** > **Only select repositories** > `loan-manager` > **Install**.
+
+### 2. Give the private key to `lmops` (your terminal, as `cmalili`)
+
+```bash
+sudo install -d -o lmops -g lmops -m 700 /home/lmops/.config /home/lmops/.config/lm-ops
+sudo install -o lmops -g lmops -m 600 ~/Downloads/lm-ops-cicd.*.private-key.pem /home/lmops/.config/lm-ops/lm-ops-cicd.pem
+rm ~/Downloads/lm-ops-cicd.*.private-key.pem
+```
+
+If the App got another name, adjust the file name in the second command. The key now exists only under `lmops`, readable by `lmops` alone.
+
+### 3. Create the operator-console key (as `cmalili`)
+
+In your own clone of the repository (the commands assume `~/loan-manager`):
+
+```bash
+cd ~/loan-manager && git switch master && git pull
+python3 ops/common/keys.py new --identity operator-console --role operator \
+  --out ~/.config/lm-ops/operator-console.key
+```
+
+It writes the key to a file only you can read and prints an entry like `{"name": "operator-console", "role": "operator", "key_sha256": "..."}`. Copy the entry; it holds only the hash, which is safe to paste.
+
+### 4. Install and configure the server (as `lmops`)
+
+```bash
+sudo machinectl shell lmops@
+```
+
+Then, in the `lmops` shell:
+
+```bash
+git clone https://github.com/cmalili/loan-manager.git ~/loan-manager   # first time; later: git -C ~/loan-manager pull
+python3 -m venv --upgrade-deps ~/.local/share/lm-ops/venv
+~/.local/share/lm-ops/venv/bin/pip install --require-hashes -r ~/loan-manager/ops/requirements.txt
+```
+
+If `python3 -m venv` says `ensurepip is not available`, run `sudo apt install python3.10-venv` in your own terminal (`lmops` can't use sudo), then repeat it.
+
+Create the identities file with the entry from step 3 (`nano ~/.config/lm-ops/identities.json`):
+
+```json
+{"identities": [
+  {"name": "operator-console", "role": "operator", "key_sha256": "PASTE-THE-HASH"}
+]}
+```
+
+Create the settings file (`nano ~/.config/lm-ops/cicd.env`), with your App ID:
+
+```bash
+LM_OPS_CICD_APP_ID=123456
+LM_OPS_CICD_APP_KEY_FILE=/home/lmops/.config/lm-ops/lm-ops-cicd.pem
+LM_OPS_IDENTITIES_FILE=/home/lmops/.config/lm-ops/identities.json
+```
+
+Other settings have defaults: port 18101, repository `cmalili/loan-manager`, audit log in `~/.local/state/lm-ops/audit/`. The settings file holds paths, not secrets.
+
+### 5. Check, then start the server (as `lmops`)
+
+```bash
+cd ~/loan-manager
+~/.local/share/lm-ops/venv/bin/python -m ops.servers.cicd --env-file ~/.config/lm-ops/cicd.env --check
+```
+
+Expected: `Settings: OK`, then `GitHub (github-app): OK. Latest run for branch master: ...`, then one `GHCR:` line per image with its digest. A `FAILED` line names the problem and the fix. Then start it:
+
+```bash
+~/.local/share/lm-ops/venv/bin/python -m ops.servers.cicd --env-file ~/.config/lm-ops/cicd.env
+```
+
+Leave it running in this terminal (item 17 turns it into a service). In your other terminal:
+
+```bash
+curl -s http://127.0.0.1:18101/healthz                                         # {"status":"ok",...}
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:18101/mcp    # 401: no key
+```
+
+### 6. Connect the Claude desktop app (as `cmalili`)
+
+Make an environment for the bridge:
+
+```bash
+python3 -m venv --upgrade-deps ~/.local/share/lm-ops/console-venv
+~/.local/share/lm-ops/console-venv/bin/pip install --require-hashes -r ~/loan-manager/ops/requirements.txt
+```
+
+In the desktop app open **Settings** > **Developer** > **Edit Config**. That opens `~/.config/Claude/claude_desktop_config.json`. Add this entry inside `"mcpServers"`, next to your `filesystem` and `linkedin` entries (mind the commas; paths must be absolute):
+
+```json
+"lm-ops-cicd": {
+  "command": "/home/cmalili/.local/share/lm-ops/console-venv/bin/python",
+  "args": ["-m", "ops.console.bridge",
+           "--url", "http://127.0.0.1:18101/mcp",
+           "--key-file", "/home/cmalili/.config/lm-ops/operator-console.key",
+           "--name", "lm-ops-cicd"],
+  "env": {"PYTHONPATH": "/home/cmalili/loan-manager"}
+}
+```
+
+Quit the desktop app completely and start it again. The `lm-ops-cicd` connector should list three tools. If it doesn't, its log is `~/.config/Claude/logs/mcp-server-lm-ops-cicd.log`.
+
+### 7. Try it
+
+Ask the desktop app things like:
+
+- "Using lm-ops-cicd: what happened in the CI runs of PR #2, and why did the first run fail?" It should call `get_pipeline_status` with `pr=2`, then `get_run_logs` for run 49112021791, and report the three failures fixed in item 2 (ruff on migrations, missing `httpx2`, the Next.js advisories).
+- "Which images did the latest master run publish?" The digests should match your `docker pull` from item 2: `sha256:3b1ed157...` (backend) and `sha256:04a74ea8...` (frontend).
+- Stop the server (Ctrl+C) and ask again. The tools stay listed, and the answer says nothing is running at 127.0.0.1:18101 (`CONSOLE_SERVER_DOWN`). Start it again afterwards.
+
+Every call leaves one line in the audit log (`lmops` shell):
+
+```bash
+tail -n 3 ~/.local/state/lm-ops/audit/cicd.jsonl
+```
+
+Each line has the time, correlation ID, identity (`operator-console`), tool, arguments, outcome and duration.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `--check`: `UPSTREAM_PERMISSION_DENIED ... isn't installed` | The App isn't installed on the repository: step 1.9. |
+| `--check`: `The App doesn't have the permissions` | Set the three read permissions (step 1.5); then accept the new permissions on the installation. |
+| `--check`: `UPSTREAM_AUTH_FAILED` | Wrong App ID, or the key belongs to another App. Generate a new key (step 1.8) and repeat step 2. |
+| `... is readable by other users; run: chmod 600 ...` | Run that `chmod` as the file's owner. |
+| Desktop app: `CONSOLE_KEY_REJECTED` | The identities file doesn't hold your key's hash. `python3 ops/common/keys.py hash --key-file ~/.config/lm-ops/operator-console.key` prints it; fix the file and restart the server (the file is read at startup until item 4). |
+| Desktop app: the connector doesn't appear | JSON syntax in the config, a relative path, or the app wasn't fully restarted. Check `~/.config/Claude/logs/mcp.log`. |
+
+## How the lesson shows up
+
+| Lesson idea | In this server |
+|---|---|
+| Domain separation | One server for CI/CD only, with its own GitHub App, port and audit log. |
+| Capability abstraction | Three tools that answer questions, not raw API calls. `logs.py` turns a 400-line job log into the failed step, its errors and its last lines. |
+| State management | Runs are long-running: `get_pipeline_status` reports queued and running states and suggests when to check again. Item 5's write tools return run IDs for it. |
+| Input validation | Every argument has a schema with limits (`limit` 1-20, SHA format, workflow file names), plus a check of git's branch-name rules. Errors list the bad fields. |
+| Structured errors | `ops/common/errors.py`: code, message, suggested fix, whether retrying is safe, correlation ID. |
+| Idempotency | All three tools are read-only and marked so (`readOnlyHint`, `idempotentHint`). Write tools (item 5) take idempotency keys. |
+| Graceful degradation | When GitHub fails, cached answers come back marked `stale`; with no cache, the error includes what githubstatus.com reports. If GHCR fails, only the images are marked unknown. The bridge keeps the tool list while the server is down. |
+| Transaction safety | Nothing to roll back in a read-only server. It matters for deploys (item 10). |
+| Discovery with caching | Each kind of data has its own time-to-live (`TTL` in `service.py`): 20 s for run lists, 10 s for a running run, 10 min for a finished run's jobs, 1 h for a finished job's log. |
+| Resource metadata | Results carry status, durations, failed steps, image digests and suggested next calls. |
+| Hierarchical discovery | Workflow, then run, then job, then step, then log. |
+| Change detection | Cached jobs and logs are keyed by the run's last update, so a run that moved on is fetched again. Events come in item 7. |
+| Security-aware discovery | Every identity may read `cicd` (access matrix); item 4 filters tools by role. |
+| Performance | Bounded results (`limit`, `max_lines`, at most three jobs of logs), caching, one HTTP client per upstream. |
+
+The server also starts three later lessons in small form: identity keys and an audit line per call (Security and Access Control, completed in item 4), and the bridge's endpoint, timeouts and cached tool list (Client Configuration, completed in items 7 and 16).

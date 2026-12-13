@@ -1,0 +1,21 @@
+{
+  "total_count": 2,
+  "artifacts": [
+    {
+      "id": 16675825913,
+      "name": "cmalili~loan-manager~PFYBY0.dockerbuild",
+      "size_in_bytes": 44597,
+      "expired": false,
+      "created_at": "2026-12-13T13:00:21Z",
+      "expires_at": "2027-03-13T12:56:41Z"
+    },
+    {
+      "id": 16674988633,
+      "name": "cmalili~loan-manager~TR4VI0.dockerbuild",
+      "size_in_bytes": 45312,
+      "expired": false,
+      "created_at": "2026-12-13T13:00:22Z",
+      "expires_at": "2027-03-13T12:56:41Z"
+    }
+  ]
+}

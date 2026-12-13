@@ -1,0 +1,12 @@
+{
+  "total_count": 1,
+  "workflows": [
+    {
+      "id": 452279951,
+      "name": "CI",
+      "path": ".github/workflows/ci.yml",
+      "state": "active",
+      "html_url": "https://github.com/cmalili/loan-manager/blob/master/.github/workflows/ci.yml"
+    }
+  ]
+}
