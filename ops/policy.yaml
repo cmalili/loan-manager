@@ -43,27 +43,36 @@ roles:
     inherits: [ci-reader]
     grants:
       cicd:
-        tools: [list_artifacts]
+        tools:
+          - list_artifacts
+          # Write: starts CI for a commit that has no run yet (one run per commit).
+          - trigger_pipeline
 
   incident:
     description: Diagnoses pipeline failures and staging incidents
     inherits: [ci-reader]
     grants:
       cicd:
-        tools: [get_run_logs]
+        tools:
+          - get_run_logs
+          - analyze_failure
+          # Writes. The server re-checks the retry budget on every call. Item 7
+          # adds `when: [freeze_off]` to them, once the freeze switch exists
+          # (an unknown condition would refuse every call).
+          - rerun_failed_jobs
+          - cancel_pipeline
+          - escalate_failure
         prompts: [triage-pipeline-failure]
-        # Item 5 adds write tools here with conditions, for example:
-        #   - {name: rerun_failed_jobs, when: [freeze_off]}
 
   reviewer:
     description: Reviews pull requests; reads their CI results and logs
     inherits: [ci-reader]
     grants:
       cicd:
-        tools: [get_run_logs]
+        tools: [get_run_logs, analyze_failure]
 
   operator:
-    description: Human-first console; reads everything (writes need an approval, item 8)
+    description: Human-first console; reads everything, writes nothing (writes need an approval, item 8)
     inherits: [monitor]
     grants:
       cicd:

@@ -101,6 +101,19 @@ async def check(settings: CicdSettings) -> int:
                         else "not published"
                     )
                 print(f"GHCR: {image.image}:{image.tag[:7]} {state}")
+        if service.github.auth.kind == "github-app":
+            try:
+                await service.github.verify_scope("write")
+                print(
+                    "GitHub write access (Actions and issues, for item 5's tools): OK."
+                )
+            except OpsError as err:
+                print(
+                    f"GitHub write access: MISSING. {err.message}\nFix: {err.remediation}\n"
+                    "Read tools still work; rerun, cancel, trigger and escalate will fail.",
+                    file=sys.stderr,
+                )
+                return 1
         return 0
     except OpsError as err:
         print(

@@ -5,8 +5,9 @@ The ops layer of Loan Manager: MCP servers, agents and tools that operate CI and
 | Path | What |
 |---|---|
 | `policy.yaml` | Who may do what: roles and grants ([access control](../docs/ops/access-control.md)) |
-| `common/` | Shared by every server: structured errors, cache, identity keys, policy, access checks, audit log, redaction, GitHub client, server base |
-| `servers/cicd/` | The `cicd` MCP server ([guide](../docs/ops/cicd-server.md)) |
+| `common/` | Shared code: structured errors, cache, identity keys, settings files, policy, access checks, audit log, redaction, GitHub client, server base |
+| `servers/cicd/` | The `cicd` MCP server ([guide](../docs/ops/cicd-server.md)); failure rules in `failures.py` ([incident agent](../docs/ops/incident-agent.md)) |
+| `agents/` | The agent runtime (settings, MCP sessions, model calls, spending cap) and `incident-agent-staging` ([guide](../docs/ops/incident-agent.md)) |
 | `console/bridge.py` | Connects the Claude desktop app (the operator console) to a server |
 | `console/call.py` | Calls a server as any identity, from the command line (testing access rules) |
 | `tests/` | Unit and protocol tests; fixtures recorded from real CI runs |
@@ -25,7 +26,7 @@ ops/.venv/bin/python -m unittest discover -s ops/tests -t .
 ops/.venv/bin/ruff check ops && ops/.venv/bin/ruff format --check ops
 ```
 
-Tests make no network calls: GitHub and GHCR are replaced by recorded responses, and servers run in process.
+Tests make no network calls: GitHub, GHCR and the model API are replaced by recorded or scripted responses, and servers run in process.
 
 ## Dependencies
 

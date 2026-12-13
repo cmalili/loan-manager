@@ -124,7 +124,7 @@ Collaboration patterns:
 
 ### 4.2 `cicd` (CI/CD domain)
 
-Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: the packages are public). Credential: GitHub App `lm-ops-cicd`. Read-only tools since item 3 ([`cicd-server.md`](cicd-server.md)); the write tools arrive in items 5 and 8.
+Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: the packages are public). Credential: GitHub App `lm-ops-cicd`. Read tools since item 3 ([`cicd-server.md`](cicd-server.md)); failure analysis and the rerun, cancel, trigger and escalate tools since item 5 ([`incident-agent.md`](incident-agent.md)); approval tools in item 8.
 
 | Tool | What it does | Kind |
 |---|---|---|
@@ -135,6 +135,7 @@ Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: th
 | `trigger_pipeline` | Starts a workflow for a ref; one run per commit and workflow | Write |
 | `rerun_failed_jobs` | Reruns failed jobs within the retry budget | Write |
 | `cancel_pipeline` | Cancels a run | Write |
+| `escalate_failure` | Records a failure a rerun can't fix as an issue (one per branch and workflow) | Write |
 | `assess_change_risk` | Risk score and reasons for a commit, PR, plan or cleanup | Read |
 | `request_approval` | Starts an approval for one fingerprint (section 5.4) | Write |
 | `check_approval` | State of the approval for a fingerprint | Read |
@@ -142,17 +143,22 @@ Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: th
 
 Resources: release checklist, migration policy, workflow definitions. Prompts: `triage-pipeline-failure`, `release-readiness`.
 
-Failure categories and next steps (`analyze_failure`):
+Failure categories and next steps (`analyze_failure`, item 5; details in [`incident-agent.md`](incident-agent.md)):
 
-| Category | Examples in this repo | Next step |
-|---|---|---|
-| Lint or format | ruff, ESLint, Prettier | Escalate with the exact lines; rerunning can't fix it |
-| Unit test | `python3 -m unittest` failure | Flaky (passed on rerun or on the previous commit): rerun, at most 3 times. Consistent: block and escalate |
-| Integration or database | Postgres service, Alembic upgrade | Infrastructure symptoms: rerun once. Schema errors: escalate |
-| Frontend type or build | `tsc`, `next build` | Escalate |
-| Dependency | pip-audit, npm audit, install failures | Compare with the last green run; rebuild with the previous dependency versions; if that passes, escalate naming the changed dependency |
-| Docker build | Image build | Compare with the last green run, escalate |
-| Infrastructure | Lost runner, network, timeout, rate limit | Rerun, at most 2 times; then escalate |
+| Category | Examples in this repo | Reruns per run | Next step |
+|---|---|---|---|
+| Lint or format | ruff, ESLint, Prettier | 0 | Escalate with the exact lines; rerunning can't fix it |
+| Unit test | `python3 -m unittest` failure | 3; none once the same tests fail again | Flaky (passes on a rerun): rerun. Consistent: escalate |
+| Integration: infrastructure | Postgres service not reachable | 1 | Rerun once, then escalate |
+| Integration or database | Alembic upgrade, schema errors | 0 | Escalate |
+| Frontend type or build | `tsc`, `next build` | 0 | Escalate |
+| Dependency | pip-audit, npm audit, install failures | 0 | Compare with the last green run; escalate naming the changed dependency |
+| Docker build | Image build | 0 | Compare with the last green run, escalate |
+| Infrastructure | Lost runner, network, timeout, rate limit, job time limit | 2 | Rerun, then escalate |
+| Workflow file | A run that couldn't start | 0 | Escalate |
+| Not recognised | Anything else | 1 | The incident agent's model diagnoses it; rerun at most once |
+
+Budgets count a run's attempts, so a run gets at most three reruns in total. The server enforces them on every rerun, whatever the caller believes.
 
 Escalation opens an issue in the main repo with the evidence (build failures are normal development work, not incidents).
 
@@ -292,7 +298,7 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 
 \* plus writes, each only with an approval the console requested.
 
-"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (item 4): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status and artifacts; the incident and PR review agents get pipeline status and run logs. The table per tool is in [`access-control.md`](access-control.md).
+"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. The table per tool is in [`access-control.md`](access-control.md).
 
 ### 5.3 Contextual rules
 
@@ -347,12 +353,12 @@ Every server writes one JSON line per call: time, correlation ID, identity, role
 
 | Credential | Held by | Allows | Lifetime |
 |---|---|---|---|
-| GitHub App `lm-ops-cicd` | `cicd` | Actions, contents and pull requests read (item 3); Actions write and issues write for escalations (item 5) | Installation tokens last at most an hour and are requested for this repository with read permissions only; private key rotated quarterly |
+| GitHub App `lm-ops-cicd` | `cicd` | Actions, contents and pull requests read (item 3); Actions write and issues write for reruns, cancels, dispatches and escalations (item 5) | Installation tokens last at most an hour and cover this repository only; reads use a read-only token, and only write tools get the token with write permissions; private key rotated quarterly |
 | GitHub App `lm-ops-git` | `git` | Contents and pull requests write; checks read | Same |
 | GitHub App `lm-ops-monitoring` | `monitoring` | Actions read on the main repo; issues write on the incidents repo | Same |
 | GitHub App `lm-ops-reader` | `containers`, `iac` | Actions and contents read (approval checks) | Same |
 | Agent keys (5) | Each agent; the Claude app | Its own role | Rotated quarterly, or at once if exposed |
-| Model API key | Agent runtime | Model calls, within the weekly cap | Rotated if exposed |
+| Model API key | Agent runtime (`~lmops/.config/lm-ops/openai.key`) | Model calls, within the weekly cap | A separate OpenAI project for lm-ops; rotated if exposed |
 | ntfy topic, Healthchecks ping URL | `monitoring` | Notifications, heartbeat | Rotated if exposed |
 | Staging database password | Terraform platform; backend container | The staging database only | Generated |
 | Rootless Docker socket | `containers`, `iac` (as `lmops`) | `lmops`'s own daemon, not root | Not applicable |
@@ -401,7 +407,7 @@ Starting budgets (tuned in item 7):
 | PR review agent | 20 (reviews, comments, flags) |
 | All agents together | 50 |
 
-There's also a weekly cap on model spending (set in item 5). The freeze switch, one command, stops every agent's writes at once.
+There's also a cap on model spending (item 5): $3 over any 7 days for all agents together, and $0.50 per job; each call's worst case is reserved before it is made. The freeze switch, one command, stops every agent's writes at once.
 
 Deploy with approval:
 
@@ -551,6 +557,10 @@ Item 19 adds a test for each mitigation that can be tested.
 | D15 | Roles and grants in `ops/policy.yaml` (Git); keys in `identities.json` (hashes, outside Git) | Rules get reviewed and versioned like code; secrets stay out of the repository | Roles stored with the keys |
 | D16 | `@read` may grant all read-only tools; write tools are always granted by name | New read tools reach the monitor and operator without a policy change; a write can never be granted by accident | Wildcard grants |
 | D17 | API keys, not OAuth or mTLS | One machine, loopback only; the lesson weighs mTLS's certificate management against the gain, and here the gain is small | OAuth client credentials; mTLS |
+| D18 | Rules first; the model only for failures the rules don't recognise, with read-only tools; its diagnosis can make the agent escalate sooner, never rerun more | Predictable, testable and cheap; a manipulated or wrong model can't buy reruns | The model classifies every failure; the model holds the write tools |
+| D19 | Model `gpt-6.1-terra` at low reasoning effort; $3 a week, $0.50 a job | Tool calling through the Responses API at $1/$5 per million tokens; a diagnosis costs a cent or two | `gpt-6.2-sol` (twice the price); no cap |
+| D20 | Escalations as issues in the main repo, one per branch and workflow, marked per run attempt | Build failures are development work; markers make escalation idempotent across restarts | One issue per failure (noise); incidents repo (item 12) |
+| D21 | Separate installation tokens for reads and writes | A read can never carry write permissions; a missing write permission doesn't break reads | One token with every permission |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -604,7 +614,6 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 ## 15. Open questions
 
 - Which webhook relay to use (item 7), how to export CI metrics (item 11), and which load balancer to use (item 17).
-- Which model to use, and the weekly spending cap (item 5).
 
 ## Glossary
 

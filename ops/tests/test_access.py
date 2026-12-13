@@ -83,15 +83,27 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
             }
         self.assertEqual(
             sorted(seen["operator-console"]),
-            ["get_pipeline_status", "get_run_logs", "list_artifacts"],
+            [
+                "analyze_failure",
+                "get_pipeline_status",
+                "get_run_logs",
+                "list_artifacts",
+            ],
         )
         self.assertEqual(
             sorted(seen["incident-agent-staging"]),
-            ["get_pipeline_status", "get_run_logs"],
+            [
+                "analyze_failure",
+                "cancel_pipeline",
+                "escalate_failure",
+                "get_pipeline_status",
+                "get_run_logs",
+                "rerun_failed_jobs",
+            ],
         )
         self.assertEqual(
             sorted(seen["deployment-agent-staging"]),
-            ["get_pipeline_status", "list_artifacts"],
+            ["get_pipeline_status", "list_artifacts", "trigger_pipeline"],
         )
         self.assertEqual(seen["unlisted-agent"], [])
 
@@ -169,10 +181,9 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
                 "list_artifacts",
                 run_id=MASTER_RUN,
             )
-            granted = text.replace(
-                "tools: [get_run_logs]\n        prompts",
-                "tools: [get_run_logs, list_artifacts]\n        prompts",
-            )
+            anchor = "          - get_run_logs\n          - analyze_failure\n"
+            self.assertIn(anchor, text)
+            granted = text.replace(anchor, anchor + "          - list_artifacts\n")
             self.policy_path.write_text(granted)
             after, _ = await self.as_identity(
                 app,

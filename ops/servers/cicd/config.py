@@ -8,29 +8,39 @@ stops the server at startup with a list of every problem found.
 from __future__ import annotations
 
 import ipaddress
-import os
 import re
-import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-# Requested for each installation token; the App may hold more, the token won't.
+from ops.common.settings import (  # noqa: F401 - re-exported for the server and tests
+    ConfigError,
+    parse_env_file,
+    private_file_problem,
+)
+
+# Permissions requested for each installation token, by scope; the App may
+# hold more, a token never does. Reads never carry write permissions.
 CICD_PERMISSIONS = {
-    "actions": "read",
-    "contents": "read",
-    "pull_requests": "read",
-    "metadata": "read",
+    "read": {
+        "actions": "read",
+        "contents": "read",
+        "pull_requests": "read",
+        "metadata": "read",
+    },
+    # Reruns, cancels and workflow dispatches; escalation issues (item 5).
+    "write": {
+        "actions": "write",
+        "issues": "write",
+        "contents": "read",
+        "metadata": "read",
+    },
 }
 
 # The policy in this checkout, versioned with the code (override for tests).
 DEFAULT_POLICY_FILE = Path(__file__).resolve().parents[2] / "policy.yaml"
 
 _REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
-
-
-class ConfigError(Exception):
-    pass
 
 
 @dataclass(frozen=True)
@@ -56,37 +66,6 @@ class CicdSettings:
     @property
     def base_url(self) -> str:
         return f"http://{self.host}:{self.port}"
-
-
-def parse_env_file(path: Path) -> dict[str, str]:
-    """KEY=VALUE lines; blank lines and # comments are skipped (systemd's format, simplified)."""
-    values = {}
-    for number, line in enumerate(
-        path.read_text(encoding="utf-8").splitlines(), start=1
-    ):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" not in line:
-            raise ConfigError(f"{path}:{number}: expected KEY=VALUE")
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip("'\"")
-    return values
-
-
-def private_file_problem(path: Path, label: str) -> str | None:
-    """Why a secret file is unsafe to use, or None if it's fine."""
-    try:
-        info = path.stat()
-    except OSError as err:
-        return f"{label}: can't read {path} ({err.strerror})"
-    if not stat.S_ISREG(info.st_mode):
-        return f"{label}: {path} is not a regular file"
-    if info.st_uid != os.getuid():
-        return f"{label}: {path} must belong to the user running the server"
-    if info.st_mode & 0o077:
-        return f"{label}: {path} is readable by other users; run: chmod 600 {path}"
-    return None
 
 
 def load_settings(env: Mapping[str, str]) -> CicdSettings:

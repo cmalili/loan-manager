@@ -84,6 +84,17 @@ class TTLCache:
     def __len__(self) -> int:
         return len(self._entries)
 
+    def invalidate(self, key: str) -> None:
+        """Forget a value that a write just made stale."""
+        self._entries.pop(key, None)
+
+    def put(self, key: str, value: Any) -> None:
+        """Store a value fetched outside `get` (say, a fresh read before a write)."""
+        self._entries[key] = _Entry(value, self._clock())
+        self._entries.move_to_end(key)
+        while len(self._entries) > self._max_entries:
+            self._entries.popitem(last=False)
+
     async def get(
         self,
         key: str,

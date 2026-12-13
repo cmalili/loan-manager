@@ -24,17 +24,17 @@ flowchart LR
 
 "Read" in the design's access matrix is now one grant per tool, so each agent gets only what its job needs:
 
-| Identity | Role | `get_pipeline_status` | `get_run_logs` | `list_artifacts` | Prompt `triage-pipeline-failure` |
-|---|---|---|---|---|---|
-| `operator-console` | operator | yes | yes | yes | yes |
-| `monitoring-agent-staging` | monitor | yes | yes | yes | no |
-| `deployment-agent-staging` | deployer | yes | no | yes | no |
-| `incident-agent-staging` | incident | yes | yes | no | yes |
-| `pr-review-agent` | reviewer | yes | yes | no | no |
+| Identity | Role | `get_pipeline_status` | `get_run_logs` | `list_artifacts` | `analyze_failure` | Write tools (item 5) | Prompt `triage-pipeline-failure` |
+|---|---|---|---|---|---|---|---|
+| `operator-console` | operator | yes | yes | yes | yes | none (item 8: with approval) | yes |
+| `monitoring-agent-staging` | monitor | yes | yes | yes | yes | none | no |
+| `deployment-agent-staging` | deployer | yes | no | yes | no | `trigger_pipeline` | no |
+| `incident-agent-staging` | incident | yes | yes | no | yes | `rerun_failed_jobs`, `cancel_pipeline`, `escalate_failure` | yes |
+| `pr-review-agent` | reviewer | yes | yes | no | yes | none | no |
 
 All roles inherit `ci-reader` (pipeline status, workflow definitions, release docs). The monitor and the operator get every read-only tool through the `@read` tag, which matches the tools the server marks read-only; write tools can never be granted that way, only by name.
 
-**Contextual rules.** A grant can require conditions, for example `{name: rerun_failed_jobs, when: [freeze_off]}`. Conditions come from a fixed list (`freeze_off`, `master_green`, `incident_open`), so a typo fails when the policy loads. A condition that is false, has no provider yet, or can't be checked denies (fail closed). `cicd` already provides `master_green`. The first real uses come with the write tools: `freeze_off` in items 5 and 7, `master_green` in item 10, `incident_open` in item 13.
+**Contextual rules.** A grant can require conditions, for example `{name: rerun_failed_jobs, when: [freeze_off]}`. Conditions come from a fixed list (`freeze_off`, `master_green`, `incident_open`), so a typo fails when the policy loads. A condition that is false, has no provider yet, or can't be checked denies (fail closed). `cicd` already provides `master_green`. The first real uses come with the write tools: `freeze_off` in item 7 (when the freeze switch exists; the item 5 write tools get it then), `master_green` in item 10, `incident_open` in item 13.
 
 **Changing the policy.** Edit `ops/policy.yaml` in a pull request. A running server notices the change within a second and applies it, no restart needed. A change that doesn't parse or validate is rejected, the last good version stays in force, and the rejection is written to the audit log. To roll back, revert the commit. Every audit line carries `policy_version` (the first 12 characters of the file's SHA-256), so you can tell which rules decided each call.
 

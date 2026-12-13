@@ -92,6 +92,11 @@ class FakeGitHub:
                 if field in params:
                     key = "head_branch" if field == "branch" else field
                     runs = [run for run in runs if run[key] == params[field]]
+            if "status" in params:
+                wanted = params["status"]
+                runs = [r for r in runs if wanted in (r["status"], r["conclusion"])]
+            if params.get("created", "").startswith("<"):
+                runs = [r for r in runs if r["created_at"] < params["created"][1:]]
             runs = runs[: int(params.get("per_page", 30))]
             return httpx2.Response(
                 200, json={"total_count": len(runs), "workflow_runs": runs}
@@ -192,3 +197,305 @@ def error_of(result: Any) -> dict[str, Any]:
     """The structured error inside an MCP tool result."""
     assert result.is_error, result
     return json.loads(result.content[0].text)["error"]
+
+
+# ---- a stateful fake for the item 5 write tools --------------------------------
+
+LOG_TS = "2026-12-13T12:00:00.0000000Z "
+
+
+def job_log(command: str, output: list[str], exit_code: int = 1) -> str:
+    """A job log in GitHub's format with one failed `run:` step."""
+    lines = [f"##[group]Run {command}", command, "##[endgroup]", *output]
+    lines.append(f"##[error]Process completed with exit code {exit_code}.")
+    return "".join(f"{LOG_TS}{line}\n" for line in lines)
+
+
+def unittest_output(*failures: tuple[str, str]) -> list[str]:
+    """unittest's output (Python 3.12, as in CI) for tests given as (test_name, dotted.ClassName)."""
+    lines = []
+    for name, cls in failures:
+        lines += [
+            "=" * 70,
+            f"FAIL: {name} ({cls}.{name})",
+            "-" * 70,
+            "Traceback (most recent call last):",
+            "AssertionError: 1 != 2",
+        ]
+    lines += [
+        "-" * 70,
+        "Ran 120 tests in 2.1s",
+        f"FAILED (failures={len(failures)})",
+    ]
+    return lines
+
+
+class ScenarioGitHub:
+    """A small GitHub with state: runs with attempts, jobs, logs, issues, labels.
+
+    Writes change the state the way GitHub does (a rerun starts the next
+    attempt, a dispatch creates a run) and are recorded in `writes`.
+    """
+
+    def __init__(self) -> None:
+        self.runs: dict[int, dict[str, Any]] = {}
+        self.attempt_jobs: dict[tuple[int, int], list[dict[str, Any]]] = {}
+        self.logs: dict[int, str] = {}
+        self.issues: list[dict[str, Any]] = []
+        self.comments: dict[int, list[dict[str, Any]]] = {}
+        self.labels: set[str] = set()
+        self.compare: dict[str, list[dict[str, Any]]] = {}
+        self.branches: dict[str, str] = {}
+        self.writes: list[tuple[str, str, Any]] = []
+        self.dispatch_details = True
+        self._next_job = 9000
+        self._next_run = 70000
+
+    # -- building the scenario --
+
+    def add_run(
+        self,
+        run_id: int,
+        *,
+        branch: str = "test/ci-unit",
+        sha: str = "a" * 40,
+        status: str = "completed",
+        conclusion: str | None = "failure",
+        attempt: int = 1,
+        number: int = 10,
+        created_at: str = "2026-12-13T12:00:00Z",
+        event: str = "workflow_dispatch",
+    ) -> dict[str, Any]:
+        self.runs[run_id] = {
+            "id": run_id,
+            "run_number": number,
+            "run_attempt": attempt,
+            "name": "CI",
+            "event": event,
+            "head_branch": branch,
+            "head_sha": sha,
+            "display_title": "CI",
+            "status": status,
+            "conclusion": conclusion,
+            "created_at": created_at,
+            "updated_at": created_at,
+            "run_started_at": created_at,
+            "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
+            "path": ".github/workflows/ci.yml",
+            "workflow_id": 1,
+        }
+        self.branches.setdefault(branch, sha)
+        return self.runs[run_id]
+
+    def add_job(
+        self,
+        run_id: int,
+        attempt: int,
+        name: str,
+        *,
+        conclusion: str = "failure",
+        step: str = "Unit tests",
+        log: str | None = None,
+    ) -> dict[str, Any]:
+        job_id = self._next_job
+        self._next_job += 1
+        job = {
+            "id": job_id,
+            "run_id": run_id,
+            "run_attempt": attempt,
+            "name": name,
+            "status": "completed",
+            "conclusion": conclusion,
+            "started_at": "2026-12-13T12:00:00Z",
+            "completed_at": "2026-12-13T12:05:00Z",
+            "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}/job/{job_id}",
+            "steps": [
+                {
+                    "name": step,
+                    "number": 1,
+                    "conclusion": "failure" if conclusion == "failure" else "success",
+                }
+            ],
+        }
+        self.attempt_jobs.setdefault((run_id, attempt), []).append(job)
+        if log is not None:
+            self.logs[job_id] = log
+        return job
+
+    def finish_attempt(self, run_id: int, conclusion: str) -> None:
+        run = self.runs[run_id]
+        run.update(status="completed", conclusion=conclusion)
+        run["updated_at"] = f"2026-12-13T12:{10 + run['run_attempt']:02d}:00Z"
+
+    # -- the transport --
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        host, path = request.url.host, request.url.path
+        if host == "www.githubstatus.com":
+            return httpx2.Response(
+                200, json={"status": {"indicator": "none", "description": "ok"}}
+            )
+        if host == "logs.example":
+            return httpx2.Response(200, text=self.logs[int(path.rsplit("/", 1)[-1])])
+        assert request.headers.get("authorization") == "Bearer test-token"
+        parts = path.removeprefix(API + "/").split("/")
+        if request.method == "GET":
+            return self._get(parts, request.url.params)
+        body = json.loads(request.content) if request.content else None
+        self.writes.append((request.method, "/".join(parts), body))
+        return self._post(parts, body)
+
+    def _latest_jobs(self, run: dict[str, Any]) -> list[dict[str, Any]]:
+        latest: dict[str, dict[str, Any]] = {}
+        for attempt in range(1, run["run_attempt"] + 1):
+            for job in self.attempt_jobs.get((run["id"], attempt), []):
+                latest[job["name"]] = job
+        return list(latest.values())
+
+    def _get(self, parts: list[str], params: Any) -> httpx2.Response:
+        ok = lambda data: httpx2.Response(200, json=data)  # noqa: E731
+        missing = httpx2.Response(404, json={"message": "Not Found"})
+        if parts[:2] == ["actions", "runs"] and len(parts) >= 3 and parts[2].isdigit():
+            run = self.runs.get(int(parts[2]))
+            if run is None:
+                return missing
+            if len(parts) == 3:
+                return ok(run)
+            if parts[3:] == ["jobs"]:
+                jobs = self._latest_jobs(run)
+                return ok({"total_count": len(jobs), "jobs": jobs})
+            if parts[3] == "attempts" and parts[5:] == ["jobs"]:
+                jobs = self.attempt_jobs.get((run["id"], int(parts[4])), [])
+                return ok({"total_count": len(jobs), "jobs": jobs})
+        if parts[:2] == ["actions", "jobs"] and parts[3:] == ["logs"]:
+            return httpx2.Response(
+                302, headers={"location": f"https://logs.example/job/{parts[2]}"}
+            )
+        if parts in (["actions", "runs"], ["actions", "workflows", "ci.yml", "runs"]):
+            runs = sorted(
+                self.runs.values(), key=lambda r: r["created_at"], reverse=True
+            )
+            if "branch" in params:
+                runs = [r for r in runs if r["head_branch"] == params["branch"]]
+            if "head_sha" in params:
+                runs = [r for r in runs if r["head_sha"] == params["head_sha"]]
+            if "status" in params:
+                runs = [
+                    r
+                    for r in runs
+                    if params["status"] in (r["status"], r["conclusion"])
+                ]
+            if params.get("created", "").startswith("<"):
+                runs = [r for r in runs if r["created_at"] < params["created"][1:]]
+            runs = runs[: int(params.get("per_page", 30))]
+            return ok({"total_count": len(runs), "workflow_runs": runs})
+        if parts[:2] == ["commits", "heads"]:
+            ref = "/".join(parts[2:])
+            sha = self.branches.get(ref)
+            return (
+                ok({"sha": sha})
+                if sha
+                else httpx2.Response(422, json={"message": "No commit found"})
+            )
+        if parts[0] == "compare":
+            files = self.compare.get("/".join(parts[1:]))
+            return ok({"files": files}) if files is not None else missing
+        if parts == ["actions", "workflows"]:
+            return ok(fixture("workflows.json"))
+        if parts[0] == "contents":
+            file = REPO_ROOT / "/".join(parts[1:])
+            return (
+                httpx2.Response(200, text=file.read_text(encoding="utf-8"))
+                if file.is_file()
+                else missing
+            )
+        if parts[0] == "labels":
+            return ok({"name": parts[1]}) if parts[1] in self.labels else missing
+        if parts == ["issues"]:
+            wanted = params.get("labels")
+            found = [
+                issue
+                for issue in self.issues
+                if issue["state"] == params.get("state", "open")
+                and (
+                    not wanted or wanted in [label["name"] for label in issue["labels"]]
+                )
+            ]
+            return ok(found)
+        if parts[0] == "issues" and parts[2:] == ["comments"]:
+            return ok(self.comments.get(int(parts[1]), []))
+        return missing
+
+    def _post(self, parts: list[str], body: Any) -> httpx2.Response:
+        if parts[:2] == ["actions", "runs"] and parts[3:] == ["rerun-failed-jobs"]:
+            run = self.runs[int(parts[2])]
+            run.update(
+                run_attempt=run["run_attempt"] + 1, status="queued", conclusion=None
+            )
+            return httpx2.Response(201)
+        if parts[:2] == ["actions", "runs"] and parts[3:] == ["cancel"]:
+            run = self.runs[int(parts[2])]
+            if run["status"] == "completed":
+                return httpx2.Response(
+                    409,
+                    json={"message": "Cannot cancel a workflow run that is completed."},
+                )
+            return httpx2.Response(202, json={})
+        if parts[:2] == ["actions", "workflows"] and parts[3:] == ["dispatches"]:
+            run_id = self._next_run
+            self._next_run += 1
+            sha = self.branches[body["ref"]]
+            run = self.add_run(
+                run_id,
+                branch=body["ref"],
+                sha=sha,
+                status="queued",
+                conclusion=None,
+                number=run_id - 69000,
+            )
+            if not self.dispatch_details:
+                return httpx2.Response(204)
+            return httpx2.Response(
+                200,
+                json={
+                    "workflow_run_id": run_id,
+                    "run_url": f"https://api.github.com/{API}/actions/runs/{run_id}",
+                    "html_url": run["html_url"],
+                },
+            )
+        if parts == ["labels"]:
+            self.labels.add(body["name"])
+            return httpx2.Response(201, json=body)
+        if parts == ["issues"]:
+            number = 100 + len(self.issues)
+            issue = {
+                "number": number,
+                "html_url": f"https://github.com/{REPO}/issues/{number}",
+                "title": body["title"],
+                "body": body["body"],
+                "state": "open",
+                "labels": [{"name": name} for name in body.get("labels", [])],
+            }
+            self.issues.append(issue)
+            return httpx2.Response(201, json=issue)
+        if parts[0] == "issues" and parts[2:] == ["comments"]:
+            comment = {"id": len(self.writes), "body": body["body"]}
+            self.comments.setdefault(int(parts[1]), []).append(comment)
+            return httpx2.Response(201, json=comment)
+        return httpx2.Response(404, json={"message": "Not Found"})
+
+
+def make_scenario_service(
+    fake: ScenarioGitHub, clock: Clock | None = None
+) -> CicdService:
+    clock = clock or Clock()
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(fake))
+    github = GitHubClient(REPO, StaticTokenAuth("test-token"), http=http)
+    return CicdService(
+        github,
+        RegistryClient("cmalili", http=http, clock=clock),
+        default_branch="master",
+        images=list(DIGESTS),
+        cache=TTLCache(clock=clock),
+        clock=clock,
+    )

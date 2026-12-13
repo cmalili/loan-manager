@@ -33,7 +33,7 @@ USER_AGENT = f"lm-ops/{VERSION} (+https://github.com/cmalili/loan-manager)"
 class GitHubAuth(Protocol):
     kind: str
 
-    async def token(self, http: httpx2.AsyncClient) -> str: ...
+    async def token(self, http: httpx2.AsyncClient, scope: str = "read") -> str: ...
 
 
 class StaticTokenAuth:
@@ -44,12 +44,17 @@ class StaticTokenAuth:
     def __init__(self, token: str) -> None:
         self._token = token.strip()
 
-    async def token(self, http: httpx2.AsyncClient) -> str:
+    async def token(self, http: httpx2.AsyncClient, scope: str = "read") -> str:
         return self._token
 
 
 class AppInstallationAuth:
-    """Short-lived, down-scoped installation tokens for one GitHub App."""
+    """Short-lived, down-scoped installation tokens for one GitHub App.
+
+    `scopes` maps a scope name to the permissions requested for it, for
+    example {"read": {...}, "write": {...}}. Each scope gets its own token, so
+    a read never travels with a token that could write.
+    """
 
     kind = "github-app"
     _REFRESH_MARGIN_S = 300
@@ -59,7 +64,7 @@ class AppInstallationAuth:
         app_id: int,
         private_key_pem: str,
         repo: str,
-        permissions: Mapping[str, str],
+        scopes: Mapping[str, Mapping[str, str]],
         *,
         api_url: str = API_URL,
         clock: Any = time.time,
@@ -67,12 +72,11 @@ class AppInstallationAuth:
         self._app_id = app_id
         self._private_key = private_key_pem
         self._repo = repo
-        self._permissions = dict(permissions)
+        self._scopes = {name: dict(perms) for name, perms in scopes.items()}
         self._api_url = api_url
         self._clock = clock
         self._installation_id: int | None = None
-        self._token: str | None = None
-        self._expires_at = 0.0
+        self._tokens: dict[str, tuple[str, float]] = {}
 
     def _app_jwt(self) -> str:
         now = int(self._clock())
@@ -80,9 +84,16 @@ class AppInstallationAuth:
         claims = {"iat": now - 60, "exp": now + 540, "iss": str(self._app_id)}
         return jwt.encode(claims, self._private_key, algorithm="RS256")
 
-    async def token(self, http: httpx2.AsyncClient) -> str:
-        if self._token and self._expires_at - self._REFRESH_MARGIN_S > self._clock():
-            return self._token
+    async def token(self, http: httpx2.AsyncClient, scope: str = "read") -> str:
+        cached = self._tokens.get(scope)
+        if cached and cached[1] - self._REFRESH_MARGIN_S > self._clock():
+            return cached[0]
+        if scope not in self._scopes:
+            raise OpsError(
+                ErrorCode.INTERNAL,
+                f"No GitHub permissions configured for scope {scope!r}.",
+            )
+        permissions = self._scopes[scope]
         headers = _headers(self._app_jwt())
         if self._installation_id is None:
             response = await _send(
@@ -98,28 +109,28 @@ class AppInstallationAuth:
             self._installation_id = int(response.json()["id"])
         body = {
             "repositories": [self._repo.split("/", 1)[1]],
-            "permissions": self._permissions,
+            "permissions": permissions,
         }
         url = f"{self._api_url}/app/installations/{self._installation_id}/access_tokens"
         response = await _send(http, "POST", url, headers, json=body)
         if response.status_code == 422:
             raise OpsError(
                 ErrorCode.UPSTREAM_PERMISSION_DENIED,
-                f"The App doesn't have the permissions this server asks for: {self._permissions}.",
+                f"The App doesn't have the permissions this server asks for: {permissions}.",
                 remediation="Grant them in the App's settings, then accept the change on the "
                 "installation (Settings > GitHub Apps > Configure).",
             )
         _raise_for_status(response, "an installation token")
         data = response.json()
-        self._token = data["token"]
-        self._expires_at = datetime.fromisoformat(
+        expires_at = datetime.fromisoformat(
             data["expires_at"].replace("Z", "+00:00")
         ).timestamp()
-        return self._token
+        self._tokens[scope] = (data["token"], expires_at)
+        return data["token"]
 
 
 class GitHubClient:
-    """Read-only calls to the REST API for one repository."""
+    """Calls to the REST API for one repository. Writes use the "write" token scope."""
 
     def __init__(
         self,
@@ -140,8 +151,16 @@ class GitHubClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def get_json(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
-        response = await self._get(path, params, "application/vnd.github+json")
+    async def verify_scope(self, scope: str) -> None:
+        """Get a token for `scope` now, to find missing App permissions at startup."""
+        await self.auth.token(self._http, scope)
+
+    async def get_json(
+        self, path: str, params: Mapping[str, Any] | None = None, *, scope: str = "read"
+    ) -> Any:
+        response = await self._request(
+            "GET", path, params, "application/vnd.github+json", None, scope
+        )
         return response.json()
 
     async def get_text(self, path: str, params: Mapping[str, Any] | None = None) -> str:
@@ -175,15 +194,50 @@ class GitHubClient:
         except Exception:  # noqa: BLE001 - extra context only; never fail on it
             return None
 
+    async def send(
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, Any] | None = None,
+        *,
+        params: Mapping[str, Any] | None = None,
+        scope: str = "write",
+    ) -> Any:
+        """A call with the write-scoped token (by default). Returns the JSON body, or None."""
+        response = await self._request(
+            method, path, params, "application/vnd.github+json", body, scope
+        )
+        if not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError:
+            return None
+
     async def _get(
         self, path: str, params: Mapping[str, Any] | None, accept: str
     ) -> httpx2.Response:
-        token = await self.auth.token(self._http)
+        return await self._request("GET", path, params, accept, None, "read")
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        params: Mapping[str, Any] | None,
+        accept: str,
+        body: Mapping[str, Any] | None,
+        scope: str,
+    ) -> httpx2.Response:
+        token = await self.auth.token(self._http, scope)
         headers = _headers(token)
         headers["Accept"] = accept
         try:
-            response = await self._http.get(
-                f"{self._api_url}{path}", params=params, headers=headers
+            response = await self._http.request(
+                method,
+                f"{self._api_url}{path}",
+                params=params,
+                headers=headers,
+                json=body,
             )
         except httpx2.TimeoutException as err:
             raise await self._unavailable(
@@ -287,6 +341,11 @@ def _error_for(response: httpx2.Response, what: str) -> OpsError:
         return OpsError(
             ErrorCode.UPSTREAM_PERMISSION_DENIED,
             f"GitHub refused access to {what}.{detail}",
+        )
+    if status == 409:
+        return OpsError(
+            ErrorCode.CONFLICT,
+            f"GitHub says {what} isn't in a state that allows this.{detail}",
         )
     if status in (404, 410):
         gone = (
