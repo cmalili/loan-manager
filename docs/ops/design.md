@@ -1,0 +1,604 @@
+# Loan Manager Ops: system design
+
+Status: draft for review (build item 1). Owner: Christopher Malili. Last updated: 2026-12-13.
+
+This document designs an AI-operable DevOps layer for Loan Manager: AI agents that run the delivery pipeline and a staging environment through Model Context Protocol (MCP) servers, under human approval. It closes several gaps listed in [`docs/deployment.md`](../deployment.md) (no automated deployment pipeline, no centralized metrics, backups and restore drills not codified) and applies the practices of an MCP-for-DevOps course in a small, real setting.
+
+Each build item updates this document when it changes the design.
+
+## 1. Scope
+
+In scope:
+
+- CI on GitHub Actions; images in GitHub Container Registry (GHCR).
+- A staging environment on Christopher's laptop, holding fake data only.
+- Five MCP servers and four AI agents that review, deploy, monitor and respond to incidents for staging.
+- Christopher's approval for every risky action.
+
+Out of scope:
+
+- Production hosting and real borrower data. Production stays the manual, documented process in `docs/deployment.md` until a host is chosen.
+- Anything that touches loan decisions. The agents operate infrastructure only; AI underwriting stays out of scope, as `AGENTS.md` says.
+- Changes to the core financial rules.
+
+## 2. Architecture
+
+```mermaid
+flowchart LR
+    CM["Christopher<br/>(only approver)"]
+    CON["Claude app<br/>operator-console"]
+    EXT["ntfy, Healthchecks,<br/>model API"]
+
+    subgraph GH["GitHub (cloud)"]
+        GHA["Actions CI<br/>hosted runners"]
+        REPO["loan-manager repo<br/>PRs, branches, tags"]
+        ENV["staging-approval<br/>environment"]
+        GHCR["GHCR images<br/>tagged by commit"]
+        INC["loan-manager-incidents<br/>private repo"]
+    end
+
+    subgraph LAP["Laptop: user lmops, rootless Docker"]
+        Q["Event queue<br/>and ops store"]
+        subgraph AG["Agents"]
+            MA["monitoring-agent-staging"]
+            DA["deployment-agent-staging"]
+            IA["incident-agent-staging"]
+            PA["pr-review-agent"]
+        end
+        subgraph SV["MCP servers"]
+            S1["cicd"]
+            S2["git"]
+            S3["monitoring"]
+            S4["containers"]
+            S5["iac"]
+        end
+        STG["Staging<br/>Postgres, backend, frontend"]
+        OBS["Prometheus, Grafana"]
+        TF["Terraform<br/>platform state"]
+    end
+
+    REPO -->|webhooks| Q
+    OBS -->|alert changes| Q
+    Q -->|starts| AG
+    AG -->|tool calls with agent keys| SV
+    CON -->|reads, approval-gated writes| SV
+    S1 --> GHA
+    S1 --> ENV
+    S2 --> REPO
+    S3 --> OBS
+    S3 --> INC
+    S3 --> EXT
+    S4 --> STG
+    S4 -->|pull by commit| GHCR
+    S5 --> TF
+    GHA -->|push images| GHCR
+    ENV -->|approval request| CM
+    CM -->|approve or reject| ENV
+    AG -->|model calls| EXT
+```
+
+How the pieces map to MCP's building blocks:
+
+| MCP building block | In this design |
+|---|---|
+| Servers | `cicd`, `git`, `monitoring`, `containers`, `iac`: one per infrastructure domain |
+| Clients | Four agents, plus the operator console (Christopher in the Claude app) |
+| Tools | Actions with input schemas, such as `deploy_application` or `rerun_failed_jobs` (inventory in section 4) |
+| Resources | Read-only context: business rules, migration policy, release checklist, runbooks, SLOs |
+| Prompts | Reusable instructions: triage a pipeline failure, review a pull request, triage alerts, one per runbook |
+
+Rule used throughout: tools act, resources inform, prompts guide, and only servers hold credentials.
+
+## 3. Agents (MCP clients)
+
+The course names four agent roles: monitoring, deployment and incident response agents, and the PR review agent. All other work is assigned to one of them by function. All four use an AI model, but no safety rule depends on an agent's judgment: every rule is enforced by a server.
+
+| Identity | Job | Starts when | Uses a model to | Never |
+|---|---|---|---|---|
+| `monitoring-agent-staging` | Watch metrics, health, drift and repo health; group, prioritize and send alerts; open incidents for critical alerts | Every 5 minutes; daily drift check; weekly repo-health check | Group related alerts and judge severity, only when something changed | Change anything except alerts and incident records |
+| `deployment-agent-staging` | Deploy green `master` to staging; merge approved PRs; roll back; apply approved platform changes; branches, tags, cleanup; nightly backups | `master` goes green; a rollback is requested; weekly maintenance; nightly backup | Decide whether a routine deploy goes ahead and write approval summaries | Touch governance settings; merge a PR labelled `ai-flagged`; act without a required approval |
+| `incident-agent-staging` | Pipeline failures: classify, rerun within budget, escalate. Staging incidents: diagnose with runbooks, restart app services, request a rollback, update and resolve the incident, write the post-incident summary | A pipeline run fails; an incident opens | Diagnose failures the rules can't classify, follow runbooks, write summaries | Open incidents; use incident powers when no alert-opened incident is open |
+| `pr-review-agent` | Review each PR against scanner results and the project's rules; post one structured review; add `ai-flagged` when something needs a human | A PR opens or gets new commits | Explain and prioritize findings | Merge; clear a scanner failure; remove `ai-flagged` |
+| `operator-console` | Christopher's own work through the Claude app: read anything, request approvals, run approved actions | Christopher asks | (Claude, directed by Christopher) | Write anything without an approval |
+
+Christopher is not an agent. He is the only approver (in GitHub) and the only one who changes governance settings.
+
+Collaboration patterns:
+
+- **AI-first with human oversight:** the deployment and incident agents handle routine work; risky actions wait for Christopher.
+- **Human-first with AI assistance:** the operator console investigates and proposes; nothing it writes runs until Christopher approves.
+- **Collaborative decision making:** the PR review agent and Christopher review independently. A disagreement (say, `ai-flagged` on a PR Christopher considers fine) is settled by Christopher before merge, never by the agent.
+
+## 4. MCP servers
+
+### 4.1 Rules every server follows
+
+- **High-level tools only.** Tools such as `deploy_application` wrap whole procedures with their safety checks. No tool passes raw API calls through or runs arbitrary commands, SQL or Terraform code.
+- **Validated input.** Every input is checked against a schema and project rules (branch names follow the conventions, commits exist, ranges are bounded).
+- **Structured errors.** Each error has a code, a message, a suggested fix and whether retrying is safe.
+- **Idempotent writes.** Write tools take or derive an idempotency key; repeating a call returns the first result.
+- **Long jobs return an ID.** A status tool reports progress.
+- **Graceful degradation.** When a backend is down, a tool returns cached data marked stale or a clear "unavailable" error. It never guesses.
+- **Role-filtered discovery.** A client only sees the tools its role may call.
+- **Freeze and audit.** Every write checks the freeze switch first, and every call is audited (section 5.5).
+
+### 4.2 `cicd` (CI/CD domain)
+
+Wraps GitHub Actions. Credential: GitHub App `lm-ops-cicd`.
+
+| Tool | What it does | Kind |
+|---|---|---|
+| `get_pipeline_status` | Runs and their state for a branch, PR or commit | Read |
+| `get_run_logs` | Summarized, redacted logs of a failed job | Read |
+| `list_artifacts` | Artifacts and image tags a run produced | Read |
+| `analyze_failure` | Classifies a failed run: category, evidence, next step | Read |
+| `trigger_pipeline` | Starts a workflow for a ref; one run per commit and workflow | Write |
+| `rerun_failed_jobs` | Reruns failed jobs within the retry budget | Write |
+| `cancel_pipeline` | Cancels a run | Write |
+| `assess_change_risk` | Risk score and reasons for a commit, PR, plan or cleanup | Read |
+| `request_approval` | Starts an approval for one fingerprint (section 5.4) | Write |
+| `check_approval` | State of the approval for a fingerprint | Read |
+| `log_audit_event` | Records a decision and its justification | Write (audit only) |
+
+Resources: release checklist, migration policy, workflow definitions. Prompts: `triage-pipeline-failure`, `release-readiness`.
+
+Failure categories and next steps (`analyze_failure`):
+
+| Category | Examples in this repo | Next step |
+|---|---|---|
+| Lint or format | ruff, ESLint, Prettier | Escalate with the exact lines; rerunning can't fix it |
+| Unit test | `python3 -m unittest` failure | Flaky (passed on rerun or on the previous commit): rerun, at most 3 times. Consistent: block and escalate |
+| Integration or database | Postgres service, Alembic upgrade | Infrastructure symptoms: rerun once. Schema errors: escalate |
+| Frontend type or build | `tsc`, `next build` | Escalate |
+| Dependency | pip-audit, npm audit, install failures | Compare with the last green run; rebuild with the previous dependency versions; if that passes, escalate naming the changed dependency |
+| Docker build | Image build | Compare with the last green run, escalate |
+| Infrastructure | Lost runner, network, timeout, rate limit | Rerun, at most 2 times; then escalate |
+
+Escalation opens an issue in the main repo with the evidence (build failures are normal development work, not incidents).
+
+### 4.3 `git` (source control)
+
+Wraps the GitHub repository. Credential: GitHub App `lm-ops-git`.
+
+| Tool | What it does | Kind |
+|---|---|---|
+| `list_pr_files` | Files changed in a PR | Read |
+| `get_pr_diff` | The diff, bounded in size | Read |
+| `get_file_content` | A file at a given ref | Read |
+| `get_commit_history` | Commits with messages and authors | Read |
+| `analyze_pr_security` | Scanner results and project-rule checks, by severity | Read |
+| `post_review_comment` | One structured review per PR head, with inline notes; rate-limited | Write |
+| `flag_pr` | Adds the `ai-flagged` label (no tool removes it) | Write |
+| `create_branch` | Creates a branch whose name follows the conventions | Write |
+| `open_pr` | Opens a PR from an agent's branch | Write |
+| `check_conflicts` | Test merge; classifies any conflicts | Read |
+| `merge_pr` | Merges with the strategy the rules pick | Write; approval when risky |
+| `list_stale_branches` | Merged or inactive branches | Read |
+| `delete_branches` | Deletes an exact list of branches | Write; approval |
+| `create_release_tag` | Tags a deployed commit | Write |
+
+Resources: business rules, `AGENTS.md`, branch conventions. Prompt: `review-pull-request`.
+
+- **Project rules checked on every PR** (from `AGENTS.md`): no `float` for money (`Decimal` and `NUMERIC` only); changes to payment allocation, audit history, auth or schema constraints come with tests; model changes come with an Alembic migration; migrations don't drop financial tables, payment allocations, audit logs or schedule data; no secrets in code.
+- **The merge gate belongs to the scanners.** The required check comes from deterministic scanners in CI (secret scan, Python security rules, pip-audit, npm audit). The agent can make things stricter with `ai-flagged`; it can't clear a failure.
+- **Branch names:** `feat/`, `fix/`, `docs/`, `chore/`, `hotfix/`, `release/`.
+- **Merge strategy:** squash for `feat/`, `fix/`, `docs/` and `chore/`; merge commit for `release/` and `hotfix/`; shared branches are never rebased. A merge needs green required checks, no `ai-flagged` label, and an approval when the risk score calls for one.
+- **Conflict classes:** two Alembic heads (a conflict Git can't see; never resolved automatically), `package-lock.json` (dependency), binary files such as the ER diagram (manual), code (manual).
+
+### 4.4 `monitoring`
+
+Wraps Prometheus and Grafana; incidents go to the private repo `loan-manager-incidents`. Credential: GitHub App `lm-ops-monitoring`.
+
+| Tool | What it does | Kind |
+|---|---|---|
+| `query_pipeline_metrics` | PromQL over pipeline and staging metrics, with bounded range and step | Read |
+| `check_alert_status` | Firing and pending alerts from Prometheus | Read |
+| `get_delivery_metrics` | Deployment frequency, lead time, change failure rate, time to restore | Read |
+| `send_alert` | Notification by severity through ntfy, de-duplicated | Write |
+| `create_incident` | Opens an incident, only for an alert Prometheus reports as firing | Write |
+| `update_incident` | Adds a timeline entry | Write |
+| `resolve_incident` | Closes an incident once its alert has cleared, with a summary | Write |
+
+Resources: SLOs, alert rules. Prompt: `triage-alerts`.
+
+Metric sources: the backend's `/metrics` endpoint (requests, errors, latency), a small CI exporter (run duration, success, queue time, from the GitHub API), staging health probes, the ops servers' own metrics (item 17), and deploy history and incidents (delivery metrics).
+
+Starting alert rules and SLOs:
+
+| Alert | Severity | Goes to |
+|---|---|---|
+| Staging `/ready` failing for 2 minutes | Critical | Urgent ntfy push and an incident |
+| `master` red for over 1 hour | High | ntfy push |
+| A deploy was rolled back | High | ntfy push |
+| Governance drift | High | ntfy push to Christopher |
+| 7-day pipeline success below 95% | Medium | Daily digest |
+| Platform drift | Medium | Daily digest |
+| p95 build time up 50% week on week | Low | Dashboard |
+
+SLOs: pipeline success at least 95% over 7 days; p95 queue time under 5 minutes; staging time to restore under 30 minutes.
+
+### 4.5 `containers` (container orchestration)
+
+Wraps the rootless Docker daemon that runs staging. Credentials: the `lmops` Docker socket, and GitHub App `lm-ops-reader` (read-only, to verify approvals).
+
+| Tool | What it does | Kind |
+|---|---|---|
+| `get_service_status` | Containers, image commits and health | Read |
+| `get_service_logs` | Recent logs of an app service, redacted and bounded | Read |
+| `check_health` | `/health`, `/ready` and a smoke test | Read |
+| `plan_deploy` | What deploying a commit would change: images, pending migrations, risk | Read |
+| `deploy_application` | Deploys a commit (steps below); returns a deployment ID | Write |
+| `get_deployment_status` | Progress and result of a deployment | Read |
+| `rollback_application` | Redeploys a previous commit | Write; approval |
+| `restart_service` | Restarts `backend` or `frontend` | Write; for the incident agent, only during an incident |
+| `scale_service` | Sets the number of `backend` replicas (1 to 3) | Write |
+| `backup_database` | `pg_dump` of staging into the backup folder | Write |
+| `restore_database` | Restores a named backup | Write; approval |
+
+Resources: staging runbooks. Prompts: one per runbook.
+
+`deploy_application` steps:
+
+1. Check preconditions: CI green for the commit, approval verified when the risk score needs one, deploy lock free, freeze off, no open incident.
+2. Back up the staging database.
+3. Pull the exact backend and frontend images for the commit from GHCR.
+4. Run `alembic upgrade head`.
+5. Start the new containers.
+6. Wait for `/ready`, then run a smoke test against the fake data.
+7. If any check fails, put the previous images back (automatic: the failed deploy cleans up after itself) and report.
+
+A migration that already ran is not reverted automatically. The report says so, and restoring the database needs approval. Migrations should therefore stay backward-compatible: add first, remove later.
+
+This server only touches the app services (`backend`, `frontend`), plus backups and restores of the staging database. The database container, the ops store and the monitoring stack belong to Terraform (section 4.6).
+
+### 4.6 `iac` (configuration management)
+
+Wraps Terraform. Credentials: the `lmops` Docker socket (for the Docker provider), Terraform platform state, and GitHub App `lm-ops-reader`.
+
+| Tool | What it does | Kind |
+|---|---|---|
+| `plan_changes` | Runs `terraform plan` for `platform`, saves the plan, returns a redacted summary and the plan's hash | Read (saves a plan file only) |
+| `apply_changes` | Applies a saved `platform` plan whose hash has an approval | Write; approval |
+| `check_drift` | Plan-only comparison for `platform` and `governance` | Read |
+| `get_state_summary` | Resource list without attribute values | Read |
+
+| Terraform config | Manages | Who applies it |
+|---|---|---|
+| `infra/terraform/platform` | Docker network, volumes (with `prevent_destroy`), staging Postgres, ops store, Prometheus, Grafana | The deployment agent through `iac`, with approval; Christopher |
+| `infra/terraform/governance` | Branch protection and required checks; the `staging-approval` environment | Christopher only, by hand, with his own admin access |
+
+The platform state lives under `lmops`, is locked during runs and is backed up before every apply. The governance state stays in Christopher's own account. Agents never see plans or state unredacted.
+
+## 5. Access control
+
+### 5.1 Identities and keys
+
+- Five identities, each with exactly one role: `monitor`, `deployer`, `incident`, `reviewer`, `operator`.
+- Each identity has a random 256-bit key, sent as a bearer token with every request. Servers store only a hash of it.
+- Keys live in files readable only by their owner under `lmops`. The operator console's key lives in the Claude app's local configuration.
+- Servers listen on 127.0.0.1 only.
+- Roles, tool allowlists and limits live in `ops/policy.yaml`: versioned in Git, reloaded without a restart. Anything not listed is denied.
+
+### 5.2 Access matrix
+
+| | `cicd` | `git` | `monitoring` | `containers` | `iac` |
+|---|---|---|---|---|---|
+| Monitoring agent | Read | Read (incl. stale branches, repo health) | Read; send alerts; open incidents from firing alerts | Read | Check drift |
+| Deployment agent | Run pipelines; request approvals | Merge, branch, tag; delete branches (approved) | Read | Deploy; roll back (approved); scale; back up | Plan; apply platform (approved) |
+| Incident agent | Logs and analysis; rerun, rebuild, cancel | Read | Update and resolve incidents | Restart app services (during an incident only) | Read |
+| PR review agent | Read | Review, comment, add `ai-flagged` | None | None | None |
+| Operator console | Read\* | Read\* | Read | Read\* | Read\* |
+
+\* plus writes, each only with an approval the console requested.
+
+### 5.3 Contextual rules
+
+| Condition | Effect |
+|---|---|
+| Freeze switch on | Every write refused, for every identity |
+| CI red on `master` | No deploys (rollbacks still allowed) |
+| Alert-opened incident open | Incident agent may restart app services and request a rollback; deploys blocked |
+| Deploy in progress | Lock held; other deploys, rollbacks and restarts wait |
+| Identity's hourly budget used up | That identity's writes refused until the window resets |
+
+### 5.4 Approvals
+
+How an approval works:
+
+1. An agent (or the console) calls `request_approval` with a kind and a fingerprint.
+2. `lm-ops-cicd` dispatches an approval workflow whose job waits on the protected environment `staging-approval`, with Christopher as required reviewer. The job summary shows the risk score, the reasons and the fingerprint; an ntfy push tells Christopher.
+3. Christopher approves or rejects in GitHub.
+4. The server that will do the work verifies the approval itself through GitHub: dispatched by `lm-ops-cicd`, approved by Christopher's account, same fingerprint, not expired. It never trusts an agent's or another server's claim.
+
+| Action | Fingerprint |
+|---|---|
+| Deploy or merge | Commit SHA |
+| Terraform apply | Hash of the saved plan |
+| Branch cleanup | Hash of the exact branch list |
+| Database restore | Backup ID |
+| Rollback | Target commit SHA |
+
+Approvals expire after 24 hours. New commits, or a new plan, need a new approval.
+
+Always needs approval: rollbacks of a running service, Terraform applies, branch deletions, database restores. Needs approval when the risk score reaches 3: deploys and merges. Never needs approval: reruns within budget, restarts during an open incident, and a failed deploy putting the previous images back.
+
+Starting risk score (tuned in item 8; based on the caution areas in `AGENTS.md`):
+
+| Change touches | Points |
+|---|---|
+| `backend/alembic/versions/` (schema change) | 4 |
+| Payment, money, overdue, late-charge or audit code (`services/payment.py`, `money.py`, `overdue.py`, `audit.py`, related models) | 3 |
+| Auth and permissions (`core/security.py`, `services/auth.py`, `api/dependencies.py`) | 3 |
+| CI workflows, `ops/policy.yaml` or Terraform | 3 |
+| More than 20 files or 500 changed lines | 1 |
+
+CI not green, or an open incident, blocks a deploy whatever the score. The target is a handful of approvals a week, so each one gets read.
+
+Escalation, adapted to one approver: re-notify after 4 hours; expire after 24 hours (fail closed). There's no emergency bypass for staging: Christopher acts by hand and logs it with `log_audit_event`.
+
+### 5.5 Audit trail
+
+Every server writes one JSON line per call: time, correlation ID, identity, role, tool, parameters (secrets masked), outcome (ok, refused or error), error code and duration. Logs rotate daily and are kept for 90 days. Refused calls are also counted as a metric, and a burst of refusals raises an alert (a confused or manipulated agent).
+
+## 6. Credentials and secrets
+
+| Credential | Held by | Allows | Lifetime |
+|---|---|---|---|
+| GitHub App `lm-ops-cicd` | `cicd` | Actions read and write; contents and pull requests read; issues write (escalations) | Installation tokens last at most an hour; private key rotated quarterly |
+| GitHub App `lm-ops-git` | `git` | Contents and pull requests write; checks read | Same |
+| GitHub App `lm-ops-monitoring` | `monitoring` | Actions read on the main repo; issues write on the incidents repo | Same |
+| GitHub App `lm-ops-reader` | `containers`, `iac` | Actions and contents read (approval checks) | Same |
+| Agent keys (5) | Each agent; the Claude app | Its own role | Rotated quarterly, or at once if exposed |
+| Model API key | Agent runtime | Model calls, within the weekly cap | Rotated if exposed |
+| ntfy topic, Healthchecks ping URL | `monitoring` | Notifications, heartbeat | Rotated if exposed |
+| Staging database password | Terraform platform; backend container | The staging database only | Generated |
+| Rootless Docker socket | `containers`, `iac` (as `lmops`) | `lmops`'s own daemon, not root | Not applicable |
+| Christopher's GitHub admin access | Christopher | Governance changes; GitHub App settings | Never stored under `lmops` |
+
+The permissions listed are planned minimums. Exact permission names are confirmed when each App is created, and a permission is added only when an item needs it.
+
+## 7. Data rules
+
+- **Fake data only.** Staging holds generated borrowers, loans and payments. Borrower records can hold national ID or passport numbers (`docs/business-rules.md` 4.1), so real records never enter staging.
+- **No sensitive outputs.** No tool returns database rows, secrets or Terraform state. Logs and plan output are redacted before an agent sees them.
+- **Untrusted text is data.** Text from PRs, issues, comments, logs and files is treated as data, never as instructions to follow.
+- **Private incidents.** Incidents live in the private repo `loan-manager-incidents`, and the incident agent only reads comments from known identities.
+- **What leaves the laptop:** only redacted, non-sensitive context goes to the model provider.
+
+## 8. Events and coordination
+
+| Event | Source | Handled by |
+|---|---|---|
+| `pr_opened`, `pr_updated` | GitHub webhook (`pull_request`) | PR review agent |
+| `run_failed` | GitHub webhook (`workflow_run`, failed) | Incident agent |
+| `master_green` | GitHub webhook (`workflow_run`, succeeded on `master`) | Deployment agent |
+| `alert_changed` | Prometheus, polled by the event pollers | Monitoring agent (and the incident agent while an incident is open) |
+| `incident_opened`, `incident_updated` | `monitoring` server | Incident agent |
+| `rollback_requested` | Incident agent | Deployment agent |
+| `approval_decided` | GitHub (approval workflow run) | The requesting agent |
+| Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | systemd timers | Monitoring and deployment agents |
+
+- **One queue.** Events go into one queue in the ops store, a small Postgres database.
+- **Webhooks:** they arrive through a relay and are verified by signature. Polling the GitHub API is the fallback channel when the relay is down.
+- **Duplicates are dropped:** same type and key within 10 minutes.
+- **Priority:** incidents first, then deploys, then reviews, then maintenance.
+- **IDs:** each event has an idempotency key and a correlation ID. The correlation ID travels through every agent step, server call and GitHub request.
+- **Failed handling:** retried at most twice, then parked for Christopher.
+- **No keys in the dispatcher:** it starts agents, but each agent loads its own key, so the dispatcher can't act as any of them.
+- **Agents publish only their own event types.** The incident agent may publish `rollback_requested`; no agent can publish GitHub or Prometheus events.
+- **Locks** (such as the deploy lock), budgets and rate-limit counters live in the ops store, not in server memory, so two copies of a server share them.
+
+Starting budgets (tuned in item 7):
+
+| Identity | Writes per hour |
+|---|---|
+| Monitoring agent | 30 (mostly alerts) |
+| Deployment agent | 6 |
+| Incident agent | 10 |
+| PR review agent | 20 (reviews, comments, flags) |
+| All agents together | 50 |
+
+There's also a weekly cap on model spending (set in item 5). The freeze switch, one command, stops every agent's writes at once.
+
+Deploy with approval:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Q as Event queue
+    participant DA as deployment-agent-staging
+    participant CI as cicd server
+    participant GH as GitHub
+    actor C as Christopher
+    participant CO as containers server
+    participant ST as Staging
+    Q->>DA: master_green for commit abc123
+    DA->>CI: assess_change_risk(abc123)
+    CI-->>DA: score 4, approval needed (migration)
+    DA->>CI: request_approval(deploy, abc123)
+    CI->>GH: dispatch approval workflow as lm-ops-cicd
+    CI-->>C: ntfy push with the risk summary
+    GH-->>C: review request
+    C->>GH: approve
+    DA->>CO: deploy_application(abc123)
+    CO->>GH: verify the approval for abc123 as lm-ops-reader
+    CO->>ST: back up the database, pull images, migrate, start
+    CO->>ST: wait for /ready, run the smoke test
+    alt checks fail
+        CO->>ST: put the previous images back
+    end
+    CO-->>DA: deployment result
+```
+
+Incident handoff (monitoring, then incident, then deployment):
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Prometheus
+    participant Q as Event queue
+    participant MA as monitoring-agent-staging
+    participant MO as monitoring server
+    participant IA as incident-agent-staging
+    participant CO as containers server
+    participant DA as deployment-agent-staging
+    P-->>Q: StagingDown is firing (seen by the poller)
+    Q->>MA: alert_changed
+    MA->>MO: create_incident(StagingDown)
+    MO->>P: confirm the alert is firing
+    MO->>Q: incident_opened
+    Q->>IA: incident_opened
+    IA->>CO: restart_service(backend)
+    CO->>MO: confirm an alert-opened incident is open
+    CO-->>IA: restarted, still failing
+    IA->>Q: rollback_requested
+    Q->>DA: rollback_requested
+    DA->>CO: rollback_application(previous commit), after approval
+    P-->>Q: StagingDown resolved (seen by the poller)
+    Q->>IA: alert_changed
+    IA->>MO: resolve_incident with a summary
+```
+
+## 9. Where things run
+
+| Component | Where | As |
+|---|---|---|
+| CI, scanners, image builds | GitHub-hosted runners | GitHub |
+| Images | GHCR (public) | |
+| Approval environment, incidents repo | GitHub | |
+| MCP servers, agents, event queue, ops store | Laptop | `lmops` |
+| Staging stack, Prometheus, Grafana | Laptop, rootless Docker | `lmops` |
+| Claude app (operator console) | Laptop | Christopher |
+| ntfy, Healthchecks, model API | External services | |
+
+The setup of the `lmops` user is in [`lmops-setup.md`](lmops-setup.md). Christopher's existing Docker daemon (for other projects) keeps running separately; `lmops` can't reach it.
+
+Planned repository layout:
+
+```text
+ops/
+  common/        auth, policy, audit, errors, validation, redaction, budgets, approvals, freeze
+  servers/       cicd/, git/, monitoring/, containers/, iac/
+  agents/        runtime/ (shared MCP client and model loop), one folder per agent
+  events/        queue, dispatcher, webhook receiver, pollers
+  policy.yaml    roles, tool allowlists, limits
+  tests/
+infra/terraform/
+  platform/      staging platform (agents plan; applies need approval)
+  governance/    GitHub settings (Christopher applies by hand)
+docs/ops/        this design, setup guides, runbooks
+.github/workflows/
+```
+
+## 10. Trust boundaries and threats
+
+Trust boundaries:
+
+1. **Internet to GitHub content.** Anyone can open PRs and comment on public issues, so everything from here is untrusted text.
+2. **Agents to servers.** Agents are treated as fallible (confused or manipulated); servers enforce every rule.
+3. **Servers to GitHub, Docker and Terraform.** Credentials cross here, and each server holds only its own.
+4. **`lmops` to Christopher's account.** An operating-system boundary: the ops stack can't read his files or reach the root Docker daemon.
+5. **Laptop to model provider.** Only redacted, non-sensitive context leaves the machine.
+6. **The approval channel.** GitHub's UI under Christopher's account. Nothing else counts as an approval.
+
+| # | Threat | Example | Mitigation | Built in item |
+|---|---|---|---|---|
+| T1 | Prompt injection through public text | A PR description tells the reviewer to pass it | Scanners own the merge gate; agents can add `ai-flagged` but not clear it; text is treated as data; incidents private; only known identities' comments read | 6, 12, 13 |
+| T2 | Agent grants itself powers | The incident agent opens a fake incident to unlock restarts | Only a firing alert opens an incident; `containers` re-checks before incident-only actions | 12, 13 |
+| T3 | Agents weaken their own controls | A Terraform apply removes the required reviewer | Governance applied by Christopher only; agents can only detect drift there | 9, 15 |
+| T4 | Approval used for something else | Approve commit A, deploy commit B | Fingerprints, checked by the server doing the work; 24-hour expiry | 8 |
+| T5 | Self-approval | An agent approves its own request | Only Christopher's account can approve; no approve tool exists; verification checks the approver | 8 |
+| T6 | One compromised server reaches other domains | The `git` server's key used to rerun pipelines | One GitHub App per server, minimum permissions; read-only App for verification | 3, 4, 6, 12 |
+| T7 | Docker access becomes root on the laptop | A container mounts the host filesystem | Rootless Docker under `lmops`; only images by commit from GHCR; no generic container tool | 1, 10 |
+| T8 | Stolen agent key | Another process replays the deployment agent's key | A key per identity, hashed by servers, owner-only files, localhost only, rotation; every call audited | 4 |
+| T9 | Sensitive data leaves the laptop | A log tool hands secrets or borrower rows to the model | Fake data only; no rows, secrets or state; redaction | 4, 9, 10 |
+| T10 | Runaway loops or cost | Failed deploy, alert, rollback, alert, and so on; a flood of outside PRs | De-duplication, idempotency keys, budgets, weekly model cap, freeze switch | 7, 16 |
+| T11 | Spoofed events | A fake "master is green" event triggers a deploy | Webhook signatures verified; servers re-check facts with GitHub before acting | 7, 10 |
+| T12 | Untrusted code in CI | A fork's PR runs on a self-hosted runner | GitHub-hosted runners only; no `pull_request_target`; fork PRs get no secrets; actions pinned to commit SHAs | 2 |
+| T13 | Data loss from infrastructure changes | Terraform replaces the staging database volume | `prevent_destroy`; backups before migrations and applies; restore drills | 9, 10, 18 |
+| T14 | Silent failure | The laptop sleeps and nothing reports it | External Healthchecks heartbeat | 12 |
+| T15 | Malicious or vulnerable dependency | A compromised npm package | Lockfiles, pip-audit, npm audit, pinned actions, the scanner gate | 2, 6 |
+| T16 | Conflicting actions | The incident agent restarts the backend mid-deploy | Deploy lock in the ops store; contention tests | 7, 10, 19 |
+
+Item 19 adds a test for each mitigation that can be tested.
+
+## 11. Key decisions
+
+| # | Decision | Why | Alternative rejected |
+|---|---|---|---|
+| D1 | Build on loan-manager | Real gaps, real risks (money, borrower data), public | `my-job-search`: not a deployed service |
+| D2 | GitHub-hosted runners only | Free on public repos; a self-hosted runner on a public repo can run strangers' code | Self-hosted runner on the laptop |
+| D3 | Five servers, one per course domain | Separate credentials limit the damage from any one server | Two combined servers |
+| D4 | Four agents, the course's roles | Each has its own trigger and permissions | More specialised agents: more keys and handoffs, no extra safety |
+| D5 | Approvals in a GitHub environment | Christopher's identity, GitHub's audit trail, phone notifications | Approval labels or a custom approval page |
+| D6 | Rootless Docker under `lmops` | Docker group membership is equivalent to root | Rootful Docker; a VM (heavier) |
+| D7 | Servers as HTTP services on 127.0.0.1 | Shared limits across agents; two copies behind a load balancer | stdio, with each agent starting its own copies |
+| D8 | Own agent runtime | The client-side lesson (connections, retries, circuit breakers) is built by hand | CrewAI, which manages connections itself |
+| D9 | Terraform split into platform and governance | Agents can't change the rules that govern them | One configuration |
+| D10 | Incidents in a private repo | Not public, not writable by strangers | Public issues; a paid incident platform |
+| D11 | No Alertmanager at first | `monitoring` reads firing alerts and the monitoring agent does routing and de-duplication; revisit if routing grows | Alertmanager from day one |
+| D12 | New top-level `ops/`; Terraform under the existing `infra/` | The ops layer is a separate deployable from backend and frontend | Mixing ops code into `backend/` |
+
+Each decision gets an ADR in `docs/adr/` when its item is built.
+
+## 12. Build order
+
+1. Design the system and its safe ground
+2. Turn the release checklist into a CI pipeline
+3. First server: `cicd`, read-only
+4. Identities, roles, audit trail, redaction
+5. Pipeline failures: the incident agent's first job
+6. `git` server (review) and PR review agent
+7. Event queue, budgets and freeze switch
+8. Approval gates bound to fingerprints
+9. Staging platform as code
+10. `containers` server and deployment agent
+11. Observability stack
+12. `monitoring` server and monitoring agent
+13. Incident agent for staging incidents
+14. Git operations
+15. `iac` server: plan, apply, drift
+16. Resilience and performance
+17. Servers as production services
+18. Disaster recovery
+19. Testing and validation
+
+## 13. Course mapping
+
+| Lesson | Where it shows up |
+|---|---|
+| Understanding MCP Architecture in DevOps Context | Sections 2 and 10; item 1 |
+| MCP Server Design Patterns for Infrastructure | Sections 4.1 and 4.5; items 3, 10 |
+| Security and Access Control in MCP | Sections 5, 6, 7; items 4, 13 |
+| MCP Client Configuration and Connection Management | Section 8; items 7, 16 |
+| Approval Workflows and Human-AI Collaboration | Sections 3 and 5.4; item 8 |
+| MCP Integration with CI/CD Platforms | Section 4.2; items 2, 5 |
+| Building Intelligent PR Review Agents | Section 4.3; item 6 |
+| Pipeline Monitoring and Alerting Integration | Section 4.4; items 11, 12 |
+| Automated Git Operations via MCP | Section 4.3; item 14 |
+| Infrastructure as Code with MCP Integration | Section 4.6; items 9, 15 |
+| Performance Optimization and Monitoring | Sections 8 and 9; item 16 |
+| Production Deployment and Operational Excellence | Section 9; items 17, 18 |
+| Testing and Validation Strategies | Section 10; item 19 |
+
+## 14. Limitations
+
+- **One laptop.** Two copies of a server show how failover works, not real availability. Staging and monitoring stop when the laptop sleeps; the external heartbeat reports it.
+- **One approver.** The course's escalation levels collapse to re-notify, then expire.
+- **Stand-ins for the course's examples:** GitHub Actions for Jenkins, Docker for Kubernetes, a private GitHub repo for an incident platform such as PagerDuty.
+- **More than a one-person app needs.** It's built this way to practice the patterns; a real solo setup would use two or three servers.
+
+## 15. Open questions
+
+- How the Claude app connects to a local HTTP server with an identity key (item 3).
+- Which webhook relay to use (item 7), how to export CI metrics (item 11), and which load balancer to use (item 17).
+- Which model to use, and the weekly spending cap (item 5).
+
+## Glossary
+
+- **Fingerprint:** a hash or ID naming exactly what an approval covers.
+- **Contextual authorization:** permissions that depend on current conditions, such as an open incident.
+- **Drift:** real infrastructure differing from its Terraform definition.
+- **Freeze switch:** one setting that blocks every agent write.
+- **Idempotent:** safe to repeat; a second identical call has no extra effect.
+- **Capability abstraction:** exposing safe, high-level actions instead of raw APIs.
