@@ -1,6 +1,6 @@
 # Loan Manager Ops: system design
 
-Status: draft for review (build item 1). Owner: Christopher Malili. Last updated: 2026-12-13.
+Status: in use; each build item updates it. Owner: Christopher Malili. Last updated: 2026-12-13 (item 3).
 
 This document designs an AI-operable DevOps layer for Loan Manager: AI agents that run the delivery pipeline and a staging environment through Model Context Protocol (MCP) servers, under human approval. It closes several gaps listed in [`docs/deployment.md`](../deployment.md) (no automated deployment pipeline, no centralized metrics, backups and restore drills not codified) and applies the practices of an MCP-for-DevOps course in a small, real setting.
 
@@ -124,7 +124,7 @@ Collaboration patterns:
 
 ### 4.2 `cicd` (CI/CD domain)
 
-Wraps GitHub Actions. Credential: GitHub App `lm-ops-cicd`.
+Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: the packages are public). Credential: GitHub App `lm-ops-cicd`. Read-only tools since item 3 ([`cicd-server.md`](cicd-server.md)); the write tools arrive in items 5 and 8.
 
 | Tool | What it does | Kind |
 |---|---|---|
@@ -275,7 +275,7 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 
 - Five identities, each with exactly one role: `monitor`, `deployer`, `incident`, `reviewer`, `operator`.
 - Each identity has a random 256-bit key, sent as a bearer token with every request. Servers store only a hash of it.
-- Keys live in files readable only by their owner under `lmops`. The operator console's key lives in the Claude app's local configuration.
+- Keys live in files readable only by their owner: agent keys under `lmops`; the operator console's key in Christopher's own account (`~/.config/lm-ops/operator-console.key`), read by the console bridge (section 9).
 - Servers listen on 127.0.0.1 only.
 - Roles, tool allowlists and limits live in `ops/policy.yaml`: versioned in Git, reloaded without a restart. Anything not listed is denied.
 
@@ -344,7 +344,7 @@ Every server writes one JSON line per call: time, correlation ID, identity, role
 
 | Credential | Held by | Allows | Lifetime |
 |---|---|---|---|
-| GitHub App `lm-ops-cicd` | `cicd` | Actions read and write; contents and pull requests read; issues write (escalations) | Installation tokens last at most an hour; private key rotated quarterly |
+| GitHub App `lm-ops-cicd` | `cicd` | Actions, contents and pull requests read (item 3); Actions write and issues write for escalations (item 5) | Installation tokens last at most an hour and are requested for this repository with read permissions only; private key rotated quarterly |
 | GitHub App `lm-ops-git` | `git` | Contents and pull requests write; checks read | Same |
 | GitHub App `lm-ops-monitoring` | `monitoring` | Actions read on the main repo; issues write on the incidents repo | Same |
 | GitHub App `lm-ops-reader` | `containers`, `iac` | Actions and contents read (approval checks) | Same |
@@ -468,12 +468,14 @@ sequenceDiagram
 | Approval environment, incidents repo | GitHub | |
 | MCP servers, agents, event queue, ops store | Laptop | `lmops` |
 | Staging stack, Prometheus, Grafana | Laptop, rootless Docker | `lmops` |
-| Claude app (operator console) | Laptop | Christopher |
+| Claude desktop app (operator console), through `ops/console/bridge.py` | Laptop | Christopher |
 | ntfy, Healthchecks, model API | External services | |
 
 The setup of the `lmops` user is in [`lmops-setup.md`](lmops-setup.md). Christopher's existing Docker daemon (for other projects) keeps running separately; `lmops` can't reach it.
 
 Staging listens on 127.0.0.1:18000 (API) and 127.0.0.1:13000 (frontend), so it never clashes with local development on 8000 and 3000. The frontend image that CI publishes bakes in `http://localhost:18000/api/v1`.
+
+The MCP servers listen on 127.0.0.1 too, one port each: `cicd` 18101, `git` 18102, `monitoring` 18103, `containers` 18104, `iac` 18105. Each serves MCP at `/mcp` and a liveness check at `/healthz`.
 
 Planned repository layout:
 
@@ -481,6 +483,7 @@ Planned repository layout:
 ops/
   common/        auth, policy, audit, errors, validation, redaction, budgets, approvals, freeze
   servers/       cicd/, git/, monitoring/, containers/, iac/
+  console/       bridge from the Claude desktop app to the servers
   agents/        runtime/ (shared MCP client and model loop), one folder per agent
   events/        queue, dispatcher, webhook receiver, pollers
   policy.yaml    roles, tool allowlists, limits
@@ -540,6 +543,8 @@ Item 19 adds a test for each mitigation that can be tested.
 | D10 | Incidents in a private repo | Not public, not writable by strangers | Public issues; a paid incident platform |
 | D11 | No Alertmanager at first | `monitoring` reads firing alerts and the monitoring agent does routing and de-duplication; revisit if routing grows | Alertmanager from day one |
 | D12 | New top-level `ops/`; Terraform under the existing `infra/` | The ops layer is a separate deployable from backend and frontend | Mixing ops code into `backend/` |
+| D13 | Operator console through a small stdio bridge started by the Claude desktop app | The desktop app runs local MCP servers over stdio; the bridge adds the key and talks HTTP to 127.0.0.1 | A claude.ai connector, which connects from Anthropic's cloud and can't reach 127.0.0.1 without exposing the server through a tunnel |
+| D14 | Servers run in stateless HTTP mode | No session lives in a server process, so two copies behind a load balancer (item 17) need no sticky sessions | Stateful sessions |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -592,7 +597,6 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 
 ## 15. Open questions
 
-- How the Claude app connects to a local HTTP server with an identity key (item 3).
 - Which webhook relay to use (item 7), how to export CI metrics (item 11), and which load balancer to use (item 17).
 - Which model to use, and the weekly spending cap (item 5).
 
