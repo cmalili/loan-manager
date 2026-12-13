@@ -1,0 +1,119 @@
+# Access control, audit trail and redaction (build item 4)
+
+Item 3 checked *who* is calling: an identity key, or HTTP 401. Item 4 decides *what* each identity may do, records every decision, and keeps secrets out of what agents and logs see. Lesson: **Security and Access Control in MCP**. The table at the end maps each idea in the lesson to the code.
+
+## How a request is checked
+
+1. **Key → identity.** The client sends its key as a bearer token. The server hashes it and looks the hash up in `identities.json` (outside Git, under `lmops`). Unknown or expired key: HTTP 401, and an `authentication_rejected` audit line.
+2. **Identity → role.** `ops/policy.yaml` (in Git) gives each identity one role.
+3. **Role → grants.** A role lists, per server, the tools, resources and prompts it may use, plus everything from the roles it inherits. Anything not granted is refused (deny by default).
+4. **Lists are filtered.** `tools/list`, `resources/list` and `prompts/list` show only what the role may use, so an agent never even sees the other tools.
+5. **Calls are checked.** A tool call outside the grants comes back as a `PERMISSION_DENIED` error and the tool never runs. Every call, allowed or refused, gets one audit line with the identity, role and policy version.
+
+```mermaid
+flowchart LR
+    REQ["request + key"] --> KEY{"key in<br/>identities.json?"}
+    KEY -->|no or expired| R401["HTTP 401<br/>audit: authentication_rejected"]
+    KEY -->|yes| ROLE["identity -> role<br/>ops/policy.yaml"]
+    ROLE --> GRANT{"granted?<br/>conditions met?"}
+    GRANT -->|no| DENY["PERMISSION_DENIED<br/>audit: refused"]
+    GRANT -->|yes| TOOL["tool runs<br/>audit: ok or error"]
+```
+
+## The policy for `cicd`
+
+"Read" in the design's access matrix is now one grant per tool, so each agent gets only what its job needs:
+
+| Identity | Role | `get_pipeline_status` | `get_run_logs` | `list_artifacts` | Prompt `triage-pipeline-failure` |
+|---|---|---|---|---|---|
+| `operator-console` | operator | yes | yes | yes | yes |
+| `monitoring-agent-staging` | monitor | yes | yes | yes | no |
+| `deployment-agent-staging` | deployer | yes | no | yes | no |
+| `incident-agent-staging` | incident | yes | yes | no | yes |
+| `pr-review-agent` | reviewer | yes | yes | no | no |
+
+All roles inherit `ci-reader` (pipeline status, workflow definitions, release docs). The monitor and the operator get every read-only tool through the `@read` tag, which matches the tools the server marks read-only; write tools can never be granted that way, only by name.
+
+**Contextual rules.** A grant can require conditions, for example `{name: rerun_failed_jobs, when: [freeze_off]}`. Conditions come from a fixed list (`freeze_off`, `master_green`, `incident_open`), so a typo fails when the policy loads. A condition that is false, has no provider yet, or can't be checked denies (fail closed). `cicd` already provides `master_green`. The first real uses come with the write tools: `freeze_off` in items 5 and 7, `master_green` in item 10, `incident_open` in item 13.
+
+**Changing the policy.** Edit `ops/policy.yaml` in a pull request. A running server notices the change within a second and applies it, no restart needed. A change that doesn't parse or validate is rejected, the last good version stays in force, and the rejection is written to the audit log. To roll back, revert the commit. Every audit line carries `policy_version` (the first 12 characters of the file's SHA-256), so you can tell which rules decided each call.
+
+## Keys
+
+- One key per identity, stored only by the client (agents: `~lmops/.config/lm-ops/keys/`, mode 600; the console: your own `~/.config/lm-ops/`). Servers store the SHA-256 only.
+- Keys expire after 90 days by default (`not_after`). The server logs a warning at startup for keys that expire within 14 days or have no expiry date.
+- An identity can hold two keys at once, which is how rotation works without downtime:
+  1. `keys.py new --identity NAME --out NEW_KEY_FILE --register IDENTITIES_FILE` (or `register` with the new key's hash),
+  2. point the client at the new key file,
+  3. `keys.py remove --identity NAME --sha256 OLD_HASH_PREFIX`.
+- The servers reload `identities.json` too, so adding or removing a key needs no restart. They refuse an identities or policy file that another user could write (anyone who can edit them can grant themselves access).
+
+## Audit trail
+
+Each line has: `ts`, `server`, `correlation_id`, `identity`, `role`, `policy_version`, `source` (client address), `method`, `target`, `arguments`, `outcome` (`ok`, `error` or `refused`), `error_code` and `duration_ms`. Other events: `server_started`, `authentication_rejected` (with the reason), `policy_reloaded`, `policy_reload_rejected`, `identities_reloaded`, `security_alert`.
+
+- **Masking.** Argument values whose names look secret (`token`, `password`, `key`, ...) are stored as `***`; other text is redacted (below) and cut at 200 characters.
+- **Rotation and retention.** The current file is `~/.local/state/lm-ops/audit/cicd.jsonl`. On the first write of a new day, the previous day's file becomes `cicd-YYYY-MM-DD.jsonl.gz`. Archives older than 90 days (`LM_OPS_AUDIT_RETENTION_DAYS`) are deleted.
+- **Alerts.** Five refusals for one identity, or five rejected keys, within five minutes write a `security_alert` line and a warning in the server log: a confused or manipulated agent, or someone guessing keys. Item 12 turns these into notifications.
+- Lines are written synchronously: at this volume a line costs well under a millisecond, and a security event must not wait in a buffer a crash could lose.
+
+## Redaction
+
+`ops/common/redact.py` replaces GitHub tokens, lm-ops keys, cloud access keys, JWTs, bearer tokens, passwords in URLs, `PASSWORD=`/`SECRET=`/`TOKEN=`-style assignments, private keys and email addresses. It runs on everything `get_run_logs` returns (each job reports how many `redactions` it made) and on audit arguments. GitHub already masks the repository's own secrets in logs (`***`); this catches what GitHub doesn't know about. It's a second layer, not a guarantee, which is why staging holds fake data only.
+
+## Set it up on the laptop
+
+After merging PRs #4 and #5. Server side, in an `lmops` shell:
+
+```bash
+cd ~/loan-manager && git pull --ff-only
+~/.local/share/lm-ops/venv/bin/pip install --require-hashes -r ops/requirements.txt   # adds PyYAML
+
+# Your existing console key, registered in the new format (no role field; expires in 90 days):
+python3 ops/common/keys.py register --identities-file ~/.config/lm-ops/identities.json \
+  --identity operator-console --sha256 184583d6d199947e590bfd1e2987aa33a4506bf32d2f8de1ba461b68f78ac7c7
+
+# The incident agent's key (its agent arrives in item 5):
+python3 ops/common/keys.py new --identity incident-agent-staging \
+  --out ~/.config/lm-ops/keys/incident-agent-staging.key --register ~/.config/lm-ops/identities.json
+python3 ops/common/keys.py list --identities-file ~/.config/lm-ops/identities.json
+```
+
+Restart the server once for the new code: Ctrl+C in its terminal, then step 5 of the [cicd guide](cicd-server.md). The first lines show the policy version and any key warnings.
+
+### Try it (screenshot for item 4)
+
+In a second `lmops` shell (`sudo machinectl shell lmops@` again), from `~/loan-manager`:
+
+```bash
+PY=~/.local/share/lm-ops/venv/bin/python
+KEY=~/.config/lm-ops/keys/incident-agent-staging.key
+$PY -m ops.console.call --key-file $KEY tools                                        # two tools only
+$PY -m ops.console.call --key-file $KEY call list_artifacts '{"run_id": 49122386754}' # PERMISSION_DENIED
+tail -n 1 ~/.local/state/lm-ops/audit/cicd.jsonl                                     # outcome "refused"
+```
+
+Then watch a policy change apply without a restart. In `ops/policy.yaml`, change the incident role's `tools: [get_run_logs]` to `tools: [get_run_logs, list_artifacts]`, save, run the `list_artifacts` call again (now allowed, with a new `policy_version` in the audit line), and put the file back with `git checkout ops/policy.yaml`.
+
+## How the lesson shows up
+
+| Lesson idea | Here |
+|---|---|
+| API key authentication, with secure storage and rotation | Random 256-bit keys, hashed on the server, mode-600 key files, 90-day expiry, two keys per identity during rotation (`keys.py`) |
+| OAuth 2.0 and mTLS | Not used, by choice: one machine, servers on 127.0.0.1 only. The lesson's own test (is the security gain worth the operational overhead?) says API keys fit here. |
+| Role definition | One role per agent function, named after the design's agents |
+| Resource-level permissions, tagging and metadata | Grants per tool, resource pattern and prompt; `@read` uses the server's read-only annotations |
+| Contextual authorization | `when:` conditions, fail closed; first live uses with the write tools (items 5, 7, 10, 13) |
+| Policy management, versioning, rollback | One `policy.yaml` in Git, reloaded live, last good version kept, version in every audit line, rollback by `git revert` |
+| Permission inheritance | `inherits:` (all roles build on `ci-reader`; the operator builds on the monitor) |
+| Structured logging and event correlation | Same JSON fields on every server; correlation ID from the client; source address |
+| Performance of logging | Synchronous on purpose at this volume (see above) |
+| Retention and archival | Daily gzip archives, 90-day retention |
+| Privacy and sensitive data | Masking by parameter name, redaction by content |
+| Real-time monitoring | Refusal and rejected-key bursts become `security_alert` lines |
+
+## Limits
+
+- Only `cicd` exists so far; each new server uses the same `ops/common` access and audit code.
+- Audit logs are local files. Forwarding them to a central system (the lesson's SIEM) is out of scope; item 12 reads the alerts.
+- Redaction can miss a secret in a format it doesn't know.
