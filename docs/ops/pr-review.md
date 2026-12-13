@@ -138,7 +138,7 @@ The servers reload the identities file, so the new key works without a restart. 
 
 ## Demo: the test pull request
 
-Pull request "test: planted problems for the PR review agent (never merge)", branch `test/review-demo`. It plants the four problems from the plan:
+Pull request "test: planted problems for the PR review agent (never merge)", from a `test/` branch based on `master`. It plants the four problems from the plan:
 
 | Problem | Where | Caught by |
 |---|---|---|
