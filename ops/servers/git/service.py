@@ -68,6 +68,10 @@ def review_marker(head_sha: str) -> str:
 def _scanner_finding(annotation: dict[str, Any]) -> SecurityFinding | None:
     """A finding from one of the scanners job's annotations (ops/scanners)."""
     title = str(annotation.get("title") or "")
+    if not title:
+        return (
+            None  # GitHub's own "Process completed with exit code 1." per failed step
+        )
     if title.startswith("rule "):
         return None  # project rules: this server checks them itself
     level = annotation.get("annotation_level")
