@@ -1,0 +1,14 @@
+# Direct dependencies of ops/. The lock file is requirements.txt: every package
+# pinned with its hashes. Regenerate it after changing this file:
+#   uv pip compile ops/requirements.in --python-version 3.10 --universal --generate-hashes -o ops/requirements.txt
+# Install with:  pip install --require-hashes -r ops/requirements.txt
+
+# MCP Python SDK: servers, clients and transports.
+mcp==2.3.0
+# Also imported directly; their versions are the ones mcp resolves to.
+anyio
+httpx2
+pydantic
+pyjwt[crypto]
+starlette
+uvicorn

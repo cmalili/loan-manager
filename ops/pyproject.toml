@@ -1,0 +1,18 @@
+# Tool settings for the ops layer. Same ruff rules as backend/pyproject.toml,
+# for Python 3.10 (the laptop's Python, where the ops servers run).
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+ignore = ["E501"]
+select = ["E", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ops"]
+
+[tool.ruff.format]
+indent-style = "space"
+line-ending = "lf"
+quote-style = "double"
