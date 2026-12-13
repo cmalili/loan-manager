@@ -1,0 +1,29 @@
+# Makes the PR review agent's `ai-flagged` label block merging: this check
+# fails while the label is on the pull request, and branch protection
+# requires it. The agent can add the label; only a person can remove it,
+# after reviewing the PR (docs/ops/pr-review.md). It reads the event only:
+# no checkout, no token permissions, so it's safe for pull requests from forks.
+
+name: PR flags
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  ai-flag:
+    name: No ai-flagged label
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Fail while the pull request is flagged
+        if: contains(github.event.pull_request.labels.*.name, 'ai-flagged')
+        run: |
+          echo "::error title=Flagged by the PR review agent::A maintainer must review this pull request and remove the ai-flagged label before it can merge."
+          exit 1
+
+      - name: Not flagged
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'ai-flagged') }}
+        run: echo "No ai-flagged label."

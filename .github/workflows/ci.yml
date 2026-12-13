@@ -12,6 +12,9 @@
 # Steps 7 (CORS origins) and 8 (backups) depend on the target environment and
 # stay manual. Images are built once, rehearsed, and pushed to GHCR tagged with
 # the commit SHA, only for pushes to master after every check has passed.
+# The scanners job (secrets, Python security rules, pip-audit, npm audit and
+# the project rules) is the merge gate that branch protection requires
+# (docs/ops/pr-review.md).
 # Security choices are explained in docs/ops/design.md (threats T12 and T15):
 # GitHub-hosted runners only, no pull_request_target, least-privilege tokens,
 # and actions pinned to commit SHAs.
@@ -55,13 +58,12 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: |
-            backend/requirements.txt
-            backend/requirements-dev.txt
+          cache-dependency-path: backend/requirements-dev.lock
 
+      # Every package pinned with its hash (requirements-dev.lock; threat T15).
       - name: Install dependencies
         id: deps
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r requirements-dev.lock
 
       # The checks below run even if an earlier one fails, so one run shows
       # every problem at once. Lint scope matches the README: app, tests and
@@ -110,12 +112,10 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: |
-            backend/requirements.txt
-            backend/requirements-dev.txt
+          cache-dependency-path: backend/requirements-dev.lock
 
       - name: Install dependencies
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r requirements-dev.lock
 
       - name: Apply migrations to an empty database (checklist step 5)
         env:
@@ -209,9 +209,67 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: python -m unittest discover -s ops/tests -t . -v
 
+  # The merge gate (docs/ops/pr-review.md). Deterministic scanners decide; the
+  # PR review agent explains their findings. Every scanner runs even if an
+  # earlier one failed, and a scanner that can't run fails the job (fail
+  # closed). Findings become annotations on this job's check run.
+  scanners:
+    name: Security scanners
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the secret scan reads the change's commits
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: ops/scanners/requirements.txt
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable # gitleaks needs Go 1.24 or later
+          cache: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # bandit and pip-audit pinned with hashes; gitleaks built by Go, which
+      # checks the module against Go's checksum database.
+      - name: Install scanners
+        id: tools
+        run: |
+          python -m pip install --require-hashes -r ops/scanners/requirements.txt
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Secret scan (gitleaks)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python -m ops.scanners secrets
+
+      - name: Python security rules (bandit)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python -m ops.scanners python-security
+
+      - name: Python dependencies (pip-audit)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python -m ops.scanners python-deps
+
+      - name: npm dependencies (npm audit)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python -m ops.scanners npm-deps
+
+      - name: Project rules (AGENTS.md)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: python -m ops.scanners rules
+
   images:
     name: Images and release rehearsal
-    needs: [backend, integration, frontend]
+    needs: [backend, integration, frontend, scanners]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
