@@ -78,6 +78,11 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: python -m unittest discover -s tests/unit -v
 
+      # Item 5 demo, this test branch only: a failure no rule recognises.
+      - name: Release notes check
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python scripts/check_release_notes.py
+
   integration:
     name: Backend integration tests (PostgreSQL)
     runs-on: ubuntu-latest
