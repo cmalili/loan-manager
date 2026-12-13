@@ -70,13 +70,13 @@ Run these from inside your own clone of the repository (they assume `~/loan-mana
 ```bash
 cd ~/loan-manager && git switch master && git pull --ff-only
 [ -f ~/.config/lm-ops/operator-console.key ] || python3 ops/common/keys.py new \
-  --identity operator-console --role operator --out ~/.config/lm-ops/operator-console.key
+  --identity operator-console --out ~/.config/lm-ops/operator-console.key
 HASH=$(python3 ops/common/keys.py hash --key-file ~/.config/lm-ops/operator-console.key) && echo "$HASH"
-printf '{"identities": [\n  {"name": "operator-console", "role": "operator", "key_sha256": "%s"}\n]}\n' "$HASH" \
-  | sudo -u lmops tee /home/lmops/.config/lm-ops/identities.json
+sudo -u lmops python3 - register --identities-file /home/lmops/.config/lm-ops/identities.json \
+  --identity operator-console --sha256 "$HASH" < ops/common/keys.py
 ```
 
-The key goes to a file only you can read, and is created only if it doesn't exist yet. Its hash (64 characters, 0-9 and a-f) goes into the server's identities file, written as `lmops`. The hash isn't secret, so it's fine on screen. Nothing is copied by hand: a hash with a missing character or an extra space is rejected when the server starts.
+The key goes to a file only you can read, and is created only if it doesn't exist yet. Its hash (64 characters, 0-9 and a-f) goes into the server's identities file. The last command runs the key tool as `lmops`, which owns that file (`python3 -` reads the script from your clone); it keeps any other identities already registered and sets the key to expire in 90 days. The hash isn't secret, so it's fine on screen. Nothing is copied by hand: a hash with a missing character or an extra space is rejected. Roles are not set here: `ops/policy.yaml` gives `operator-console` the operator role ([access control](access-control.md)).
 
 ### 4. Install and configure the server (as `lmops`)
 
@@ -188,8 +188,9 @@ Each line has the time, correlation ID, identity (`operator-console`), tool, arg
 | `--check`: `UPSTREAM_AUTH_FAILED` | Wrong App ID, or the key belongs to another App. Generate a new key (step 1.8) and repeat step 2. |
 | `... is readable by other users; run: chmod 600 ...` | Run that `chmod` as the file's owner. |
 | `identities[0]: key_sha256 must be 64 lowercase hex characters` | The identities file doesn't hold a real hash (a placeholder, or a copy error). Run step 3 again. |
+| A tool call returns `PERMISSION_DENIED` | The identity's role doesn't grant that tool. That's access control working; see [access control](access-control.md) to change the policy. |
 | `can't open file '.../ops/common/keys.py'` | Step 3 runs from inside your clone: `cd ~/loan-manager` first. |
-| Desktop app: `CONSOLE_KEY_REJECTED` | The identities file doesn't hold your key's hash. `python3 ops/common/keys.py hash --key-file ~/.config/lm-ops/operator-console.key` prints it; fix the file and restart the server (the file is read at startup until item 4). |
+| Desktop app: `CONSOLE_KEY_REJECTED` | The identities file doesn't hold your key's hash, or the key expired (`keys.py list` shows it). Run step 3 again; the server picks up the change within a second. |
 | Desktop app: the connector doesn't appear | JSON syntax in the config, a relative path, or the app wasn't fully restarted. Check `~/.config/Claude/logs/mcp.log`. |
 
 ## How the lesson shows up

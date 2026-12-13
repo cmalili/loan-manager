@@ -35,6 +35,15 @@ class SettingsTests(unittest.TestCase):
             settings.images, ("loan-manager-backend", "loan-manager-frontend")
         )
         self.assertEqual(settings.base_url, "http://127.0.0.1:18101")
+        self.assertEqual(settings.policy_file.name, "policy.yaml")
+        self.assertTrue(settings.policy_file.is_file())
+        self.assertEqual(settings.audit_retention_days, 90)
+
+    def test_retention_must_be_positive(self) -> None:
+        self.assertIn(
+            "LM_OPS_AUDIT_RETENTION_DAYS",
+            self.problems(LM_OPS_AUDIT_RETENTION_DAYS="0"),
+        )
 
     def test_listens_on_loopback_only(self) -> None:
         self.assertIn("loopback", self.problems(LM_OPS_CICD_HOST="0.0.0.0"))

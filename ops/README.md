@@ -4,9 +4,11 @@ The ops layer of Loan Manager: MCP servers, agents and tools that operate CI and
 
 | Path | What |
 |---|---|
-| `common/` | Shared by every server: structured errors, cache, identity keys, audit log, GitHub client, server base |
+| `policy.yaml` | Who may do what: roles and grants ([access control](../docs/ops/access-control.md)) |
+| `common/` | Shared by every server: structured errors, cache, identity keys, policy, access checks, audit log, redaction, GitHub client, server base |
 | `servers/cicd/` | The `cicd` MCP server ([guide](../docs/ops/cicd-server.md)) |
 | `console/bridge.py` | Connects the Claude desktop app (the operator console) to a server |
+| `console/call.py` | Calls a server as any identity, from the command line (testing access rules) |
 | `tests/` | Unit and protocol tests; fixtures recorded from real CI runs |
 
 It runs on the laptop under the `lmops` user with the system Python (3.10 on Pop!_OS 22.04), separately from the backend (Python 3.12 in Docker).

@@ -18,6 +18,7 @@ from starlette.applications import Starlette
 
 from ops.common.cache import TTLCache
 from ops.common.github import GitHubClient, StaticTokenAuth
+from ops.common.keys import key_digest, new_key
 from ops.servers.cicd.registry import RegistryClient
 from ops.servers.cicd.service import CicdService
 
@@ -170,6 +171,21 @@ def http_client(
         base_url="http://127.0.0.1:18101",
         headers=headers,
     )
+
+
+POLICY_FILE = REPO_ROOT / "ops" / "policy.yaml"
+
+
+def write_identities(directory: Path, names: list[str]) -> dict[str, str]:
+    """Make a key per identity and an identities file with their hashes. Returns name -> key."""
+    keys = {name: new_key() for name in names}
+    entries = [
+        {"name": name, "key_sha256": key_digest(key)} for name, key in keys.items()
+    ]
+    path = directory / "identities.json"
+    path.write_text(json.dumps({"identities": entries}))
+    path.chmod(0o600)
+    return keys
 
 
 def error_of(result: Any) -> dict[str, Any]:

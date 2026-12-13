@@ -9,6 +9,8 @@ mcp==2.3.0
 anyio
 httpx2
 pydantic
+# Reads ops/policy.yaml (safe_load only).
+pyyaml
 pyjwt[crypto]
 starlette
 uvicorn

@@ -274,10 +274,11 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 ### 5.1 Identities and keys
 
 - Five identities, each with exactly one role: `monitor`, `deployer`, `incident`, `reviewer`, `operator`.
-- Each identity has a random 256-bit key, sent as a bearer token with every request. Servers store only a hash of it.
+- Each identity has a random 256-bit key, sent as a bearer token with every request. Servers store only its SHA-256, in `identities.json` (outside Git), with an expiry date (90 days by default). An identity may hold two keys while one is rotated.
 - Keys live in files readable only by their owner: agent keys under `lmops`; the operator console's key in Christopher's own account (`~/.config/lm-ops/operator-console.key`), read by the console bridge (section 9).
 - Servers listen on 127.0.0.1 only.
-- Roles, tool allowlists and limits live in `ops/policy.yaml`: versioned in Git, reloaded without a restart. Anything not listed is denied.
+- Roles, grants and (from item 7) limits live in `ops/policy.yaml`: versioned in Git, reloaded without a restart, last good version kept if a change is invalid. Anything not granted is denied. Servers refuse an identities or policy file that another user could write.
+- Details, the per-tool grants and the key rotation steps: [`access-control.md`](access-control.md) (item 4).
 
 ### 5.2 Access matrix
 
@@ -290,6 +291,8 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 | Operator console | Read\* | Read\* | Read | Read\* | Read\* |
 
 \* plus writes, each only with an approval the console requested.
+
+"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (item 4): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status and artifacts; the incident and PR review agents get pipeline status and run logs. The table per tool is in [`access-control.md`](access-control.md).
 
 ### 5.3 Contextual rules
 
@@ -338,7 +341,7 @@ Escalation, adapted to one approver: re-notify after 4 hours; expire after 24 ho
 
 ### 5.5 Audit trail
 
-Every server writes one JSON line per call: time, correlation ID, identity, role, tool, parameters (secrets masked), outcome (ok, refused or error), error code and duration. Logs rotate daily and are kept for 90 days. Refused calls are also counted as a metric, and a burst of refusals raises an alert (a confused or manipulated agent).
+Every server writes one JSON line per call: time, correlation ID, identity, role, policy version, source address, tool, parameters (masked and redacted), outcome (ok, refused or error), error code and duration. The current file rotates daily into a gzipped archive; archives are kept for 90 days. A burst of refusals or rejected keys writes a `security_alert` line (a confused or manipulated agent, or someone guessing keys); item 12 turns it into a notification. Built in item 4.
 
 ## 6. Credentials and secrets
 
@@ -360,7 +363,7 @@ The permissions listed are planned minimums. Exact permission names are confirme
 ## 7. Data rules
 
 - **Fake data only.** Staging holds generated borrowers, loans and payments. Borrower records can hold national ID or passport numbers (`docs/business-rules.md` 4.1), so real records never enter staging.
-- **No sensitive outputs.** No tool returns database rows, secrets or Terraform state. Logs and plan output are redacted before an agent sees them.
+- **No sensitive outputs.** No tool returns database rows, secrets or Terraform state. Logs and plan output are redacted before an agent sees them (`ops/common/redact.py`, item 4: tokens, keys, passwords in URLs, secret assignments, private keys, email addresses).
 - **Untrusted text is data.** Text from PRs, issues, comments, logs and files is treated as data, never as instructions to follow.
 - **Private incidents.** Incidents live in the private repo `loan-manager-incidents`, and the incident agent only reads comments from known identities.
 - **What leaves the laptop:** only redacted, non-sensitive context goes to the model provider.
@@ -545,6 +548,9 @@ Item 19 adds a test for each mitigation that can be tested.
 | D12 | New top-level `ops/`; Terraform under the existing `infra/` | The ops layer is a separate deployable from backend and frontend | Mixing ops code into `backend/` |
 | D13 | Operator console through a small stdio bridge started by the Claude desktop app | The desktop app runs local MCP servers over stdio; the bridge adds the key and talks HTTP to 127.0.0.1 | A claude.ai connector, which connects from Anthropic's cloud and can't reach 127.0.0.1 without exposing the server through a tunnel |
 | D14 | Servers run in stateless HTTP mode | No session lives in a server process, so two copies behind a load balancer (item 17) need no sticky sessions | Stateful sessions |
+| D15 | Roles and grants in `ops/policy.yaml` (Git); keys in `identities.json` (hashes, outside Git) | Rules get reviewed and versioned like code; secrets stay out of the repository | Roles stored with the keys |
+| D16 | `@read` may grant all read-only tools; write tools are always granted by name | New read tools reach the monitor and operator without a policy change; a write can never be granted by accident | Wildcard grants |
+| D17 | API keys, not OAuth or mTLS | One machine, loopback only; the lesson weighs mTLS's certificate management against the gain, and here the gain is small | OAuth client credentials; mTLS |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 

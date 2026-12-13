@@ -87,6 +87,9 @@ class JobLogs(BaseModel):
     failed_steps: list[str]
     steps: list[LogStep]
     total_log_lines: int
+    redactions: int = Field(
+        0, description="Secrets or personal data replaced in this job's excerpts"
+    )
 
 
 class RunLogs(BaseModel):
