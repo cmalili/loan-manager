@@ -55,6 +55,13 @@ SCANNER_ANNOTATIONS = [
         "title": "rule money-float",  # CI's copy of the rules: the server ignores it
         "message": "Money stays Decimal",
     },
+    {  # GitHub adds one of these for every failed step: not a finding
+        "path": ".github",
+        "start_line": 18,
+        "annotation_level": "failure",
+        "title": "",
+        "message": "Process completed with exit code 1.",
+    },
 ]
 
 
@@ -112,6 +119,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             len([f for f in analysis.findings if f.rule == "money-float"]), 1
         )
+        self.assertNotIn(".github", [f.path for f in analysis.findings])
         self.assertEqual(
             (analysis.gate.status, analysis.recommendation), ("failed", "flag")
         )
