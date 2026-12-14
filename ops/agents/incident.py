@@ -31,7 +31,12 @@ from typing import Any
 
 from ops.agents.common import check_agent, model_client, printable
 from ops.agents.config import AgentSettings, load_agent_settings
-from ops.agents.mcp import McpSession, SessionError, correlation_id
+from ops.agents.mcp import (
+    VALID_CORRELATION_ID,
+    McpSession,
+    SessionError,
+    correlation_id,
+)
 from ops.agents.model import function_tool
 from ops.agents.runtime import Limits, run_tool_loop
 from ops.agents.spend import SpendLedger, usd
@@ -255,6 +260,7 @@ async def handle(
     ledger: SpendLedger | None = None,
     transport: Any = None,
     model_transport: Any = None,
+    cid: str | None = None,
 ) -> Report:
     key = read_key_file(settings.key_file)
     subject = (
@@ -262,7 +268,7 @@ async def handle(
         if run_id
         else re.sub(r"[^a-z0-9]+", "-", (branch or "").lower())[:40]
     )
-    cid = correlation_id(settings.identity, subject)
+    cid = cid or correlation_id(settings.identity, subject)
     report = Report(identity=settings.identity, correlation_id=cid, dry_run=dry_run)
     ledger = ledger or SpendLedger(settings.ledger_file, settings.weekly_cap_usd)
     async with McpSession(
@@ -270,6 +276,7 @@ async def handle(
         key,
         identity=settings.identity,
         correlation_id=cid,
+        read_timeout_s=settings.cicd_timeout_s,
         transport=transport,
     ) as cicd:
         if run_id is None:
@@ -423,6 +430,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-ai", action="store_true", help="rules only")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument(
+        "--correlation-id",
+        help="use this ID for the job (the dispatcher passes the event's)",
+    )
+    parser.add_argument(
         "--check", action="store_true", help="check settings and access, then exit"
     )
     parser.add_argument(
@@ -433,6 +444,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.check and args.run_id is None and args.branch is None:
         parser.error("give --run-id or --branch (or --check)")
+    if args.correlation_id and not VALID_CORRELATION_ID.match(args.correlation_id):
+        parser.error("--correlation-id: 8 to 64 letters, digits and . _ : -")
     logging.basicConfig(
         level=logging.WARNING, stream=sys.stderr, format="%(levelname)s %(message)s"
     )
@@ -447,6 +460,7 @@ def main(argv: list[str] | None = None) -> int:
                 branch=args.branch,
                 dry_run=args.dry_run,
                 use_ai=not args.no_ai,
+                cid=args.correlation_id,
             )
         )
     except (ConfigError, ValueError, OSError) as err:

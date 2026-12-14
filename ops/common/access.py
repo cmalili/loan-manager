@@ -10,6 +10,9 @@ prompts its role may use).
   and the tool never runs. A refused resource read or prompt gets a JSON-RPC
   error (code FORBIDDEN) carrying the same structured error.
 - The audit middleware, which wraps this one, records refusals as "refused".
+- Writes (tools the server doesn't mark read-only) that the policy allows go
+  through the write guard next (item 7): the freeze switch, then the hourly
+  budgets. A refused write never runs.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from mcp.shared.exceptions import MCPError
 
 from ops.common.auth import current_identity
 from ops.common.errors import ErrorCode, OpsError
+from ops.common.guard import WriteGuard
 from ops.common.policy import Decision, Facts, Policy
 from ops.common.server import error_result
 
@@ -56,12 +60,14 @@ class AccessMiddleware:
         read_only: Callable[[str], Awaitable[bool]],
         facts: Facts | None = None,
         identity: Callable[[], str | None] = current_identity,
+        guard: WriteGuard | None = None,
     ) -> None:
         self._server = server
         self._policy = policy
         self._read_only = read_only
         self._facts = facts
         self._identity = identity
+        self._guard = guard
 
     def _refusal(
         self, who: str | None, decision: Decision, action: str, policy: Policy
@@ -86,18 +92,23 @@ class AccessMiddleware:
 
         if method == "tools/call":
             name = str(params.get("name", ""))
+            read_only = await self._read_only(name)
             decision = await policy.decide(
                 who,
                 server,
                 "tools",
                 name,
-                read_only=await self._read_only(name),
+                read_only=read_only,
                 facts=self._facts,
             )
             if not decision.allowed:
                 return error_result(
                     self._refusal(who, decision, f"call {name}", policy)
                 )
+            if not read_only and self._guard is not None:
+                refusal = await self._guard.check(who, name)
+                if refusal is not None:
+                    return error_result(refusal)
             return await call_next(ctx)
 
         if method in ("resources/read", "prompts/get"):

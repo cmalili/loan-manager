@@ -25,9 +25,11 @@ import uvicorn
 from ops.common.audit import AuditLog, SecurityMonitor
 from ops.common.auth import Identity, KeyVerifier, expiring, load_identities
 from ops.common.github import AppInstallationAuth, GitHubAuth, StaticTokenAuth
+from ops.common.guard import WriteGuard
 from ops.common.policy import Policy
 from ops.common.reloading import ReloadingFile, check_trusted_file
 from ops.common.settings import ConfigError, ServerSettings, load_env
+from ops.common.store import Store, StoreSettings, status_line
 
 
 def describe_access(identities: Iterable[Identity], policy: Policy) -> list[str]:
@@ -69,7 +71,7 @@ def run_server(
     check: Callable[[Any], Awaitable[int]],
     build: Callable[..., Any],
 ) -> int:
-    """`build(settings, verifier=, audit=, policy=, monitor=, base_url=)` returns the MCP server."""
+    """`build(settings, verifier=, audit=, policy=, monitor=, guard=, base_url=)` returns the MCP server."""
     parser = argparse.ArgumentParser(
         prog=f"python -m ops.servers.{name}", description=description
     )
@@ -99,6 +101,7 @@ def run_server(
         logging.getLogger("httpx2").setLevel(logging.WARNING)
     for note in describe_access(identities.values(), policy):
         logging.warning(note)
+    store = Store(settings.store or StoreSettings(), application=f"lm-ops-{name}")
     if args.check:
         names = sorted({identity.name for identity in identities.values()})
         roles = ", ".join(
@@ -106,6 +109,7 @@ def run_server(
         )
         print(f"Settings: OK. Policy {policy.version}. Keys for: {roles}.")
         print(f"Listening address {settings.base_url}.")
+        print(asyncio.run(status_line(store)))
         return asyncio.run(check(settings))
 
     audit = AuditLog(
@@ -148,12 +152,17 @@ def run_server(
             "keys": len(identities),
         }
     )
+    if problem := store.setup_problem():
+        logging.warning(
+            "Ops store not usable (%s): every write will be refused", problem
+        )
     server = build(
         settings,
         verifier=KeyVerifier(identities_file.get, on_rejected=rejected),
         audit=audit,
         policy=policy_file.get,
         monitor=monitor,
+        guard=WriteGuard(store, name, policy_file.get),
         base_url=settings.base_url,
     )
     # Stateless: no session lives in this process, so any copy of the server can

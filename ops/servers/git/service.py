@@ -34,6 +34,8 @@ from ops.servers.git.models import (
     PullRequestDiff,
     PullRequestFiles,
     PullRequestInfo,
+    PullRequestList,
+    PullRequestListItem,
     ReviewNote,
     ReviewResult,
     ScannerGate,
@@ -42,6 +44,7 @@ from ops.servers.git.models import (
 )
 
 TTL = {
+    "pulls": 20,
     "pr": 15,
     "files": 3600,
     "content": 300,
@@ -213,6 +216,41 @@ class GitService:
         )
 
     # ---- read tools ------------------------------------------------------
+
+    async def list_pull_requests(self, *, state: str, limit: int) -> PullRequestList:
+        params = {
+            "state": state,
+            "sort": "updated",
+            "direction": "desc",
+            "per_page": limit,
+        }
+        data, fresh = await self._json(
+            f"pulls:{state}:{limit}", TTL["pulls"], f"/repos/{self.repo}/pulls", params
+        )
+        items = []
+        for pr in data[:limit]:
+            head_repo = (pr["head"].get("repo") or {}).get("full_name")
+            items.append(
+                PullRequestListItem(
+                    number=pr["number"],
+                    title=str(pr.get("title") or "")[:300],
+                    author=(pr.get("user") or {}).get("login"),
+                    draft=bool(pr.get("draft")),
+                    base=pr["base"]["ref"],
+                    head=pr["head"]["ref"],
+                    head_sha=pr["head"]["sha"],
+                    from_fork=head_repo != self.repo,
+                    labels=[label["name"] for label in pr.get("labels", [])],
+                    updated_at=pr.get("updated_at") or "",
+                    url=pr["html_url"],
+                )
+            )
+        return PullRequestList(
+            repo=self.repo,
+            state=state,
+            pull_requests=items,
+            freshness=self._fresh([fresh]),
+        )
 
     async def list_pr_files(self, *, pr: int) -> PullRequestFiles:
         data, pr_fresh = await self._pr(pr)

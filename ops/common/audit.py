@@ -224,8 +224,15 @@ def _source(request: Any) -> str | None:
     return getattr(client, "host", None)
 
 
+# Codes that mean "the server refused to run the tool": by policy, or while the
+# freeze switch is on (item 7).
+_REFUSALS = frozenset(
+    {errors.ErrorCode.PERMISSION_DENIED.value, errors.ErrorCode.FROZEN.value}
+)
+
+
 def _outcome(result: Any) -> tuple[str, str | None]:
-    """("ok", None), ("error", code) or ("refused", "PERMISSION_DENIED") for a tool result."""
+    """("ok", None), ("error", code) or ("refused", code) for a tool result."""
     if isinstance(result, dict):
         is_error, content = result.get("isError"), result.get("content")
     else:
@@ -241,9 +248,7 @@ def _outcome(result: Any) -> tuple[str, str | None]:
         code = json.loads(text)["error"]["code"]
     except (IndexError, KeyError, TypeError, AttributeError, ValueError):
         return "error", "UNKNOWN"
-    return (
-        "refused" if code == errors.ErrorCode.PERMISSION_DENIED.value else "error"
-    ), code
+    return ("refused" if code in _REFUSALS else "error"), code
 
 
 class AuditMiddleware:
@@ -305,6 +310,11 @@ class AuditMiddleware:
                     "duration_ms": round((time.monotonic() - started) * 1000, 1),
                 }
             )
-            if outcome == "refused" and self._monitor is not None:
+            # Only policy refusals suggest misuse; a freeze refuses everyone.
+            if (
+                outcome == "refused"
+                and code == errors.ErrorCode.PERMISSION_DENIED.value
+                and self._monitor is not None
+            ):
                 self._monitor.record("refused", who)
             errors.correlation_id.reset(token)

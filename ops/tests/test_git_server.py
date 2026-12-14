@@ -426,7 +426,8 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
             "incident-agent-staging",
             "operator-console",
         ):
-            self.assertEqual(seen[name], reads, name)
+            # @read also covers list_pull_requests, which the reviewer doesn't need.
+            self.assertEqual(seen[name], sorted(reads + ["list_pull_requests"]), name)
         self.assertEqual(seen["deployment-agent-staging"], [])
 
     async def test_no_tool_approves_merges_or_removes_the_flag(self) -> None:

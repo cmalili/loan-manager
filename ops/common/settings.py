@@ -14,7 +14,10 @@ import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ops.common.store import StoreSettings
 
 # The policy in this checkout, versioned with the code (override for tests).
 DEFAULT_POLICY_FILE = Path(__file__).resolve().parents[1] / "policy.yaml"
@@ -79,6 +82,8 @@ class ServerSettings:
     audit_dir: Path
     audit_retention_days: int
     log_level: str
+    # The ops store (item 7): the freeze switch and the write budgets.
+    store: StoreSettings | None = None
 
     @property
     def owner(self) -> str:
@@ -176,7 +181,11 @@ def server_settings(
 
     audit_dir = path("LM_OPS_AUDIT_DIR", "~/.local/state/lm-ops/audit")
     assert audit_dir is not None
+    from ops.common.store import store_settings  # imports this module
+
+    store = store_settings(env, problems)
     return {
+        "store": store,
         "host": host,
         "port": port,
         "repo": repo,

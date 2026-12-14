@@ -14,6 +14,11 @@ Role-Based Access Control".
   line records the policy version (a hash of the file).
 - Permission inheritance: a role includes the grants of the roles it inherits.
 Deny by default: anything not granted is refused.
+
+Limits (item 7, design section 8): each role's writes per hour, and one cap
+for all identities together. The servers count writes in the ops store
+(ops/common/guard.py). A role without a limit may not write at all, and limits
+are not inherited: each role states its own.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ READ_TAG = "@read"
 # The server that knows the fact provides it; until then the condition denies.
 CONDITIONS = frozenset({"freeze_off", "master_green", "incident_open"})
 
+MAX_WRITES_PER_HOUR = 1000
 _NAME = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
 _IDENTITY = re.compile(r"^[a-z][a-z0-9-]{2,63}$")
 
@@ -61,6 +67,8 @@ class Policy:
         self._roles: dict[str, dict[str, Any]] = {}
         self._identities: dict[str, str] = {}
         self._resolved: dict[str, dict[str, dict[str, list[Grant]]]] = {}
+        self._writes_per_hour: dict[str, int] = {}
+        self.all_writes_per_hour = 0
         self._load(data, source)
 
     @classmethod
@@ -83,6 +91,10 @@ class Policy:
 
         if not isinstance(data, dict) or data.get("version") != 1:
             fail("expected a mapping with `version: 1`")
+        unknown_top = set(data) - {"version", "identities", "roles", "limits"}
+        if unknown_top:
+            fail(f"unknown keys {sorted(unknown_top)}")
+        self.all_writes_per_hour = self._limit(data.get("limits"), "`limits`", fail)
         roles = data.get("roles")
         if not isinstance(roles, dict) or not roles:
             fail("`roles` must map role names to their grants")
@@ -91,9 +103,12 @@ class Policy:
                 fail(f"bad role name {role!r}")
             if not isinstance(body, dict):
                 fail(f"role {role}: expected a mapping")
-            unknown = set(body) - {"description", "inherits", "grants"}
+            unknown = set(body) - {"description", "inherits", "grants", "limits"}
             if unknown:
                 fail(f"role {role}: unknown keys {sorted(unknown)}")
+            self._writes_per_hour[role] = self._limit(
+                body.get("limits"), f"role {role}: `limits`", fail
+            )
             inherits = body.get("inherits", [])
             if not isinstance(inherits, list) or any(
                 parent not in roles for parent in inherits
@@ -114,6 +129,24 @@ class Policy:
             self._identities[identity] = role
         for role in self._roles:
             self._resolve(role, [], fail)
+
+    @staticmethod
+    def _limit(limits: Any, where: str, fail: Callable[[str], None]) -> int:
+        """`writes_per_hour` from a limits mapping; absent means no writes."""
+        if limits is None:
+            return 0
+        if not isinstance(limits, dict) or set(limits) - {"writes_per_hour"}:
+            fail(f"{where} must be a mapping with `writes_per_hour`")
+        value = limits.get("writes_per_hour", 0)
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or not 0 <= value <= MAX_WRITES_PER_HOUR
+        ):
+            fail(
+                f"{where}: writes_per_hour must be a whole number from 0 to {MAX_WRITES_PER_HOUR}"
+            )
+        return value
 
     @staticmethod
     def _parse_grants(
@@ -192,6 +225,11 @@ class Policy:
 
     def role_of(self, identity: str | None) -> str | None:
         return self._identities.get(identity or "")
+
+    def writes_per_hour(self, identity: str | None) -> int:
+        """The identity's hourly write budget (its role's); 0 means no writes."""
+        role = self.role_of(identity)
+        return self._writes_per_hour.get(role, 0) if role else 0
 
     def _matching(
         self, role: str, server: str, kind: str, name: str, read_only: bool

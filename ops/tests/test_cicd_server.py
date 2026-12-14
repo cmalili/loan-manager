@@ -45,6 +45,7 @@ class CicdServerTests(unittest.IsolatedAsyncioTestCase):
             "get_run_logs",
             "list_artifacts",
             "analyze_failure",
+            "list_workflow_runs",
         }
         writes = {
             "rerun_failed_jobs",

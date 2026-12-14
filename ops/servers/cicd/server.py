@@ -15,7 +15,7 @@ state and enforce the retry budget themselves, whatever the caller believes.
 """
 
 from collections.abc import Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server.auth.settings import AuthSettings
 from mcp_types import ToolAnnotations
@@ -28,6 +28,7 @@ from ops.common.access import AccessMiddleware
 from ops.common.audit import AuditLog, AuditMiddleware, SecurityMonitor
 from ops.common.auth import KeyVerifier, current_identity
 from ops.common.errors import invalid_input
+from ops.common.guard import WriteGuard
 from ops.common.inputs import (
     BranchName,
     CommitSha,
@@ -48,6 +49,7 @@ from ops.servers.cicd.models import (
     PipelineStatus,
     RunLogs,
     TriggeredRun,
+    WorkflowRuns,
 )
 from ops.servers.cicd.service import CicdService
 from ops.servers.cicd.triage import triage_prompt
@@ -75,6 +77,7 @@ def build_server(
     policy: Callable[[], Policy] | None = None,
     monitor: SecurityMonitor | None = None,
     identity: Callable[[], str | None] | None = None,
+    guard: WriteGuard | None = None,
     base_url: str = "http://127.0.0.1:18101",
 ) -> OpsMCPServer:
     """`policy` turns on access control (ops/policy.yaml); `identity` overrides how
@@ -95,8 +98,12 @@ def build_server(
         middleware.append(AuditMiddleware(audit, policy=policy, monitor=monitor, **who))
     if policy is not None:
         facts = {"master_green": service.master_green}
+        if guard is not None:
+            facts["freeze_off"] = guard.freeze_off
         middleware.append(
-            AccessMiddleware("cicd", policy, read_only=read_only, facts=facts, **who)
+            AccessMiddleware(
+                "cicd", policy, read_only=read_only, facts=facts, guard=guard, **who
+            )
         )
     server = OpsMCPServer(
         name="lm-ops-cicd",
@@ -139,6 +146,28 @@ def build_server(
             workflow=workflow,
             limit=limit,
             include_jobs=include_jobs,
+        )
+
+    @server.tool(
+        title="Recent runs",
+        annotations=ToolAnnotations(title="Recent runs", **_READ_ONLY),
+    )
+    async def list_workflow_runs(
+        status: Annotated[
+            Literal["completed", "in_progress", "queued", "failure", "success"] | None,
+            Field(description="Only runs in this state"),
+        ] = "completed",
+        branch: BranchName | None = None,
+        workflow: WorkflowFile | None = None,
+        limit: Annotated[int, Field(ge=1, le=50, description="Newest first")] = 20,
+    ) -> WorkflowRuns:
+        """Recent CI runs across all branches, newest first, without their jobs.
+
+        The event poller uses it to notice failed runs when webhooks don't
+        arrive. For one branch or PR with jobs and failed steps, use
+        get_pipeline_status."""
+        return await service.list_workflow_runs(
+            status=status, branch=branch, workflow=workflow, limit=limit
         )
 
     @server.tool(

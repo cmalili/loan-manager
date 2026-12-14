@@ -386,11 +386,11 @@ The permissions listed are planned minimums. Exact permission names are confirme
 | `incident_opened`, `incident_updated` | `monitoring` server | Incident agent |
 | `rollback_requested` | Incident agent | Deployment agent |
 | `approval_decided` | GitHub (approval workflow run) | The requesting agent |
-| Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | systemd timers | Monitoring and deployment agents |
+| Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min); systemd timers from item 17 | The poller; later the monitoring and deployment agents |
 
 - **One queue.** Events go into one queue in the ops store, a small Postgres database.
-- **Webhooks:** they arrive through a relay and are verified by signature. Polling the GitHub API is the fallback channel when the relay is down.
-- **Duplicates are dropped:** same type and key within 10 minutes.
+- **Webhooks:** they arrive through a relay (`gh webhook forward`, D25) and are verified by signature. Polling the GitHub API through the servers is the fallback channel when the relay is down. Only `ci.yml` runs and this repository's branches count; the review agent also takes forks' pull requests.
+- **Duplicates are dropped:** same key within 10 minutes. Keys name what the event is about (`pr:11:<head sha>`, `run:<id>:<attempt>`), so a webhook and the poller seeing the same commit make one event.
 - **Priority:** incidents first, then deploys, then reviews, then maintenance.
 - **IDs:** each event has an idempotency key and a correlation ID. The correlation ID travels through every agent step, server call and GitHub request.
 - **Failed handling:** retried at most twice, then parked for Christopher.
@@ -398,7 +398,7 @@ The permissions listed are planned minimums. Exact permission names are confirme
 - **Agents publish only their own event types.** The incident agent may publish `rollback_requested`; no agent can publish GitHub or Prometheus events.
 - **Locks** (such as the deploy lock), budgets and rate-limit counters live in the ops store, not in server memory, so two copies of a server share them.
 
-Starting budgets (tuned in item 7):
+Budgets, set in item 7 as `limits` in `ops/policy.yaml` and counted by the servers in the ops store (a role without a limit may not write):
 
 | Identity | Writes per hour |
 |---|---|
@@ -408,7 +408,7 @@ Starting budgets (tuned in item 7):
 | PR review agent | 20 (reviews, comments, flags) |
 | All agents together | 50 |
 
-There's also a cap on model spending (item 5): $3 over any 7 days for all agents together, and $0.50 per job; each call's worst case is reserved before it is made. The freeze switch, one command, stops every agent's writes at once.
+There's also a cap on model spending (item 5): $3 over any 7 days for all agents together, and $0.50 per job; each call's worst case is reserved before it is made. The freeze switch, one command (`python -m ops.events freeze on`), stops every agent's writes at once: every server refuses every write tool with `FROZEN` before the budgets are even checked, and the dispatcher holds agent events until it's off. Guide: [`events.md`](events.md).
 
 Deploy with approval:
 
@@ -565,6 +565,10 @@ Item 19 adds a test for each mitigation that can be tested.
 | D22 | The project rules are a deterministic scanner in the merge gate, and the `git` server runs its own copy | Same input, same result, so they can block; a pull request can't change the rules used to review it | Rules checked only by the agent's model |
 | D23 | `ai-flagged` blocks merging through a required check (`No ai-flagged label`) | The agent can make the gate stricter, and only a person clears it | A label with no effect; a `REQUEST_CHANGES` review (an agent's vote) |
 | D24 | Scanners: gitleaks (built by `go install`, checked against Go's checksum database), bandit, pip-audit, npm audit; a hash-locked backend | Standard, free, deterministic; every tool and package pinned | Hosted code scanning only (no annotations for the agent); downloading binaries without a checksum |
+| D25 | The webhook relay is `gh webhook forward`, run by Christopher; polling every 2 minutes is the fallback | GitHub's own tool forwards the exact bytes (signatures hold), needs no third party and no inbound port, and the admin token stays in Christopher's account | smee.io (re-encodes the JSON, so signatures can break, and a third party sees every delivery); a public tunnel (inbound exposure); polling only (minutes of delay) |
+| D26 | The ops store is PostgreSQL in a container under `lmops`; each operation opens one short connection (psycopg) | One shared truth for every process and, later, every server copy; nothing to reconnect after a restart; traffic is a few writes a minute | SQLite (one machine only, and item 17 runs two server copies); a pooled connection per process (more state for no gain at this volume) |
+| D27 | The freeze switch and the write budgets are checked by every server, in the access middleware, before any write; fail closed | Can't be forgotten in a grant; agents can't skip them; a store outage stops writes, not reads | `when: [freeze_off]` on each write grant (easy to miss in a new grant); budgets counted by the agents (they could be wrong or lie) |
+| D28 | The dispatcher holds no keys and starts each handler as its own process with numbers only from the event; the poller is an MCP client with a read-only identity | An event can't make the dispatcher act as an agent or run anything but a known handler; the poller needs no GitHub credential | One process running every agent (one compromise reaches every key); the poller calling GitHub with a server's App key |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -617,7 +621,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 
 ## 15. Open questions
 
-- Which webhook relay to use (item 7), how to export CI metrics (item 11), and which load balancer to use (item 17).
+- How to export CI metrics (item 11), and which load balancer to use (item 17). (The webhook relay was settled in item 7: D25.)
 
 ## Glossary
 

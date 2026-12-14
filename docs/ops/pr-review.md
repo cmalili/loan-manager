@@ -74,10 +74,10 @@ The model's budget is shared with the incident agent: $3 over any 7 days, $0.50 
 
 **1. Merge the pull request**, then update `lmops`'s clone: `sudo machinectl shell lmops@`, then `cd ~/loan-manager && git pull --ff-only`. Restart the `cicd` server (it shares code that changed).
 
-**2. Branch protection (Christopher, in the browser; a governance change).** Repository **Settings** > **Rules** > **Rulesets** > **New ruleset** > **New branch ruleset**:
+**2. Branch protection (Christopher, in the browser; a governance change).** Open <https://github.com/cmalili/loan-manager/settings/rules> (repository **Settings**, then **Rulesets** in the sidebar under **Code, planning, and automation**) > **New ruleset** > **New branch ruleset**:
 
 - Name: `master gate`; Enforcement: **Active**; leave the bypass list empty.
-- Target branches: **Add target** > **Include default branch**.
+- Target branches: **Add target** > **Include default branch**. Don't skip this: a ruleset without a target applies to no branch, and pull requests stay mergeable.
 - Turn on **Restrict deletions**, **Block force pushes** and **Require status checks to pass**. Under the last, **Add checks**: `Security scanners` and `No ai-flagged label`; add the CI jobs too if you want every check required (`Backend lint and unit tests`, `Backend integration tests (PostgreSQL)`, `Frontend checks and build`, `Ops servers lint and tests`).
 - **Create**.
 

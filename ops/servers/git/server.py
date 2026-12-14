@@ -10,7 +10,7 @@ Lesson: Building Intelligent PR Review Agents.
 """
 
 from collections.abc import Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server.auth.settings import AuthSettings
 from mcp_types import ToolAnnotations
@@ -22,6 +22,7 @@ from ops import VERSION
 from ops.common.access import AccessMiddleware
 from ops.common.audit import AuditLog, AuditMiddleware, SecurityMonitor
 from ops.common.auth import KeyVerifier, current_identity
+from ops.common.guard import WriteGuard
 from ops.common.inputs import BranchName, GitRef, HeadSha, PrNumber, Reason, RepoPath
 from ops.common.policy import Policy
 from ops.common.server import OpsMCPServer, resource_errors
@@ -32,6 +33,7 @@ from ops.servers.git.models import (
     FlagResult,
     PullRequestDiff,
     PullRequestFiles,
+    PullRequestList,
     ReviewNote,
     ReviewResult,
     SecurityAnalysis,
@@ -119,6 +121,7 @@ def build_server(
     policy: Callable[[], Policy] | None = None,
     monitor: SecurityMonitor | None = None,
     identity: Callable[[], str | None] | None = None,
+    guard: WriteGuard | None = None,
     base_url: str = "http://127.0.0.1:18102",
 ) -> OpsMCPServer:
     read_only_tools: dict[str, bool] = {}
@@ -136,7 +139,12 @@ def build_server(
     if audit is not None:  # outermost, so it also records refusals
         middleware.append(AuditMiddleware(audit, policy=policy, monitor=monitor, **who))
     if policy is not None:
-        middleware.append(AccessMiddleware("git", policy, read_only=read_only, **who))
+        facts = {"freeze_off": guard.freeze_off} if guard is not None else None
+        middleware.append(
+            AccessMiddleware(
+                "git", policy, read_only=read_only, facts=facts, guard=guard, **who
+            )
+        )
     server = OpsMCPServer(
         name="lm-ops-git",
         title="Loan Manager pull request review",
@@ -148,6 +156,24 @@ def build_server(
         else None,
         middleware=middleware or None,
     )
+
+    @server.tool(
+        title="Pull requests",
+        annotations=ToolAnnotations(title="Pull requests", **_READ_ONLY),
+    )
+    async def list_pull_requests(
+        state: Annotated[
+            Literal["open", "closed", "all"], Field(description="Which pull requests")
+        ] = "open",
+        limit: Annotated[
+            int, Field(ge=1, le=50, description="How many, most recently updated first")
+        ] = 30,
+    ) -> PullRequestList:
+        """Pull requests with their head commit, draft state, labels and last update.
+
+        The event poller uses it to notice new commits when webhooks don't
+        arrive. Titles are untrusted text."""
+        return await service.list_pull_requests(state=state, limit=limit)
 
     @server.tool(
         title="Files in a PR",

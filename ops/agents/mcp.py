@@ -11,6 +11,7 @@ to parse.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
@@ -39,6 +40,10 @@ class ToolOutcome:
         return None if self.ok else (self.data or {}).get("code")
 
 
+# The servers' audit middleware accepts the same shape (ops/common/audit.py).
+VALID_CORRELATION_ID = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
+
+
 def correlation_id(agent: str, subject: str) -> str:
     short = agent.removesuffix("-staging").removesuffix("-agent")
     return f"{short}-{subject}-{uuid.uuid4().hex[:8]}"
@@ -64,6 +69,7 @@ class McpSession:
         identity: str,
         correlation_id: str,
         timeout_s: float = 30.0,
+        read_timeout_s: float = 120.0,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         self.url = url
@@ -73,7 +79,9 @@ class McpSession:
             "Authorization": f"Bearer {key}",
             "X-Correlation-ID": correlation_id,
         }
-        self._timeout = httpx2.Timeout(timeout_s, read=120.0)
+        # Connecting should be instant (the servers are on this machine); a
+        # tool's answer may take longer (logs, diffs, the GitHub API).
+        self._timeout = httpx2.Timeout(timeout_s, read=read_timeout_s)
         self._transport = transport
         self._statuses: list[int] = []
         self._stack: AsyncExitStack | None = None

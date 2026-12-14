@@ -88,6 +88,7 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
                 "get_pipeline_status",
                 "get_run_logs",
                 "list_artifacts",
+                "list_workflow_runs",
             ],
         )
         self.assertEqual(

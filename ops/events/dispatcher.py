@@ -1,0 +1,314 @@
+"""The dispatcher: takes events from the queue and starts the agent for each.
+
+Design section 8, and the lesson MCP Client Configuration and Connection
+Management: every agent is an MCP client with its own configuration (an env
+file with its identity, key file, server endpoints and timeouts). The
+dispatcher only knows which configuration to start each agent with:
+
+- It runs one handler at a time, highest priority first, as a separate
+  process: `python -m ops.agents.review --env-file ... --pr 11
+  --correlation-id ev-pr-updated-...`. The event's facts become checked
+  command-line arguments (numbers only); nothing from GitHub reaches a shell.
+- It never reads an agent's key or environment file. The handler's
+  environment drops every LM_OPS_* variable, so the env file decides.
+- Exit 0 means handled. Anything else is retried after 1 and 5 minutes, then
+  parked for Christopher.
+- While the freeze switch is on, it starts only read-only handlers (the
+  poller): agent events wait in the queue, and the servers would refuse their
+  writes anyway. A handler that fails because of a freeze is put back without
+  counting the attempt.
+- Timers: it queues a `poll_github` event every LM_OPS_EVENTS_POLL_EVERY_S
+  seconds (one per time slot, so two dispatchers don't double it), and tidies
+  the store once an hour. systemd timers take this over in item 17.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import signal
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import ops
+from ops.common.audit import AuditLog
+from ops.common.store import Store, StoreError
+from ops.events.config import HANDLER_SETTINGS, EventsSettings
+from ops.events.model import TIMER, TYPES, NewEvent
+from ops.events.queue import Event, claim, enqueue, fail, finish, recover, release
+
+logger = logging.getLogger(__name__)
+
+REPO_ROOT = Path(ops.__file__).resolve().parent.parent
+IDLE_S = 2.0
+HOUSEKEEPING_S = 3600
+OUTPUT_CHARS = 20_000
+
+
+@dataclass(frozen=True)
+class Handler:
+    module: str
+    args: Callable[[dict[str, Any]], list[str]]
+    writes: bool  # can it change anything? (decides what runs during a freeze)
+    retry: bool = True  # a failed poll isn't retried: the next one covers it
+
+
+def _number(payload: dict[str, Any], name: str) -> str:
+    value = payload.get(name)
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise ValueError(f"event payload has no valid {name}")
+    return str(value)
+
+
+HANDLERS: dict[str, Handler] = {
+    "review-agent": Handler(
+        "ops.agents.review", lambda p: ["--pr", _number(p, "pr")], writes=True
+    ),
+    "incident-agent": Handler(
+        "ops.agents.incident", lambda p: ["--run-id", _number(p, "run_id")], writes=True
+    ),
+    "poller": Handler("ops.events.poller", lambda p: [], writes=False, retry=False),
+}
+# Handlers that may run while the freeze switch is on.
+READ_ONLY_TYPES = sorted(
+    name for name, t in TYPES.items() if t.handler and not HANDLERS[t.handler].writes
+)
+
+
+def summarize(stdout: str, stderr: str, code: int) -> str:
+    """A short outcome from the handler's --json report (or its last lines)."""
+    try:
+        report = json.loads(stdout)
+    except ValueError:
+        report = None
+    if isinstance(report, dict):
+        if "summary" in report:
+            return str(report["summary"])
+        parts = [str(report.get("decision") or "no decision")]
+        for action in report.get("actions") or []:
+            parts.append(
+                f"{action.get('tool')} {'ok' if action.get('ok') else 'failed'}"
+            )
+        if report.get("error"):
+            parts.append(f"error: {report['error']}")
+        return "; ".join(parts)
+    lines = [line for line in (stderr or stdout).splitlines() if line.strip()]
+    return (lines[-1] if lines else f"exit code {code}")[:300]
+
+
+def handler_env() -> dict[str, str]:
+    """The dispatcher's environment minus LM_OPS_*: each env file decides."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("LM_OPS_")}
+
+
+class Dispatcher:
+    def __init__(
+        self,
+        settings: EventsSettings,
+        store: Store,
+        audit: AuditLog,
+        *,
+        python: str = sys.executable,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.settings = settings
+        self.store = store
+        self.audit = audit
+        self.python = python
+        self.clock = clock
+        self.stopping = asyncio.Event()
+        self._last_slot: int | None = None
+        self._last_housekeeping = 0.0
+        self._current: asyncio.subprocess.Process | None = None
+
+    # ---- timers --------------------------------------------------------------
+
+    async def timers(self) -> None:
+        if self.settings.handler_envs.get("poller") is None:
+            return  # no poller configured: no poll events to skip every 2 minutes
+        slot = int(self.clock() // self.settings.poll_every_s)
+        if slot != self._last_slot:
+            self._last_slot = slot
+            await enqueue(
+                self.store, NewEvent("poll_github", f"timer:poll_github:{slot}", TIMER)
+            )
+        if self.clock() - self._last_housekeeping >= HOUSEKEEPING_S:
+            self._last_housekeeping = self.clock()
+            removed = await self.store.housekeeping()
+            if any(removed.values()):
+                self.audit.write({"event": "housekeeping", **removed})
+
+    # ---- one event -------------------------------------------------------------
+
+    def command(self, event: Event) -> list[str] | str:
+        """The handler's command line, or why the event is skipped."""
+        kind = TYPES[event.type]
+        if kind.handler is None:
+            return f"nothing handles {event.type} yet ({kind.later})"
+        env_file = self.settings.handler_envs.get(kind.handler)
+        if env_file is None:
+            return f"handler {kind.handler} is off ({HANDLER_SETTINGS[kind.handler]} not set)"
+        handler = HANDLERS[kind.handler]
+        try:
+            args = handler.args(event.payload)
+        except ValueError as err:
+            return str(err)
+        return [
+            self.python,
+            "-m",
+            handler.module,
+            "--env-file",
+            str(env_file),
+            *args,
+            "--correlation-id",
+            event.correlation_id,
+            "--json",
+        ]
+
+    async def run_handler(self, argv: list[str]) -> tuple[int, str, str]:
+        process = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=REPO_ROOT,
+            env=handler_env(),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            # Its own session: Ctrl+C in the dispatcher's terminal doesn't hit
+            # it; stop() sends it SIGTERM and puts the event back.
+            start_new_session=True,
+        )
+        self._current = process
+        try:
+            out, err = await asyncio.wait_for(
+                process.communicate(), timeout=self.settings.handler_timeout_s
+            )
+        except asyncio.TimeoutError:
+            process.kill()
+            out, err = await process.communicate()
+            return -1, out.decode(errors="replace"), "timed out"
+        finally:
+            self._current = None
+        return (
+            process.returncode or 0,
+            out.decode(errors="replace")[-OUTPUT_CHARS:],
+            err.decode(errors="replace")[-OUTPUT_CHARS:],
+        )
+
+    async def handle(self, event: Event) -> str:
+        """Run the event's handler; returns the event's new status."""
+        label = f"#{event.id} {event.type} {event.key}"
+        argv = self.command(event)
+        if isinstance(argv, str):
+            await finish(self.store, event.id, "skipped", argv)
+            self._log("skipped", event, argv)
+            return "skipped"
+        handler = HANDLERS[TYPES[event.type].handler or ""]
+        logger.info("%s -> %s (attempt %s)", label, event.handler, event.attempts)
+        self.audit.write(
+            {
+                "event": "handler_started",
+                "event_id": event.id,
+                "type": event.type,
+                "handler": event.handler,
+                "attempt": event.attempts,
+                "correlation_id": event.correlation_id,
+            }
+        )
+        started = time.monotonic()
+        code, out, err = await self.run_handler(argv)
+        outcome = summarize(out, err, code)
+        took = round(time.monotonic() - started, 1)
+        if code == 0:
+            await finish(self.store, event.id, "done", outcome)
+            status = "done"
+        elif self.stopping.is_set():
+            await release(self.store, event.id, "dispatcher stopped; will run again")
+            status = "queued"
+        elif handler.writes and await self._frozen():
+            await release(self.store, event.id, f"frozen while running: {outcome}")
+            status = "queued"
+        elif not handler.retry:
+            await finish(self.store, event.id, "done", f"failed: {outcome}")
+            status = "done"
+        else:
+            status = await fail(self.store, event.id, outcome)
+        self._log(status, event, outcome, took=took, code=code)
+        return status
+
+    def _log(self, status: str, event: Event, outcome: str, **extra: Any) -> None:
+        level = logging.WARNING if status in ("parked",) else logging.INFO
+        logger.log(
+            level,
+            "#%s %s %s -> %s: %s (%s)",
+            event.id,
+            event.type,
+            event.key,
+            event.handler or "no handler",
+            status,
+            outcome,
+        )
+        self.audit.write(
+            {
+                "event": "event_" + status,
+                "event_id": event.id,
+                "type": event.type,
+                "key": event.key,
+                "handler": event.handler,
+                "attempt": event.attempts,
+                "outcome": outcome,
+                "correlation_id": event.correlation_id,
+                **extra,
+            }
+        )
+
+    async def _frozen(self) -> bool:
+        try:
+            return (await self.store.freeze_state()).frozen
+        except StoreError:
+            return True  # can't tell: behave as frozen
+
+    # ---- the loop ---------------------------------------------------------------
+
+    async def step(self) -> bool:
+        """Handle at most one event; False when there was nothing to do."""
+        await self.timers()
+        frozen = await self._frozen()
+        event = await claim(self.store, types=READ_ONLY_TYPES if frozen else None)
+        if event is None:
+            return False
+        await self.handle(event)
+        return True
+
+    async def run(self) -> None:
+        recovered = await recover(self.store)
+        if recovered:
+            logger.warning(
+                "Picked up %d event(s) a stopped dispatcher left running",
+                len(recovered),
+            )
+        self.audit.write({"event": "dispatcher_started", "recovered": recovered})
+        while not self.stopping.is_set():
+            try:
+                busy = await self.step()
+            except StoreError as err:
+                logger.error("Ops store: %s; trying again in 10 s", err)
+                busy = False
+                await asyncio.sleep(8)
+            if not busy:
+                try:
+                    await asyncio.wait_for(self.stopping.wait(), timeout=IDLE_S)
+                except asyncio.TimeoutError:
+                    pass
+        self.audit.write({"event": "dispatcher_stopped"})
+
+    def stop(self) -> None:
+        """Stop after the current handler (which gets SIGTERM, then is put back)."""
+        self.stopping.set()
+        if self._current is not None and self._current.returncode is None:
+            self._current.send_signal(signal.SIGTERM)

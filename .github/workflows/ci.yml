@@ -178,6 +178,27 @@ jobs:
     name: Ops servers lint and tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The ops store tests (queue, freeze switch, write budgets) need a real
+    # PostgreSQL, like the one under lmops (docs/ops/events.md).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: lmops_ops_test
+          POSTGRES_USER: lmops_ops
+          POSTGRES_PASSWORD: lmops_ops_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lmops_ops -d lmops_ops_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      LM_OPS_TEST_STORE_DB: lmops_ops_test
+      LM_OPS_TEST_STORE_PORT: "5432"
+      LM_OPS_TEST_STORE_USER: lmops_ops
+      LM_OPS_TEST_STORE_PASSWORD: lmops_ops_ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
