@@ -5,11 +5,12 @@ The ops layer of Loan Manager: MCP servers, agents and tools that operate CI and
 | Path | What |
 |---|---|
 | `policy.yaml` | Who may do what: roles and grants ([access control](../docs/ops/access-control.md)) |
-| `common/` | Shared code: structured errors, cache, identity keys, settings files, policy, access checks, audit log, redaction, GitHub client, server base |
+| `common/` | Shared code: structured errors, cache, identity keys, settings files, policy, access checks, audit log, redaction, GitHub client, server base; the ops store (`store.py`) and the write guard (`guard.py`: freeze switch and hourly budgets) |
 | `servers/cicd/` | The `cicd` MCP server ([guide](../docs/ops/cicd-server.md)); failure rules in `failures.py` ([incident agent](../docs/ops/incident-agent.md)) |
 | `servers/git/` | The `git` MCP server: pull request review tools ([guide](../docs/ops/pr-review.md)) |
 | `scanners/` | The merge gate's scanners and the project rules, run by CI and the `git` server |
 | `agents/` | The agent runtime (settings, MCP sessions, model calls, spending cap), `incident-agent-staging` ([guide](../docs/ops/incident-agent.md)) and `pr-review-agent` ([guide](../docs/ops/pr-review.md)) |
+| `events/` | The event system: queue, webhook receiver, poller, dispatcher, freeze command ([guide](../docs/ops/events.md)) |
 | `console/bridge.py` | Connects the Claude desktop app (the operator console) to a server |
 | `console/call.py` | Calls a server as any identity, from the command line (testing access rules) |
 | `tests/` | Unit and protocol tests; fixtures recorded from real CI runs |
@@ -29,6 +30,15 @@ ops/.venv/bin/ruff check ops && ops/.venv/bin/ruff format --check ops
 ```
 
 Tests make no network calls: GitHub, GHCR and the model API are replaced by recorded or scripted responses, and servers run in process.
+
+The ops store tests (queue, freeze switch, budgets) need a PostgreSQL database they may wipe. Without one they are skipped. With one:
+
+```bash
+LM_OPS_TEST_STORE_DB=lmops_ops_test LM_OPS_TEST_STORE_PORT=15432 LM_OPS_TEST_STORE_PASSWORD=... \
+  ops/.venv/bin/python -m unittest discover -s ops/tests -t .
+```
+
+CI's `ops` job runs them against a PostgreSQL service.
 
 ## Dependencies
 
