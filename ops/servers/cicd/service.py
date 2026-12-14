@@ -44,6 +44,7 @@ from ops.servers.cicd.models import (
     RunSummary,
     Target,
     TriggeredRun,
+    WorkflowRuns,
 )
 from ops.servers.cicd.registry import RegistryClient
 
@@ -118,6 +119,12 @@ def extract_section(markdown: str, heading: str) -> str | None:
                     break
             return "\n".join(lines[index:end]).strip() + "\n"
     return None
+
+
+def _from_fork(run: dict[str, Any], repo: str) -> bool | None:
+    """Whether the run's commit came from another repository; None if unknown."""
+    head = (run.get("head_repository") or {}).get("full_name")
+    return None if head is None else head != repo
 
 
 class CicdService:
@@ -277,6 +284,9 @@ class CicdService:
             duration_s=duration,
             url=run["html_url"],
             jobs=[self._job_summary(job) for job in jobs] if jobs is not None else None,
+            workflow_file=run.get("path"),
+            updated_at=run.get("updated_at"),
+            from_fork=_from_fork(run, self.repo),
         )
 
     def _describe_target(self, target: Target) -> str:
@@ -393,6 +403,26 @@ class CicdService:
             runs=summaries,
             hints=self._hints(summaries),
             freshness=self._fresh(freshness),
+        )
+
+    async def list_workflow_runs(
+        self,
+        *,
+        status: str | None,
+        branch: str | None,
+        workflow: str | None,
+        limit: int,
+    ) -> WorkflowRuns:
+        params: dict[str, Any] = {"per_page": limit}
+        if status:
+            params["status"] = status
+        if branch:
+            params["branch"] = branch
+        runs, fresh = await self._runs(params, workflow)
+        return WorkflowRuns(
+            repo=self.repo,
+            runs=[self._run_summary(run) for run in runs[:limit]],
+            freshness=self._fresh([fresh]),
         )
 
     async def run_logs(

@@ -30,6 +30,29 @@ class PullRequestInfo(BaseModel):
     )
 
 
+class PullRequestListItem(BaseModel):
+    number: int
+    title: str = Field(description="Untrusted text written by the PR's author")
+    author: str | None
+    draft: bool
+    base: str
+    head: str = Field(description="Head branch name")
+    head_sha: str
+    from_fork: bool = Field(description="The head branch lives in another repository")
+    labels: list[str]
+    updated_at: str
+    url: str
+
+
+class PullRequestList(BaseModel):
+    repo: str
+    state: str
+    pull_requests: list[PullRequestListItem] = Field(
+        description="Most recently updated first"
+    )
+    freshness: FreshnessInfo
+
+
 class ChangedFile(BaseModel):
     path: str
     status: str

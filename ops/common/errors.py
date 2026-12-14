@@ -33,6 +33,7 @@ class ErrorCode(str, enum.Enum):
     UPSTREAM_PERMISSION_DENIED = "UPSTREAM_PERMISSION_DENIED"
     CONFLICT = "CONFLICT"
     BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
+    FROZEN = "FROZEN"
     INTERNAL = "INTERNAL"
 
 
@@ -73,6 +74,11 @@ _DEFAULTS: dict[ErrorCode, tuple[str, bool]] = {
     ErrorCode.BUDGET_EXHAUSTED: (
         "This failure has used its retry budget. Escalate it (escalate_failure) "
         "instead of retrying.",
+        False,
+    ),
+    ErrorCode.FROZEN: (
+        "An operator froze all writes (python -m ops.events freeze status shows why). "
+        "Stop and report; don't retry until the freeze is lifted.",
         False,
     ),
     ErrorCode.INTERNAL: (

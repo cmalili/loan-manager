@@ -1,0 +1,356 @@
+"""The ops store: a small PostgreSQL database shared by every ops process.
+
+Design section 8. The event queue, the write counters behind the hourly
+budgets, and the freeze switch live here, not in one process's memory, so the
+servers, the webhook receiver and the dispatcher (and, from item 17, two
+copies of a server) all see the same state.
+
+It runs as a container under `lmops` (docs/ops/events.md) and listens on
+127.0.0.1 only. Every process reaches it with the same settings:
+
+  LM_OPS_STORE_HOST           default 127.0.0.1
+  LM_OPS_STORE_PORT           default 15432
+  LM_OPS_STORE_DB             default lmops_ops
+  LM_OPS_STORE_USER           default lmops_ops
+  LM_OPS_STORE_PASSWORD_FILE  default ~/.config/lm-ops/ops-store.password (mode 600)
+
+Each operation opens its own short connection: traffic is a few writes a
+minute, and nothing has to notice a dropped connection or a restarted
+database. A process that can't reach the store keeps reading but refuses
+writes (fail closed, ops/common/guard.py).
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+
+from ops.common.settings import private_file_problem
+
+DEFAULT_PASSWORD_FILE = "~/.config/lm-ops/ops-store.password"
+SCHEMA_LOCK = 7_000_001  # advisory lock id: one schema change at a time
+CONNECT_TIMEOUT_S = 3
+
+# Schema changes, applied in order by `Store.init()` (python -m ops.events init).
+# Never edit a shipped step: add a new one.
+SCHEMA: list[tuple[int, str]] = [
+    (
+        1,
+        """
+        CREATE TABLE events (
+            id             bigserial PRIMARY KEY,
+            type           text        NOT NULL,
+            key            text        NOT NULL,
+            priority       smallint    NOT NULL,
+            source         text        NOT NULL,
+            payload        jsonb       NOT NULL DEFAULT '{}'::jsonb,
+            correlation_id text        NOT NULL,
+            status         text        NOT NULL DEFAULT 'queued'
+                CHECK (status IN ('queued', 'running', 'done', 'skipped', 'parked')),
+            attempts       smallint    NOT NULL DEFAULT 0,
+            duplicates     integer     NOT NULL DEFAULT 0,
+            received_at    timestamptz NOT NULL DEFAULT now(),
+            available_at   timestamptz NOT NULL DEFAULT now(),
+            started_at     timestamptz,
+            finished_at    timestamptz,
+            handler        text,
+            outcome        text
+        );
+        CREATE INDEX events_ready ON events (priority, received_at) WHERE status = 'queued';
+        CREATE INDEX events_key ON events (key, received_at DESC);
+        CREATE INDEX events_received ON events (received_at DESC);
+
+        CREATE TABLE writes (
+            id             bigserial PRIMARY KEY,
+            at             timestamptz NOT NULL DEFAULT now(),
+            identity       text        NOT NULL,
+            server         text        NOT NULL,
+            tool           text        NOT NULL,
+            correlation_id text
+        );
+        CREATE INDEX writes_at ON writes (at DESC);
+
+        CREATE TABLE freeze_switch (
+            id         smallint    PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+            frozen     boolean     NOT NULL,
+            reason     text        NOT NULL DEFAULT '',
+            changed_by text        NOT NULL DEFAULT '',
+            changed_at timestamptz NOT NULL DEFAULT now()
+        );
+        INSERT INTO freeze_switch (id, frozen, reason, changed_by) VALUES (1, false, 'initial', 'init');
+        CREATE TABLE freeze_log (
+            id         bigserial   PRIMARY KEY,
+            frozen     boolean     NOT NULL,
+            reason     text        NOT NULL,
+            changed_by text        NOT NULL,
+            changed_at timestamptz NOT NULL DEFAULT now()
+        );
+
+        CREATE TABLE cursors (
+            name       text        PRIMARY KEY,
+            value      jsonb       NOT NULL,
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+        """,
+    ),
+]
+LATEST = SCHEMA[-1][0]
+
+
+class StoreError(Exception):
+    """The store couldn't be reached or used."""
+
+
+@dataclass(frozen=True)
+class StoreSettings:
+    host: str = "127.0.0.1"
+    port: int = 15432
+    dbname: str = "lmops_ops"
+    user: str = "lmops_ops"
+    password_file: Path = Path(DEFAULT_PASSWORD_FILE).expanduser()
+
+    def describe(self) -> str:
+        return f"{self.user}@{self.host}:{self.port}/{self.dbname}"
+
+
+def store_settings(env: Mapping[str, str], problems: list[str]) -> StoreSettings:
+    """The store's settings; problems (bad values) are added to `problems`.
+
+    A missing password file is not a problem here: the process still starts,
+    reads still work, and every write is refused until the store is set up.
+    """
+    host = env.get("LM_OPS_STORE_HOST", "127.0.0.1")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        problems.append("LM_OPS_STORE_HOST: the ops store listens on this machine only")
+    try:
+        port = int(env.get("LM_OPS_STORE_PORT", "15432"))
+        if not 1024 <= port <= 65535:
+            raise ValueError
+    except ValueError:
+        problems.append("LM_OPS_STORE_PORT must be a number from 1024 to 65535")
+        port = 15432
+    return StoreSettings(
+        host=host,
+        port=port,
+        dbname=env.get("LM_OPS_STORE_DB", "lmops_ops"),
+        user=env.get("LM_OPS_STORE_USER", "lmops_ops"),
+        password_file=Path(
+            env.get("LM_OPS_STORE_PASSWORD_FILE", DEFAULT_PASSWORD_FILE)
+        ).expanduser(),
+    )
+
+
+@dataclass(frozen=True)
+class FreezeState:
+    frozen: bool
+    reason: str
+    changed_by: str
+    changed_at: datetime
+
+
+class Store:
+    def __init__(self, settings: StoreSettings, *, application: str = "lm-ops") -> None:
+        self.settings = settings
+        self.application = application
+
+    def setup_problem(self) -> str | None:
+        """Why the store can't be used at all (no password file), or None."""
+        if not self.settings.password_file.exists():
+            return (
+                f"no password file at {self.settings.password_file}: the ops store "
+                "isn't set up (docs/ops/events.md)"
+            )
+        return private_file_problem(
+            self.settings.password_file, "LM_OPS_STORE_PASSWORD_FILE"
+        )
+
+    def _password(self) -> str:
+        problem = self.setup_problem()
+        if problem:
+            raise StoreError(problem)
+        return self.settings.password_file.read_text(encoding="utf-8").strip()
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[psycopg.AsyncCursor[Any]]:
+        """One connection and one transaction; committed unless the block raises."""
+        try:
+            conn = await psycopg.AsyncConnection.connect(
+                host=self.settings.host,
+                port=self.settings.port,
+                dbname=self.settings.dbname,
+                user=self.settings.user,
+                password=self._password(),
+                connect_timeout=CONNECT_TIMEOUT_S,
+                application_name=self.application[:60],
+                row_factory=dict_row,
+            )
+        except psycopg.Error as err:
+            raise StoreError(
+                f"can't reach the ops store at {self.settings.describe()} "
+                f"({type(err).__name__})"
+            ) from err
+        try:
+            async with conn.transaction():
+                async with conn.cursor() as cur:
+                    yield cur
+        except psycopg.Error as err:
+            raise StoreError(f"ops store error: {type(err).__name__}: {err}") from err
+        finally:
+            await conn.close()
+
+    # ---- schema ------------------------------------------------------------
+
+    async def schema_version(self) -> int:
+        async with self.transaction() as cur:
+            await cur.execute("SELECT to_regclass('schema_version') AS t")
+            row = await cur.fetchone()
+            if not row or row["t"] is None:
+                return 0
+            await cur.execute(
+                "SELECT coalesce(max(version), 0) AS v FROM schema_version"
+            )
+            row = await cur.fetchone()
+            return int(row["v"]) if row else 0
+
+    async def init(self) -> list[int]:
+        """Apply the schema steps this database doesn't have yet; returns them."""
+        applied = []
+        async with self.transaction() as cur:
+            await cur.execute("SELECT pg_advisory_xact_lock(%s)", (SCHEMA_LOCK,))
+            await cur.execute(
+                "CREATE TABLE IF NOT EXISTS schema_version ("
+                " version integer PRIMARY KEY,"
+                " applied_at timestamptz NOT NULL DEFAULT now())"
+            )
+            await cur.execute(
+                "SELECT coalesce(max(version), 0) AS v FROM schema_version"
+            )
+            row = await cur.fetchone()
+            current = int(row["v"]) if row else 0
+            for version, sql in SCHEMA:
+                if version > current:
+                    await cur.execute(sql)  # type: ignore[arg-type]  # fixed SQL from this file
+                    await cur.execute(
+                        "INSERT INTO schema_version (version) VALUES (%s)", (version,)
+                    )
+                    applied.append(version)
+        return applied
+
+    async def require_schema(self) -> None:
+        version = await self.schema_version()
+        if version < LATEST:
+            raise StoreError(
+                f"the ops store has schema version {version}, this code needs {LATEST}: "
+                "run `python -m ops.events init`"
+            )
+
+    # ---- freeze switch -----------------------------------------------------
+
+    async def freeze_state(self) -> FreezeState:
+        async with self.transaction() as cur:
+            await cur.execute(
+                "SELECT frozen, reason, changed_by, changed_at FROM freeze_switch WHERE id = 1"
+            )
+            row = await cur.fetchone()
+        if row is None:
+            raise StoreError(
+                "the freeze switch is missing: run `python -m ops.events init`"
+            )
+        return FreezeState(**row)
+
+    async def set_freeze(
+        self, frozen: bool, reason: str, changed_by: str
+    ) -> FreezeState:
+        async with self.transaction() as cur:
+            await cur.execute(
+                "UPDATE freeze_switch SET frozen = %s, reason = %s, changed_by = %s,"
+                " changed_at = now() WHERE id = 1"
+                " RETURNING frozen, reason, changed_by, changed_at",
+                (frozen, reason, changed_by),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                raise StoreError(
+                    "the freeze switch is missing: run `python -m ops.events init`"
+                )
+            await cur.execute(
+                "INSERT INTO freeze_log (frozen, reason, changed_by) VALUES (%s, %s, %s)",
+                (frozen, reason, changed_by),
+            )
+        return FreezeState(**row)
+
+    async def freeze_history(self, limit: int = 10) -> list[dict[str, Any]]:
+        async with self.transaction() as cur:
+            await cur.execute(
+                "SELECT frozen, reason, changed_by, changed_at FROM freeze_log"
+                " ORDER BY id DESC LIMIT %s",
+                (limit,),
+            )
+            return list(await cur.fetchall())
+
+    # ---- housekeeping ------------------------------------------------------
+
+    async def housekeeping(
+        self, *, writes_days: int = 7, events_days: int = 90
+    ) -> dict[str, int]:
+        """Delete old write counters and finished events; returns what was removed."""
+        async with self.transaction() as cur:
+            await cur.execute(
+                "DELETE FROM writes WHERE at < now() - make_interval(days => %s)",
+                (writes_days,),
+            )
+            writes = cur.rowcount
+            await cur.execute(
+                "DELETE FROM events WHERE status IN ('done', 'skipped')"
+                " AND received_at < now() - make_interval(days => %s)",
+                (events_days,),
+            )
+            events = cur.rowcount
+        return {"writes": max(writes, 0), "events": max(events, 0)}
+
+
+async def status_line(store: Store) -> str:
+    """One line for --check: whether writes can pass the guard, and the switch."""
+    problem = store.setup_problem()
+    if problem:
+        return f"Ops store: NOT USABLE ({problem}). Reads work; every write will be refused."
+    try:
+        await store.require_schema()
+        state = await store.freeze_state()
+        async with store.transaction() as cur:
+            await cur.execute(
+                "SELECT count(*) AS n FROM writes WHERE at > now() - interval '1 hour'"
+            )
+            row = await cur.fetchone()
+    except StoreError as err:
+        return (
+            f"Ops store: NOT USABLE ({err}). Reads work; every write will be refused."
+        )
+    switch = (
+        f"FROZEN since {state.changed_at:%Y-%m-%d %H:%M} by {state.changed_by}: {state.reason}"
+        if state.frozen
+        else "writes allowed (freeze off)"
+    )
+    writes = row["n"] if row else 0
+    return (
+        f"Ops store: OK ({store.settings.describe()}, schema {LATEST}). {switch}; "
+        f"{writes} write(s) in the last hour."
+    )
+
+
+def os_user() -> str:
+    """Who ran a command, for the freeze log."""
+    try:
+        import pwd
+
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError):
+        return str(os.getuid())

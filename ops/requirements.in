@@ -12,5 +12,8 @@ pydantic
 # Reads ops/policy.yaml (safe_load only).
 pyyaml
 pyjwt[crypto]
+# The ops store (item 7): PostgreSQL driver, with its own libpq build (binary),
+# so the laptop needs no system PostgreSQL client library.
+psycopg[binary]
 starlette
 uvicorn

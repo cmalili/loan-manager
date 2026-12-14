@@ -48,6 +48,19 @@ class RunSummary(BaseModel):
     duration_s: int | None
     url: str
     jobs: list[JobSummary] | None = None
+    workflow_file: str | None = Field(
+        None, description="The workflow's file, such as .github/workflows/ci.yml"
+    )
+    updated_at: str | None = None
+    from_fork: bool | None = Field(
+        None, description="The commit came from another repository (a fork's PR)"
+    )
+
+
+class WorkflowRuns(BaseModel):
+    repo: str
+    runs: list[RunSummary] = Field(description="Newest first, without jobs")
+    freshness: FreshnessInfo
 
 
 class Target(BaseModel):

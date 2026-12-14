@@ -7,6 +7,8 @@ and the model API key live in files only their owner can read.
   LM_OPS_AGENT_KEY_FILE     its lm-ops key (mode 600)
   LM_OPS_CICD_URL           default http://127.0.0.1:18101/mcp
   LM_OPS_GIT_URL            default http://127.0.0.1:18102/mcp
+  LM_OPS_CICD_TIMEOUT_S     default 120: how long to wait for one answer
+  LM_OPS_GIT_TIMEOUT_S      default 120
   LM_OPS_MODEL              default gpt-6.1-terra
   LM_OPS_REASONING_EFFORT   default low ("default": let the model decide)
   LM_OPS_OPENAI_KEY_FILE    model API key (mode 600); unset = rules only, no AI
@@ -55,6 +57,8 @@ class AgentSettings:
     max_steps: int
     max_output_tokens: int
     git_url: str = "http://127.0.0.1:18102/mcp"
+    cicd_timeout_s: int = 120
+    git_timeout_s: int = 120
 
     @property
     def ai_enabled(self) -> bool:
@@ -181,6 +185,17 @@ def load_agent_settings(
         32000,
         problems,
     )
+    # Client configuration per server: how long to wait for one answer.
+    timeouts = {
+        server: _int(
+            env.get(f"LM_OPS_{server.upper()}_TIMEOUT_S", "120"),
+            f"LM_OPS_{server.upper()}_TIMEOUT_S",
+            5,
+            600,
+            problems,
+        )
+        for server in ("cicd", "git")
+    }
 
     if problems:
         raise ConfigError("Agent settings have problems:\n- " + "\n- ".join(problems))
@@ -200,6 +215,8 @@ def load_agent_settings(
         max_steps=steps,
         max_output_tokens=tokens,
         git_url=git_url,
+        cicd_timeout_s=timeouts["cicd"],
+        git_timeout_s=timeouts["git"],
     )
 
 
