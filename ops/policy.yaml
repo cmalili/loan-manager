@@ -18,6 +18,17 @@ version: 1
 limits:
   writes_per_hour: 50
 
+# Approvals (item 8, docs/ops/approvals.md). Christopher approves in GitHub, in
+# the environment below; the server that does the work checks the approval
+# itself, for the exact target, once. Deploys and merges scoring
+# risk_threshold or more need one (assess_change_risk); grants marked
+# `approval: required` always do.
+approvals:
+  risk_threshold: 3
+  expire_hours: 24
+  approvers: [cmalili]
+  environment: staging-approval
+
 # Identity names, as the agents and the console present them (their keys),
 # and the role each one has. One role per identity.
 identities:
@@ -46,7 +57,7 @@ roles:
       cicd:
         # Every tool the server marks read-only, including ones added later.
         # Write tools are never granted this way: they must be named.
-        tools: ["@read"]
+        tools: ["@read", log_audit_event]
       git:
         tools: ["@read"]
         resources: ["git://docs/*", "git://rules"]
@@ -59,8 +70,14 @@ roles:
       cicd:
         tools:
           - list_artifacts
+          - assess_change_risk
+          - check_approval
           # Write: starts CI for a commit that has no run yet (one run per commit).
           - trigger_pipeline
+          # Writes: asks Christopher for an approval (deploys and merges from
+          # items 10 and 14), and notes a decision in the audit log.
+          - request_approval
+          - log_audit_event
 
   incident:
     description: Diagnoses pipeline failures and staging incidents
@@ -77,6 +94,7 @@ roles:
           - rerun_failed_jobs
           - cancel_pipeline
           - escalate_failure
+          - log_audit_event
         prompts: [triage-pipeline-failure]
       git: # design 5.2: the incident agent reads source control
         tools: ["@read"]
@@ -104,11 +122,20 @@ roles:
         prompts: [review-pull-request]
 
   operator:
-    description: Human-first console; reads everything, writes nothing (writes need an approval, item 8)
+    description: Human-first console; reads everything; each write needs Christopher's approval for its exact target
     inherits: [monitor]
-    # No limits: the operator has no write grants (and limits aren't inherited).
+    limits: { writes_per_hour: 10 }
     grants:
       cicd:
+        tools:
+          # Asking for an approval is itself a write (it starts the approval
+          # workflow), so it counts toward the budget.
+          - request_approval
+          # Human-first pattern (item 8): the console asks, Christopher approves
+          # in GitHub, the server checks that approval and uses it once.
+          - { name: trigger_pipeline, approval: required }
+          - { name: rerun_failed_jobs, approval: required }
+          - { name: cancel_pipeline, approval: required }
         prompts: [triage-pipeline-failure]
       git:
         prompts: [review-pull-request]

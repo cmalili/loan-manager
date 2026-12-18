@@ -13,6 +13,9 @@ prompts its role may use).
 - Writes (tools the server doesn't mark read-only) that the policy allows go
   through the write guard next (item 7): the freeze switch, then the hourly
   budgets. A refused write never runs.
+- A grant marked `approval: required` (item 8) also needs Christopher's
+  approval for the call's exact target: checked before the guard, used up
+  after it, so a frozen or over-budget call keeps its approval.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from typing import Any
 
 from mcp.shared.exceptions import MCPError
 
+from ops.common import errors
 from ops.common.auth import current_identity
 from ops.common.errors import ErrorCode, OpsError
 from ops.common.guard import WriteGuard
@@ -61,6 +65,7 @@ class AccessMiddleware:
         facts: Facts | None = None,
         identity: Callable[[], str | None] = current_identity,
         guard: WriteGuard | None = None,
+        approvals: Any = None,  # ops.common.approvals.ApprovalGate
     ) -> None:
         self._server = server
         self._policy = policy
@@ -68,6 +73,7 @@ class AccessMiddleware:
         self._facts = facts
         self._identity = identity
         self._guard = guard
+        self._approvals = approvals
 
     def _refusal(
         self, who: str | None, decision: Decision, action: str, policy: Policy
@@ -105,8 +111,29 @@ class AccessMiddleware:
                 return error_result(
                     self._refusal(who, decision, f"call {name}", policy)
                 )
+            approval_run = None
+            if decision.needs_approval:
+                if self._approvals is None:
+                    return error_result(
+                        OpsError(
+                            ErrorCode.APPROVAL_REQUIRED,
+                            f"{name} needs an approval, and this server can't check approvals.",
+                        )
+                    )
+                arguments = params.get("arguments") or {}
+                refusal, approval_run = await self._approvals.check(
+                    who, name, arguments if isinstance(arguments, dict) else {}
+                )
+                if refusal is not None:
+                    return error_result(refusal)
             if not read_only and self._guard is not None:
                 refusal = await self._guard.check(who, name)
+                if refusal is not None:
+                    return error_result(refusal)
+            if approval_run is not None:
+                refusal = await self._approvals.consume(
+                    approval_run, who, name, errors.correlation_id.get()
+                )
                 if refusal is not None:
                     return error_result(refusal)
             return await call_next(ctx)

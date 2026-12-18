@@ -101,6 +101,36 @@ SCHEMA: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        2,
+        """
+        -- Item 8: approval requests (which GitHub run holds which approval) and
+        -- their single use. GitHub stays the source of truth: every check reads
+        -- the run and its reviews again.
+        CREATE TABLE approval_requests (
+            request_id     text        PRIMARY KEY,
+            action         text        NOT NULL,
+            target         text        NOT NULL,
+            fingerprint    text        NOT NULL,
+            run_id         bigint,
+            url            text,
+            requested_by   text        NOT NULL,
+            correlation_id text,
+            risk_score     integer,
+            created_at     timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX approval_requests_subject
+            ON approval_requests (action, target, fingerprint, created_at DESC);
+
+        CREATE TABLE approval_uses (
+            run_id         bigint      PRIMARY KEY,
+            identity       text        NOT NULL,
+            tool           text        NOT NULL,
+            correlation_id text,
+            used_at        timestamptz NOT NULL DEFAULT now()
+        );
+        """,
+    ),
 ]
 LATEST = SCHEMA[-1][0]
 

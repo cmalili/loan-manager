@@ -80,10 +80,16 @@ async def cmd_status(store: Store) -> int:
     return 0
 
 
-async def cmd_log(store: Store, limit: int, status: str | None) -> int:
-    events = await recent(store, limit=limit, status=status)
+async def cmd_log(
+    store: Store, limit: int, status: str | None, everything: bool = False
+) -> int:
+    events = await recent(
+        store, limit=limit, status=status, hide_quiet_polls=not everything
+    )
     if not events:
         print("No events yet." if status is None else f"No {status} events.")
+        if not everything:
+            print("Polls that queued nothing are hidden: add --all to see them.")
         return 0
     header = f"{'id':>5}  {'received':14}  {'type':12}  {'key':26}  {'source':7}  {'handler':14}  {'status':7}  {'try':>3}  {'dup':>3}  outcome"
     print(header)
@@ -96,6 +102,8 @@ async def cmd_log(store: Store, limit: int, status: str | None) -> int:
             f"{(e.handler or '-'):14}  {e.status:7}  {e.attempts:>3}  {e.duplicates:>3}  "
             f"{outcome[:90]}"
         )
+    if not everything:
+        print("Polls that queued nothing are hidden: add --all to see them.")
     print(
         f"Correlation IDs: python -m ops.events log --ids (last: {events[0].correlation_id})"
     )
@@ -221,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
         "--status", choices=["queued", "running", "done", "skipped", "parked"]
     )
     log.add_argument("--ids", action="store_true", help="show correlation IDs")
+    log.add_argument(
+        "--all", action="store_true", help="include polls that queued nothing"
+    )
     freeze = sub.add_parser("freeze", help="the freeze switch")
     freeze.add_argument("action", choices=["on", "off", "status"])
     freeze.add_argument("--reason", help="why (required to freeze)")
@@ -255,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "log":
             if args.ids:
                 return asyncio.run(cmd_ids(store, args.limit))
-            return asyncio.run(cmd_log(store, args.limit, args.status))
+            return asyncio.run(cmd_log(store, args.limit, args.status, args.all))
         if args.command == "freeze":
             return asyncio.run(cmd_freeze(store, args.action, args.reason))
         if args.command == "requeue":

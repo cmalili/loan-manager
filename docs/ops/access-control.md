@@ -24,20 +24,24 @@ flowchart LR
 
 "Read" in the design's access matrix is now one grant per tool, so each agent gets only what its job needs:
 
-| Identity | Role | `get_pipeline_status` | `get_run_logs` | `list_artifacts` | `analyze_failure` | Write tools (item 5) | Prompt `triage-pipeline-failure` |
+| Identity | Role | `get_pipeline_status` | `get_run_logs` | `list_artifacts` | `analyze_failure` | Write tools (items 5 and 8) | Prompt `triage-pipeline-failure` |
 |---|---|---|---|---|---|---|---|
-| `operator-console` | operator | yes | yes | yes | yes | none (item 8: with approval) | yes |
-| `monitoring-agent-staging` | monitor | yes | yes | yes | yes | none | no |
-| `deployment-agent-staging` | deployer | yes | no | yes | no | `trigger_pipeline` | no |
-| `incident-agent-staging` | incident | yes | yes | no | yes | `rerun_failed_jobs`, `cancel_pipeline`, `escalate_failure` | yes |
+| `operator-console` | operator | yes | yes | yes | yes | `request_approval`, `log_audit_event`; `trigger_pipeline`, `rerun_failed_jobs`, `cancel_pipeline` each with an approval | yes |
+| `monitoring-agent-staging` | monitor | yes | yes | yes | yes | `log_audit_event` | no |
+| `deployment-agent-staging` | deployer | yes | no | yes | no | `trigger_pipeline`, `request_approval`, `log_audit_event` | no |
+| `incident-agent-staging` | incident | yes | yes | no | yes | `rerun_failed_jobs`, `cancel_pipeline`, `escalate_failure`, `log_audit_event` | yes |
 | `pr-review-agent` | reviewer | yes | yes | no | yes | none | no |
 | `event-poller` | poller | no | no | no | no | none (it reads `list_workflow_runs` only, item 7) | no |
+
+The read tools `assess_change_risk` and `check_approval` (item 8) go to the deployer by name and to the monitor and the operator through `@read`.
 
 On `git` (item 6): `pr-review-agent` gets the five read tools plus `post_review_comment` and `flag_pr`; the monitor, the incident agent and the operator get the read tools (`@read`); the deployer gets nothing yet. Details in [`pr-review.md`](pr-review.md). `event-poller` gets `list_pull_requests` only (item 7, [`events.md`](events.md)).
 
 All roles inherit `ci-reader` (pipeline status, workflow definitions, release docs). The monitor and the operator get every read-only tool through the `@read` tag, which matches the tools the server marks read-only; write tools can never be granted that way, only by name.
 
 **Contextual rules.** A grant can require conditions, for example `{name: rerun_failed_jobs, when: [freeze_off]}`. Conditions come from a fixed list (`freeze_off`, `master_green`, `incident_open`), so a typo fails when the policy loads. A condition that is false, has no provider yet, or can't be checked denies (fail closed). `cicd` provides `master_green`, and both servers provide `freeze_off` (item 7). The freeze switch needs no condition, though: it refuses every write on every server (below). `master_green` gets its first use in item 10, `incident_open` in item 13.
+
+**Approvals (item 8).** A tool grant can say `approval: required`, as in `{name: trigger_pipeline, approval: required}`. The call then runs only with Christopher's approval for its exact target, checked with GitHub by the server and used once; otherwise it's refused with `APPROVAL_REQUIRED` (audit: `outcome: refused`). Only tool grants can carry it, never `@read`, and a plain grant for the same tool wins. The top-level `approvals` section sets the risk threshold, how long an approval lasts, who may approve and the GitHub environment. Details in [`approvals.md`](approvals.md).
 
 **Write budgets and the freeze switch (item 7).** Before any write runs, the server checks two things in the ops store, whatever the grants say: the freeze switch (on: every write is refused with `FROZEN`), then the hourly budgets in `ops/policy.yaml`. Each role's `limits: {writes_per_hour: N}` caps its identities, and the top-level `limits` caps all identities together (50). A role without a limit may not write at all, and limits aren't inherited. A write over budget is refused with `BUDGET_EXHAUSTED` and the seconds until one fits. If the store can't be reached, writes are refused and reads go on (fail closed). Refused writes never run and aren't counted. In the audit log a freeze refusal is `outcome: refused` with `error_code: FROZEN`; unlike a policy refusal, it doesn't count toward a security alert. Details in [`events.md`](events.md).
 

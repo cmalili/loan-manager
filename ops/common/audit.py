@@ -224,10 +224,14 @@ def _source(request: Any) -> str | None:
     return getattr(client, "host", None)
 
 
-# Codes that mean "the server refused to run the tool": by policy, or while the
-# freeze switch is on (item 7).
+# Codes that mean "the server refused to run the tool": by policy, while the
+# freeze switch is on (item 7), or for want of Christopher's approval (item 8).
 _REFUSALS = frozenset(
-    {errors.ErrorCode.PERMISSION_DENIED.value, errors.ErrorCode.FROZEN.value}
+    {
+        errors.ErrorCode.PERMISSION_DENIED.value,
+        errors.ErrorCode.FROZEN.value,
+        errors.ErrorCode.APPROVAL_REQUIRED.value,
+    }
 )
 
 

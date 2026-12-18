@@ -34,6 +34,7 @@ class ErrorCode(str, enum.Enum):
     CONFLICT = "CONFLICT"
     BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
     FROZEN = "FROZEN"
+    APPROVAL_REQUIRED = "APPROVAL_REQUIRED"
     INTERNAL = "INTERNAL"
 
 
@@ -74,6 +75,11 @@ _DEFAULTS: dict[ErrorCode, tuple[str, bool]] = {
     ErrorCode.BUDGET_EXHAUSTED: (
         "This failure has used its retry budget. Escalate it (escalate_failure) "
         "instead of retrying.",
+        False,
+    ),
+    ErrorCode.APPROVAL_REQUIRED: (
+        "Ask for one with request_approval (same action and target), wait until "
+        "Christopher approves it in GitHub, then call again. An approval works once.",
         False,
     ),
     ErrorCode.FROZEN: (

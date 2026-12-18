@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -230,8 +231,13 @@ def unittest_output(*failures: tuple[str, str]) -> list[str]:
     return lines
 
 
+def iso(when: datetime) -> str:
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class ScenarioGitHub:
-    """A small GitHub with state: runs with attempts, jobs, logs, issues, labels.
+    """A small GitHub with state: runs with attempts, jobs, logs, issues, labels,
+    pull requests, and approval runs with their deployment reviews (item 8).
 
     Writes change the state the way GitHub does (a rerun starts the next
     attempt, a dispatch creates a run) and are recorded in `writes`.
@@ -248,6 +254,11 @@ class ScenarioGitHub:
         self.branches: dict[str, str] = {}
         self.writes: list[tuple[str, str, Any]] = []
         self.dispatch_details = True
+        self.pulls: dict[int, dict[str, Any]] = {}
+        self.pull_files: dict[int, list[dict[str, Any]]] = {}
+        self.commits: dict[str, dict[str, Any]] = {}
+        self.reviews: dict[int, list[dict[str, Any]]] = {}
+        self.actor = "lm-ops-cicd[bot]"  # who the server's dispatches run as
         self._next_job = 9000
         self._next_run = 70000
 
@@ -322,6 +333,53 @@ class ScenarioGitHub:
             self.logs[job_id] = log
         return job
 
+    def add_pull(
+        self,
+        number: int,
+        *,
+        sha: str,
+        files: list[tuple[str, int, int]],
+        state: str = "open",
+    ) -> None:
+        """A pull request whose head is `sha`, changing (path, additions, deletions)."""
+        self.pulls[number] = {
+            "number": number,
+            "state": state,
+            "head": {"sha": sha, "ref": f"pr-{number}"},
+            "html_url": f"https://github.com/{REPO}/pull/{number}",
+        }
+        self.pull_files[number] = [
+            {"filename": path, "additions": added, "deletions": deleted}
+            for path, added, deleted in files
+        ]
+
+    def review(
+        self,
+        run_id: int,
+        state: str,
+        *,
+        login: str = "cmalili",
+        environment: str = "staging-approval",
+    ) -> None:
+        """A deployment review, as Review deployments records it."""
+        self.reviews.setdefault(run_id, []).append(
+            {
+                "state": state,
+                "comment": "",
+                "user": {"login": login},
+                "environments": [{"name": environment}],
+            }
+        )
+        if state == "approved":
+            self.runs[run_id].update(status="in_progress")
+        else:
+            self.runs[run_id].update(status="completed", conclusion="failure")
+
+    def approval_runs(self) -> list[dict[str, Any]]:
+        return [
+            run for run in self.runs.values() if run["path"].endswith("/approval.yml")
+        ]
+
     def finish_attempt(self, run_id: int, conclusion: str) -> None:
         run = self.runs[run_id]
         run.update(status="completed", conclusion=conclusion)
@@ -361,6 +419,8 @@ class ScenarioGitHub:
                 return missing
             if len(parts) == 3:
                 return ok(run)
+            if parts[3:] == ["approvals"]:
+                return ok(self.reviews.get(run["id"], []))
             if parts[3:] == ["jobs"]:
                 jobs = self._latest_jobs(run)
                 return ok({"total_count": len(jobs), "jobs": jobs})
@@ -375,6 +435,8 @@ class ScenarioGitHub:
             runs = sorted(
                 self.runs.values(), key=lambda r: r["created_at"], reverse=True
             )
+            if parts[1:2] == ["workflows"]:
+                runs = [r for r in runs if r["path"] == ".github/workflows/ci.yml"]
             if "branch" in params:
                 runs = [r for r in runs if r["head_branch"] == params["branch"]]
             if "head_sha" in params:
@@ -397,6 +459,19 @@ class ScenarioGitHub:
                 if sha
                 else httpx2.Response(422, json={"message": "No commit found"})
             )
+        if parts[0] == "pulls" and len(parts) >= 2 and parts[1].isdigit():
+            number = int(parts[1])
+            if number not in self.pulls:
+                return missing
+            if len(parts) == 2:
+                return ok(self.pulls[number])
+            if parts[2:] == ["files"]:
+                per_page = int(params.get("per_page", 30))
+                page = int(params.get("page", 1))
+                files = self.pull_files[number]
+                return ok(files[(page - 1) * per_page : page * per_page])
+        if parts[0] == "commits" and len(parts) == 2 and parts[1] in self.commits:
+            return ok(self.commits[parts[1]])
         if parts[0] == "compare":
             files = self.compare.get("/".join(parts[1:]))
             return ok({"files": files}) if files is not None else missing
@@ -440,6 +515,8 @@ class ScenarioGitHub:
                     409,
                     json={"message": "Cannot cancel a workflow run that is completed."},
                 )
+            if run["path"].endswith("/approval.yml"):
+                run.update(status="completed", conclusion="cancelled")
             return httpx2.Response(202, json={})
         if parts[:2] == ["actions", "workflows"] and parts[3:] == ["dispatches"]:
             run_id = self._next_run
@@ -453,6 +530,17 @@ class ScenarioGitHub:
                 conclusion=None,
                 number=run_id - 69000,
             )
+            run["path"] = f".github/workflows/{parts[2]}"
+            run["actor"] = {"login": self.actor}
+            if parts[2] == "approval.yml":  # its run-name, as GitHub renders it
+                given = body["inputs"]
+                run.update(
+                    name="Approval",
+                    status="waiting",
+                    created_at=iso(datetime.now(timezone.utc)),
+                    display_title=f"Approval {given['request_id']}: {given['action']} "
+                    f"{given['target']} @ {given['fingerprint']}",
+                )
             if not self.dispatch_details:
                 return httpx2.Response(204)
             return httpx2.Response(

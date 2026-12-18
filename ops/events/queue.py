@@ -198,19 +198,34 @@ async def requeue(store: Store, event_id: int) -> bool:
         return cur.rowcount == 1
 
 
+# A finished poll that found nothing new: "checked 3 run(s) and 1 PR(s); queued 0
+# event(s)". Polls with errors, or that queued something, don't end that way.
+QUIET_POLL_ENDING = "; queued 0 event(s)"
+
+
 async def recent(
-    store: Store, *, limit: int = 20, status: str | None = None
+    store: Store,
+    *,
+    limit: int = 20,
+    status: str | None = None,
+    hide_quiet_polls: bool = False,
 ) -> list[Event]:
+    """Newest first. hide_quiet_polls leaves out polls that queued nothing."""
     async with store.transaction() as cur:
-        if status:
-            await cur.execute(
-                "SELECT * FROM events WHERE status = %s ORDER BY id DESC LIMIT %s",
-                (status, limit),
-            )
-        else:
-            await cur.execute(
-                "SELECT * FROM events ORDER BY id DESC LIMIT %s", (limit,)
-            )
+        await cur.execute(
+            "SELECT * FROM events"
+            " WHERE (%(status)s::text IS NULL OR status = %(status)s::text)"
+            " AND NOT (%(hide)s AND type = 'poll_github' AND status = 'done'"
+            " AND right(coalesce(outcome, ''), %(n)s) = %(ending)s)"
+            " ORDER BY id DESC LIMIT %(limit)s",
+            {
+                "status": status,
+                "hide": hide_quiet_polls,
+                "n": len(QUIET_POLL_ENDING),
+                "ending": QUIET_POLL_ENDING,
+                "limit": limit,
+            },
+        )
         return [_event(row) for row in await cur.fetchall()]
 
 

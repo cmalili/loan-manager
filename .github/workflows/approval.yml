@@ -1,0 +1,82 @@
+# Approval requests (item 8, docs/ops/approvals.md).
+#
+# The cicd MCP server's GitHub App (lm-ops-cicd) starts this workflow with
+# request_approval. The first job shows the request: the action, the exact
+# target, its fingerprint (the commit or run attempt the approval is bound
+# to) and the risk. The second job waits for Christopher in the
+# staging-approval environment ("Review deployments").
+#
+# This workflow approves nothing by itself and has no permissions. Before it
+# acts, the server checks the run with GitHub's API: started by
+# lm-ops-cicd[bot] from master, by workflow_dispatch, its title naming the same
+# action, target and fingerprint, less than 24 hours old, approved by
+# Christopher in staging-approval, and not used before. A run started any
+# other way, or a copy of this file on another branch, counts for nothing.
+
+name: Approval
+run-name: "Approval ${{ inputs.request_id }}: ${{ inputs.action }} ${{ inputs.target }} @ ${{ inputs.fingerprint }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Request ID, apr- and 12 hex digits (the server makes it)
+        required: true
+        type: string
+      action:
+        description: What Christopher is asked to allow
+        required: true
+        type: choice
+        options: [merge, trigger_pipeline, rerun_failed_jobs, cancel_pipeline]
+      target:
+        description: The exact target (pr:11, a branch, run:123)
+        required: true
+        type: string
+      fingerprint:
+        description: The commit SHA or run:attempt the approval is bound to
+        required: true
+        type: string
+      summary:
+        description: The request and its risk, as Markdown (the server writes it)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  summary:
+    name: Show the request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Inputs reach the scripts only as environment variables, never as
+      # ${{ }} inside the script, so their text can't run as shell code.
+      - name: Check the inputs
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+          TARGET: ${{ inputs.target }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$REQUEST_ID" =~ ^apr-[0-9a-f]{12}$ ]] || fail "request_id isn't apr- and 12 hex digits"
+          [[ "$TARGET" =~ ^[A-Za-z0-9._/:-]{1,120}$ ]] || fail "target has characters a target can't have"
+          [[ "$FINGERPRINT" =~ ^([0-9a-f]{40}|[0-9]{1,20}:[0-9]{1,4})$ ]] || fail "fingerprint isn't a commit SHA or run:attempt"
+      - name: Show the request and its risk
+        env:
+          SUMMARY: ${{ inputs.summary }}
+        run: printf '%s\n' "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+
+  approve:
+    name: Waiting for Christopher
+    needs: summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Required reviewer: Christopher. Deployment branches: master only. Without
+    # that protection GitHub runs this job straight away, and the server still
+    # refuses: no review by an approver means no approval.
+    environment: staging-approval
+    steps:
+      - name: Approved
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: echo "Approved $REQUEST_ID. The server checks this run before it acts and uses it once."

@@ -7,6 +7,7 @@ stops the server at startup with a list of every problem found.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -42,6 +43,9 @@ CICD_PERMISSIONS = {
 @dataclass(frozen=True)
 class CicdSettings(ServerSettings):
     images: tuple[str, ...] = ()
+    # The GitHub App this server acts as: approval runs count only when
+    # `<slug>[bot]` started them (item 8, docs/ops/approvals.md).
+    app_slug: str = "lm-ops-cicd"
 
 
 def load_settings(env: Mapping[str, str]) -> CicdSettings:
@@ -54,5 +58,8 @@ def load_settings(env: Mapping[str, str]) -> CicdSettings:
         ).split(",")
         if i.strip()
     )
+    app_slug = env.get("LM_OPS_CICD_APP_SLUG", "lm-ops-cicd").strip()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,33}", app_slug):
+        problems.append("LM_OPS_CICD_APP_SLUG must be the App's slug, like lm-ops-cicd")
     raise_problems(problems)
-    return CicdSettings(**common, images=images)
+    return CicdSettings(**common, images=images, app_slug=app_slug)

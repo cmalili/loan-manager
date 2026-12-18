@@ -46,12 +46,16 @@ class CicdServerTests(unittest.IsolatedAsyncioTestCase):
             "list_artifacts",
             "analyze_failure",
             "list_workflow_runs",
+            "assess_change_risk",
+            "check_approval",
         }
         writes = {
             "rerun_failed_jobs",
             "cancel_pipeline",
             "trigger_pipeline",
             "escalate_failure",
+            "request_approval",
+            "log_audit_event",
         }
         self.assertEqual(set(tools), reads | writes)
         for tool in tools.values():
@@ -61,7 +65,7 @@ class CicdServerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(tool.annotations.idempotent_hint)
                 self.assertIsNotNone(tool.output_schema)
         self.assertTrue(tools["cancel_pipeline"].annotations.destructive_hint)
-        for name in writes - {"escalate_failure"}:
+        for name in writes - {"escalate_failure", "log_audit_event"}:
             self.assertIn("reason", tools[name].input_schema["required"])
         limit = tools["get_pipeline_status"].input_schema["properties"]["limit"]
         self.assertEqual((limit["minimum"], limit["maximum"]), (1, 20))

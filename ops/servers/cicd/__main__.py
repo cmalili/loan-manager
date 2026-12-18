@@ -8,10 +8,13 @@ server.
 from __future__ import annotations
 
 import sys
+from typing import Any
 
+from ops.common.approvals import WORKFLOW_FILE
 from ops.common.errors import OpsError
 from ops.common.github import GitHubClient
 from ops.common.serve import github_auth, run_server
+from ops.servers.cicd.approvals import ApprovalService
 from ops.servers.cicd.config import CICD_PERMISSIONS, CicdSettings, load_settings
 from ops.servers.cicd.registry import RegistryClient
 from ops.servers.cicd.server import build_server
@@ -65,6 +68,18 @@ async def check(settings: CicdSettings) -> int:
                     file=sys.stderr,
                 )
                 return 1
+        workflows, _ = await service.workflows()
+        approval = next((w for w in workflows if w["file"] == WORKFLOW_FILE), None)
+        if approval is None:
+            print(
+                f"Approvals: {WORKFLOW_FILE} isn't on {settings.default_branch} yet, so "
+                "request_approval will fail until the item 8 pull request is merged."
+            )
+        else:
+            print(
+                f"Approvals: {WORKFLOW_FILE} is {approval['state']}; runs count only when "
+                f"{settings.app_slug}[bot] started them."
+            )
         return 0
     except OpsError as err:
         print(
@@ -77,8 +92,15 @@ async def check(settings: CicdSettings) -> int:
         await service.registry.aclose()
 
 
-def build(settings: CicdSettings, **access: object) -> object:
-    return build_server(make_service(settings), **access)
+def build(settings: CicdSettings, **access: Any) -> object:
+    service = make_service(settings)
+    policy, guard = access.get("policy"), access.get("guard")
+    approvals = None
+    if policy is not None:
+        # Approval requests and uses live in the ops store, with the guard's counts.
+        store = guard.store if guard is not None else None
+        approvals = ApprovalService(service, store, policy, settings.app_slug)
+    return build_server(service, approvals=approvals, **access)
 
 
 def main(argv: list[str] | None = None) -> int:
