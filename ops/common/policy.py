@@ -19,6 +19,12 @@ Limits (item 7, design section 8): each role's writes per hour, and one cap
 for all identities together. The servers count writes in the ops store
 (ops/common/guard.py). A role without a limit may not write at all, and limits
 are not inherited: each role states its own.
+
+Approvals (item 8, design section 7): a tool grant can say
+`approval: required`. The call then runs only with Christopher's approval for
+that exact target, verified by the server (ops/common/approvals.py). The
+top-level `approvals` section sets the risk threshold, how long an approval
+lasts, who may approve and the GitHub environment.
 """
 
 from __future__ import annotations
@@ -40,6 +46,7 @@ READ_TAG = "@read"
 CONDITIONS = frozenset({"freeze_off", "master_green", "incident_open"})
 
 MAX_WRITES_PER_HOUR = 1000
+_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _NAME = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
 _IDENTITY = re.compile(r"^[a-z][a-z0-9-]{2,63}$")
 
@@ -50,6 +57,7 @@ Facts = Mapping[str, Callable[[], Awaitable[bool]]]
 class Grant:
     name: str  # tool or prompt name, "@read", or a resource URI pattern
     when: tuple[str, ...] = ()
+    approval: bool = False  # the call needs an approval for its exact target
 
 
 @dataclass(frozen=True)
@@ -57,6 +65,15 @@ class Decision:
     allowed: bool
     role: str | None
     reason: str
+    needs_approval: bool = False
+
+
+@dataclass(frozen=True)
+class ApprovalSettings:
+    risk_threshold: int = 3  # a deploy or merge scoring this much needs approval
+    expire_hours: int = 24
+    approvers: tuple[str, ...] = ()  # GitHub logins allowed to approve
+    environment: str = "staging-approval"
 
 
 class Policy:
@@ -69,6 +86,7 @@ class Policy:
         self._resolved: dict[str, dict[str, dict[str, list[Grant]]]] = {}
         self._writes_per_hour: dict[str, int] = {}
         self.all_writes_per_hour = 0
+        self.approvals = ApprovalSettings()
         self._load(data, source)
 
     @classmethod
@@ -91,10 +109,17 @@ class Policy:
 
         if not isinstance(data, dict) or data.get("version") != 1:
             fail("expected a mapping with `version: 1`")
-        unknown_top = set(data) - {"version", "identities", "roles", "limits"}
+        unknown_top = set(data) - {
+            "version",
+            "identities",
+            "roles",
+            "limits",
+            "approvals",
+        }
         if unknown_top:
             fail(f"unknown keys {sorted(unknown_top)}")
         self.all_writes_per_hour = self._limit(data.get("limits"), "`limits`", fail)
+        self.approvals = self._approvals(data.get("approvals"), fail)
         roles = data.get("roles")
         if not isinstance(roles, dict) or not roles:
             fail("`roles` must map role names to their grants")
@@ -129,6 +154,37 @@ class Policy:
             self._identities[identity] = role
         for role in self._roles:
             self._resolve(role, [], fail)
+
+    @staticmethod
+    def _approvals(section: Any, fail: Callable[[str], None]) -> ApprovalSettings:
+        if section is None:
+            return ApprovalSettings()
+        allowed = {"risk_threshold", "expire_hours", "approvers", "environment"}
+        if not isinstance(section, dict) or set(section) - allowed:
+            fail(f"`approvals` must be a mapping with {', '.join(sorted(allowed))}")
+        threshold = section.get("risk_threshold", 3)
+        hours = section.get("expire_hours", 24)
+        approvers = section.get("approvers", [])
+        environment = section.get("environment", "staging-approval")
+        for value, low, high, name in (
+            (threshold, 1, 20, "risk_threshold"),
+            (hours, 1, 168, "expire_hours"),
+        ):
+            if (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or not low <= value <= high
+            ):
+                fail(f"approvals.{name} must be a whole number from {low} to {high}")
+        if not isinstance(approvers, list) or not all(
+            isinstance(a, str) and _LOGIN.match(a) for a in approvers
+        ):
+            fail("approvals.approvers must be a list of GitHub logins")
+        if not isinstance(environment, str) or not _NAME.match(environment):
+            fail(
+                "approvals.environment must be an environment name like staging-approval"
+            )
+        return ApprovalSettings(threshold, hours, tuple(approvers), environment)
 
     @staticmethod
     def _limit(limits: Any, where: str, fail: Callable[[str], None]) -> int:
@@ -173,14 +229,22 @@ class Policy:
                     fail(f"role {role}, server {server}: `{kind}` must be a list")
                 entries = []
                 for item in items:
+                    approval = False
                     if isinstance(item, str):
                         name, when = item, ()
                     elif (
                         isinstance(item, dict)
-                        and set(item) <= {"name", "when"}
+                        and set(item) <= {"name", "when", "approval"}
                         and "name" in item
                     ):
                         name, when = item["name"], tuple(item.get("when") or ())
+                        if "approval" in item:
+                            if item["approval"] != "required" or kind != "tools":
+                                fail(
+                                    f"role {role}, server {server}: `approval` can only be "
+                                    f"`required`, on a tool ({item!r})"
+                                )
+                            approval = True
                     else:
                         fail(f"role {role}, server {server}: bad {kind} entry {item!r}")
                     if not isinstance(name, str) or not name:
@@ -194,7 +258,11 @@ class Policy:
                         fail(
                             f"role {role}, server {server}: unknown conditions {sorted(unknown_conditions)}"
                         )
-                    entries.append(Grant(name, when))
+                    if approval and name == READ_TAG:
+                        fail(
+                            f"role {role}, server {server}: {READ_TAG} can't need approval"
+                        )
+                    entries.append(Grant(name, when, approval))
                 parsed[server][kind] = entries
         return parsed
 
@@ -284,11 +352,18 @@ class Policy:
                 f"role {role} has no grant for {kind[:-1]} {name} on {server}",
             )
         unmet = []
-        for grant in grants:
+        needs_approval = None
+        # A grant without an approval requirement wins over one with it.
+        for grant in sorted(grants, key=lambda g: g.approval):
             missing = [c for c in grant.when if not await _check(c, facts)]
             if not missing:
-                return Decision(True, role, "granted")
+                if not grant.approval:
+                    return Decision(True, role, "granted")
+                needs_approval = needs_approval or grant
+                continue
             unmet.extend(missing)
+        if needs_approval is not None:
+            return Decision(True, role, "granted with an approval", needs_approval=True)
         return Decision(
             False, role, f"condition not met: {', '.join(sorted(set(unmet)))}"
         )

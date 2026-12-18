@@ -230,3 +230,72 @@ class Escalation(BaseModel):
     issue_number: int
     issue_url: str
     message: str
+
+
+# ---- approvals (item 8) ---------------------------------------------------------
+
+
+class RiskFactorInfo(BaseModel):
+    name: str = Field(
+        description="migration, money, auth, ci, policy, terraform or size"
+    )
+    weight: int
+    reason: str
+    files: list[str] = Field(description="Up to 10 of the files behind it")
+
+
+class RiskAssessment(BaseModel):
+    target: str = Field(description="pr:<number> or the commit")
+    head_sha: str
+    score: int
+    level: str = Field(description="low (0-2), medium (3-5) or high (6+)")
+    threshold: int = Field(
+        description="Deploys and merges scoring this or more need an approval"
+    )
+    needs_approval: bool
+    factors: list[RiskFactorInfo]
+    files_changed: int
+    lines_changed: int
+    ci_state: str = Field(
+        description="The commit's ci.yml result: success, failure, running or none"
+    )
+    summary: str
+
+
+class ApprovalRequestResult(BaseModel):
+    performed: bool = Field(description="False when an open request already covers it")
+    request_id: str
+    status: str = Field(description="pending, approved, rejected, expired or invalid")
+    action: str
+    target: str
+    fingerprint: str = Field(
+        description="What the approval is bound to; a change voids it"
+    )
+    url: str | None = Field(
+        description="Where Christopher approves (Review deployments)"
+    )
+    risk: RiskAssessment | None
+    expires_at: str | None
+    message: str
+
+
+class ApprovalStatus(BaseModel):
+    request_id: str
+    status: str = Field(
+        description="approved, pending, rejected, expired, invalid, or used (approved and spent)"
+    )
+    detail: str
+    action: str
+    target: str
+    fingerprint: str
+    approver: str | None
+    url: str | None
+    requested_by: str
+    requested_at: str | None
+    expires_at: str | None
+
+
+class AuditNote(BaseModel):
+    recorded: bool
+    correlation_id: str | None
+    message: str

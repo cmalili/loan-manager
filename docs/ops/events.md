@@ -200,7 +200,8 @@ For the report: the `log` table, and the frozen refusal with its audit line.
 | Command | What it does |
 |---|---|
 | `python -m ops.events status` | Store, freeze switch, events by status, writes in the last hour per identity |
-| `python -m ops.events log [--status parked] [--limit N]` | Recent events and where each went |
+| `python -m ops.events log [--status parked] [--limit N]` | Recent events and where each went; polls that queued nothing are hidden (item 8) |
+| `python -m ops.events log --all` | The same, with every poll |
 | `python -m ops.events log --ids` | Their correlation IDs |
 | `python -m ops.events freeze on --reason "..."` / `off` / `status` | The freeze switch and its history |
 | `python -m ops.events requeue ID` | A parked event gets three more tries |

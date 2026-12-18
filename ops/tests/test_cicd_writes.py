@@ -484,13 +484,17 @@ class ThroughMcpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_roles_cannot_write(self) -> None:
         async with running_app(self.server) as app:
-            for name in ("monitoring-agent-staging", "operator-console"):
+            # The operator holds the tool, but only with an approval (item 8).
+            for name, error in (
+                ("monitoring-agent-staging", "PERMISSION_DENIED"),
+                ("operator-console", "APPROVAL_REQUIRED"),
+            ):
                 code, output = await self.call(
                     app, name, "rerun_failed_jobs", run_id=50, reason="x" * 5
                 )
                 with self.subTest(name):
                     self.assertEqual(code, 1)
-                    self.assertEqual(output["error"]["code"], "PERMISSION_DENIED")
+                    self.assertEqual(output["error"]["code"], error)
             code, output = await self.call(
                 app, "monitoring-agent-staging", "analyze_failure", run_id=50
             )

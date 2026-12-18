@@ -85,10 +85,17 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
             sorted(seen["operator-console"]),
             [
                 "analyze_failure",
+                "assess_change_risk",
+                "cancel_pipeline",  # with an approval (item 8)
+                "check_approval",
                 "get_pipeline_status",
                 "get_run_logs",
                 "list_artifacts",
                 "list_workflow_runs",
+                "log_audit_event",
+                "request_approval",
+                "rerun_failed_jobs",  # with an approval
+                "trigger_pipeline",  # with an approval
             ],
         )
         self.assertEqual(
@@ -99,12 +106,21 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
                 "escalate_failure",
                 "get_pipeline_status",
                 "get_run_logs",
+                "log_audit_event",
                 "rerun_failed_jobs",
             ],
         )
         self.assertEqual(
             sorted(seen["deployment-agent-staging"]),
-            ["get_pipeline_status", "list_artifacts", "trigger_pipeline"],
+            [
+                "assess_change_risk",
+                "check_approval",
+                "get_pipeline_status",
+                "list_artifacts",
+                "log_audit_event",
+                "request_approval",
+                "trigger_pipeline",
+            ],
         )
         self.assertEqual(seen["unlisted-agent"], [])
 

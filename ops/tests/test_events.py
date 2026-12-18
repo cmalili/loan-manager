@@ -209,6 +209,33 @@ class QueueTests(StoreTestCase):
         event = await queue.claim(self.store, types=READ_ONLY_TYPES)
         self.assertEqual(event.type, "poll_github")
 
+    async def test_the_log_can_hide_polls_that_queued_nothing(self) -> None:
+        outcomes = {
+            1: "checked 3 run(s) and 1 PR(s); queued 0 event(s)",
+            2: "checked 3 run(s) and 1 PR(s); queued 1 event(s): #9 run_failed",
+            3: "checked 0 run(s) and 0 PR(s); queued 0 event(s); errors: cicd down",
+            4: "first poll: cursor set to now, nothing replayed",
+        }
+        for slot, outcome in outcomes.items():
+            event_id, _ = await queue.enqueue(
+                self.store,
+                NewEvent("poll_github", f"timer:poll_github:{slot}", "timer"),
+            )
+            await queue.finish(self.store, event_id, "done", outcome)
+        await queue.enqueue(
+            self.store, NewEvent("run_failed", "run:7:1", "poller", {"run_id": 7})
+        )
+        everything = await queue.recent(self.store)
+        shown = await queue.recent(self.store, hide_quiet_polls=True)
+        self.assertEqual(len(everything), 5)
+        self.assertEqual(
+            [e.outcome for e in shown if e.type == "poll_github"],
+            [outcomes[4], outcomes[3], outcomes[2]],
+        )
+        self.assertEqual(shown[0].type, "run_failed")
+        queued = await queue.recent(self.store, status="queued", hide_quiet_polls=True)
+        self.assertEqual([e.type for e in queued], ["run_failed"])
+
 
 def settings(directory: Path, **env: str):
     return load_events_settings(

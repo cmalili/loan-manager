@@ -168,20 +168,32 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
             "get_run_logs",
             "list_artifacts",
             "analyze_failure",
+            "assess_change_risk",
+            "check_approval",
         }
         writes = {
             "rerun_failed_jobs",
             "cancel_pipeline",
             "escalate_failure",
             "trigger_pipeline",
+            "request_approval",
+            "log_audit_event",
         }
+        approval = {"trigger_pipeline", "rerun_failed_jobs", "cancel_pipeline"}
         expected = {
-            "operator-console": reads,  # writes need an approval (item 8)
-            "monitoring-agent-staging": reads,
+            # Its writes go through Christopher's approval (item 8).
+            "operator-console": reads
+            | approval
+            | {"request_approval", "log_audit_event"},
+            "monitoring-agent-staging": reads | {"log_audit_event"},
             "deployment-agent-staging": {
                 "get_pipeline_status",
                 "list_artifacts",
+                "assess_change_risk",
+                "check_approval",
                 "trigger_pipeline",
+                "request_approval",
+                "log_audit_event",
             },
             "incident-agent-staging": {
                 "get_pipeline_status",
@@ -190,6 +202,7 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
                 "rerun_failed_jobs",
                 "cancel_pipeline",
                 "escalate_failure",
+                "log_audit_event",
             },
             "pr-review-agent": {
                 "get_pipeline_status",
@@ -198,17 +211,19 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
             },
         }
         for identity, tools in expected.items():
-            granted = {
-                tool
+            decisions = {
+                tool: await policy.decide(
+                    identity, "cicd", "tools", tool, read_only=tool in reads
+                )
                 for tool in reads | writes
-                if (
-                    await policy.decide(
-                        identity, "cicd", "tools", tool, read_only=tool in reads
-                    )
-                ).allowed
             }
+            granted = {tool for tool, d in decisions.items() if d.allowed}
+            gated = {tool for tool, d in decisions.items() if d.needs_approval}
             with self.subTest(identity):
                 self.assertEqual(granted, tools)
+                self.assertEqual(
+                    gated, approval if identity == "operator-console" else set()
+                )
 
     async def test_read_grants_never_reach_write_tools(self) -> None:
         """`@read` covers analyze_failure, but no write tool, even with a read-looking name."""

@@ -94,7 +94,7 @@ class GuardTests(StoreTestCase):
         )
 
     async def test_a_role_without_a_limit_may_not_write(self) -> None:
-        refused = await self.guard.check("operator-console", "cancel_pipeline")
+        refused = await self.guard.check("event-poller", "cancel_pipeline")
         self.assertEqual(refused.code.value, "BUDGET_EXHAUSTED")
         self.assertIn("no write budget", refused.message)
         self.assertIsNone(

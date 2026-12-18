@@ -124,7 +124,7 @@ Collaboration patterns:
 
 ### 4.2 `cicd` (CI/CD domain)
 
-Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: the packages are public). Credential: GitHub App `lm-ops-cicd`. Read tools since item 3 ([`cicd-server.md`](cicd-server.md)); failure analysis and the rerun, cancel, trigger and escalate tools since item 5 ([`incident-agent.md`](incident-agent.md)); approval tools in item 8.
+Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: the packages are public). Credential: GitHub App `lm-ops-cicd`. Read tools since item 3 ([`cicd-server.md`](cicd-server.md)); failure analysis and the rerun, cancel, trigger and escalate tools since item 5 ([`incident-agent.md`](incident-agent.md)); approval tools since item 8 ([`approvals.md`](approvals.md)).
 
 | Tool | What it does | Kind |
 |---|---|---|
@@ -136,10 +136,10 @@ Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: th
 | `rerun_failed_jobs` | Reruns failed jobs within the retry budget | Write |
 | `cancel_pipeline` | Cancels a run | Write |
 | `escalate_failure` | Records a failure a rerun can't fix as an issue (one per branch and workflow) | Write |
-| `assess_change_risk` | Risk score and reasons for a commit, PR, plan or cleanup | Read |
-| `request_approval` | Starts an approval for one fingerprint (section 5.4) | Write |
-| `check_approval` | State of the approval for a fingerprint | Read |
-| `log_audit_event` | Records a decision and its justification | Write (audit only) |
+| `assess_change_risk` | Risk score and reasons for a PR or commit (plans and cleanups from items 14 and 15) | Read |
+| `request_approval` | Asks Christopher to approve one action on one target; the server works out the fingerprint (section 5.4) | Write |
+| `check_approval` | State of an approval request: pending, approved, used, rejected, expired or invalid | Read |
+| `log_audit_event` | Records a decision and its justification in the audit log | Write (audit only) |
 
 Resources: release checklist, migration policy, workflow definitions. Prompts: `triage-pipeline-failure`, `release-readiness`.
 
@@ -313,38 +313,45 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 
 ### 5.4 Approvals
 
-How an approval works:
+How an approval works (built in item 8, [`approvals.md`](approvals.md)):
 
-1. An agent (or the console) calls `request_approval` with a kind and a fingerprint.
-2. `lm-ops-cicd` dispatches an approval workflow whose job waits on the protected environment `staging-approval`, with Christopher as required reviewer. The job summary shows the risk score, the reasons and the fingerprint; an ntfy push tells Christopher.
-3. Christopher approves or rejects in GitHub.
-4. The server that will do the work verifies the approval itself through GitHub: dispatched by `lm-ops-cicd`, approved by Christopher's account, same fingerprint, not expired. It never trusts an agent's or another server's claim.
+1. An agent (or the console) calls `request_approval` with an action and a target. The server works out the fingerprint itself from GitHub's current state (D30).
+2. `lm-ops-cicd` dispatches `.github/workflows/approval.yml` on `master`. Its run title names the request, action, target and fingerprint; its first job's summary shows the risk score and reasons; its second job waits on the protected environment `staging-approval`, with Christopher as required reviewer. (The ntfy push arrives with the monitoring agent in item 12.)
+3. Christopher approves or rejects in GitHub (**Review deployments**).
+4. The server that will do the work verifies the approval itself through GitHub: a run of `approval.yml` from `master`, dispatched by `lm-ops-cicd[bot]`, titled with the same action, target and fingerprint, less than 24 hours old, approved by Christopher in `staging-approval`. It never trusts an agent's or another server's claim (D29).
+5. The approval is used once, after the freeze switch and the budget let the call through (D31).
 
 | Action | Fingerprint |
 |---|---|
-| Deploy or merge | Commit SHA |
-| Terraform apply | Hash of the saved plan |
-| Branch cleanup | Hash of the exact branch list |
-| Database restore | Backup ID |
-| Rollback | Target commit SHA |
+| Merge | The PR's head commit SHA |
+| Start a workflow (`trigger_pipeline`) | The branch's head commit SHA |
+| Rerun or cancel a run | Run ID and attempt (`51:2`) |
+| Deploy or rollback (item 10) | Target commit SHA |
+| Terraform apply (item 15) | Hash of the saved plan |
+| Branch cleanup (item 14) | Hash of the exact branch list |
+| Database restore (item 18) | Backup ID |
 
-Approvals expire after 24 hours. New commits, or a new plan, need a new approval.
+Approvals expire after 24 hours. A new commit, run attempt or plan needs a new approval; a new request cancels the older ones still waiting for the same target.
 
 Always needs approval: rollbacks of a running service, Terraform applies, branch deletions, database restores. Needs approval when the risk score reaches 3: deploys and merges. Never needs approval: reruns within budget, restarts during an open incident, and a failed deploy putting the previous images back.
 
-Starting risk score (tuned in item 8; based on the caution areas in `AGENTS.md`):
+Risk score (set in item 8, `ops/common/risk.py`; based on the caution areas in `AGENTS.md`). Each kind counts once:
 
 | Change touches | Points |
 |---|---|
 | `backend/alembic/versions/` (schema change) | 4 |
-| Payment, money, overdue, late-charge or audit code (`services/payment.py`, `money.py`, `overdue.py`, `audit.py`, related models) | 3 |
-| Auth and permissions (`core/security.py`, `services/auth.py`, `api/dependencies.py`) | 3 |
-| CI workflows, `ops/policy.yaml` or Terraform | 3 |
+| Auth and permissions (`core/security.py`, `api/dependencies.py`, `api/routes/auth.py`, `services/auth.py`, `schemas/auth.py`, `models/user.py`) | 3 |
+| Loan, payment, fee or audit logic: anything else under `backend/app/services/`, `models/` or `schemas/` (D32) | 3 |
+| CI workflows, `ops/policy.yaml` or Terraform | 3 each |
 | More than 20 files or 500 changed lines | 1 |
+
+Levels: low 0 to 2, medium 3 to 5, high 6 or more.
 
 CI not green, or an open incident, blocks a deploy whatever the score. The target is a handful of approvals a week, so each one gets read.
 
-Escalation, adapted to one approver: re-notify after 4 hours; expire after 24 hours (fail closed). There's no emergency bypass for staging: Christopher acts by hand and logs it with `log_audit_event`.
+Escalation, adapted to one approver: re-notify after 4 hours (item 12); expire after 24 hours (fail closed). There's no emergency bypass for staging: Christopher acts by hand and logs it with `log_audit_event`.
+
+The console's writes always need an approval for their exact target; agents' routine writes (reruns within budget, starting CI) don't (D33).
 
 ### 5.5 Audit trail
 
@@ -569,6 +576,11 @@ Item 19 adds a test for each mitigation that can be tested.
 | D26 | The ops store is PostgreSQL in a container under `lmops`; each operation opens one short connection (psycopg) | One shared truth for every process and, later, every server copy; nothing to reconnect after a restart; traffic is a few writes a minute | SQLite (one machine only, and item 17 runs two server copies); a pooled connection per process (more state for no gain at this volume) |
 | D27 | The freeze switch and the write budgets are checked by every server, in the access middleware, before any write; fail closed | Can't be forgotten in a grant; agents can't skip them; a store outage stops writes, not reads | `when: [freeze_off]` on each write grant (easy to miss in a new grant); budgets counted by the agents (they could be wrong or lie) |
 | D28 | The dispatcher holds no keys and starts each handler as its own process with numbers only from the event; the poller is an MCP client with a read-only identity | An event can't make the dispatcher act as an agent or run anything but a known handler; the poller needs no GitHub credential | One process running every agent (one compromise reaches every key); the poller calling GitHub with a server's App key |
+| D29 | Approvals are GitHub environment reviews on a dispatched workflow run; the server verifies the run itself, and the ops store only remembers which run holds which request and which were used | GitHub records who approved what; Christopher already uses it on his phone; nothing in the store can make an unapproved run count | A notification button calling back into the server (an inbound endpoint and its own sign-in); approvals as rows in the ops store (anything that can write the store could approve); PR reviews (they approve code, not an action on a target) |
+| D30 | The server works out every fingerprint from GitHub's current state; callers name only the action and the target | An approval for one commit can't be used for another; a new commit or run attempt voids it by itself | The caller passes the fingerprint (it could be wrong or lie); approvals per target only (a new commit would ride on an old approval) |
+| D31 | One approval allows one call; it is marked used (a row keyed by the run) after the freeze and budget checks pass, before the call runs | A replay can't repeat an action; a frozen or over-budget call doesn't waste the approval; two simultaneous calls can't both use it | Valid for any number of calls for 24 hours (a loop could repeat a destructive action); marked after the call (both of two simultaneous calls would pass) |
+| D32 | The money risk factor covers all of `services/`, `models/` and `schemas/` (auth files count as auth) | New money logic arrives in new files (PR #11's `late_fees.py`); a false alarm costs a click, a miss lets an unreviewed money change through | A list of today's money files (misses new ones) |
+| D33 | The console's writes need an approval for their exact target; agents' routine writes don't | The console runs a general model on whatever is pasted or read (logs, PR text), so it's the easiest to steer; agents' writes are narrow, budgeted and checked by the server | The console writes freely because it is "Christopher" (one injected instruction could act); every agent write approved (dozens of clicks a week, and approvals stop being read) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -616,6 +628,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 
 - **One laptop.** Two copies of a server show how failover works, not real availability. Staging and monitoring stop when the laptop sleeps; the external heartbeat reports it.
 - **One approver.** The course's escalation levels collapse to re-notify, then expire.
+- **Starting a workflow can't be pinned to a commit.** GitHub's `workflow_dispatch` takes a branch, so a push in the moment between the approval check and the dispatch would run CI on the new commit. Merges (item 14) pass the approved SHA to GitHub, which refuses if the head moved.
 - **Stand-ins for the course's examples:** GitHub Actions for Jenkins, Docker for Kubernetes, a private GitHub repo for an incident platform such as PagerDuty.
 - **More than a one-person app needs.** It's built this way to practice the patterns; a real solo setup would use two or three servers.
 
