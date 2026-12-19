@@ -69,3 +69,14 @@ infra/production.env
 
 # Docker overrides
 docker-compose.override.yml
+
+# Terraform: state and plans stay outside the repository (docs/ops/platform.md);
+# the provider lock files (.terraform.lock.hcl) are committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+*.tfvars
+crash.log
+crash.*.log
