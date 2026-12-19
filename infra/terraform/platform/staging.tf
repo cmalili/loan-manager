@@ -55,8 +55,10 @@ resource "docker_container" "staging_db" {
     read_only = true
   }
 
+  # Over TCP: while the image creates a new database it runs a temporary
+  # server on the Unix socket only, which then shuts down.
   healthcheck {
-    test     = ["CMD-SHELL", "pg_isready -U loan_manager -d loan_manager"]
+    test     = ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U loan_manager -d loan_manager"]
     interval = "5s"
     timeout  = "5s"
     retries  = 10

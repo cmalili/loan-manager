@@ -51,8 +51,9 @@ ok() {
   passed+=("$*")
 }
 wait_ready() { # container user database
+  # Over TCP, so the image's temporary setup server (socket only) doesn't count.
   for _ in $(seq 60); do
-    docker exec "$1" pg_isready -q -U "$2" -d "$3" && return 0
+    docker exec "$1" pg_isready -q -h 127.0.0.1 -U "$2" -d "$3" && return 0
     sleep 1
   done
   fail "$1 never became ready"
@@ -70,10 +71,10 @@ docker run -d --name lmops-ops-store --restart unless-stopped \
   -e POSTGRES_USER=lmops_ops -e POSTGRES_DB=lmops_ops \
   -e POSTGRES_PASSWORD="$ops_password" \
   "$client"
+echo "Pulled $client as $(docker image inspect "$client" --format '{{index .RepoDigests 0}}')"
 wait_ready lmops-ops-store lmops_ops lmops_ops
 docker exec lmops-ops-store psql -q -U lmops_ops -d lmops_ops -v ON_ERROR_STOP=1 \
   -c "CREATE TABLE rehearsal (note text); INSERT INTO rehearsal VALUES ('made by hand in item 7');"
-echo "Pulled $client as $(docker image inspect "$client" --format '{{index .RepoDigests 0}}')"
 echo "::endgroup::"
 
 echo "::group::2. Move it aside, plan, apply"
