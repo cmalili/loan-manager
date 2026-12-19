@@ -14,7 +14,7 @@ Lesson: Infrastructure as Code with MCP Integration (declarative configuration, 
 | `platform` | Network `lmops-ops`; volume `lmops-ops-store` (imported); container `lmops-ops-store` on 127.0.0.1:15432; network `lmops-staging`; volume `lmops-staging-db`; container `lmops-staging-db` (no published port; `postgres:5432` on `lmops-staging`); image `postgres:16-alpine` | `lmops`, by hand until item 15 | `~lmops/.local/state/lm-ops/terraform/platform.tfstate` |
 | `governance` | Ruleset `master gate`; environment `staging-approval`; its deployment branch policy `master` (all three imported) | Christopher only | `~cmalili/.local/state/loan-manager-governance/terraform.tfstate` |
 
-The backend and frontend aren't here: the `containers` server deploys them from item 10, onto `lmops-staging`, and leaves anything labelled `lmops.managed-by=terraform` alone. Prometheus and Grafana join `platform` in item 11.
+The backend and frontend aren't here: the `containers` server deploys them (item 10a, [`containers.md`](containers.md)) onto `lmops-staging`, and leaves anything labelled `lmops.managed-by=terraform` alone. Prometheus and Grafana join `platform` in item 11.
 
 **Passwords never reach Terraform** (D34). Each database container mounts its password file (`~/.config/lm-ops/ops-store.password`, `staging-db.password`, mode 0600) read-only at `/run/secrets/postgres-password`, and the image reads it only when it creates an empty database (`POSTGRES_PASSWORD_FILE`). Terraform checks that the file exists and never opens it, so no password is in a container's environment, `docker inspect`, the state, a plan or CI's logs. CI checks all of these on every pull request.
 

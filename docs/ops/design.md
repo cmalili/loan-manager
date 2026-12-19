@@ -226,35 +226,36 @@ SLOs: pipeline success at least 95% over 7 days; p95 queue time under 5 minutes;
 
 ### 4.5 `containers` (container orchestration)
 
-Wraps the rootless Docker daemon that runs staging. Credentials: the `lmops` Docker socket, and GitHub App `lm-ops-reader` (read-only, to verify approvals).
+Wraps the rootless Docker daemon that runs staging. Credentials: the `lmops` Docker socket, and GitHub App `lm-ops-reader` (read-only: CI results and approval checks). Built in item 10a; how to run it is in [`containers.md`](containers.md).
 
 | Tool | What it does | Kind |
 |---|---|---|
-| `get_service_status` | Containers, image commits and health | Read |
-| `get_service_logs` | Recent logs of an app service, redacted and bounded | Read |
-| `check_health` | `/health`, `/ready` and a smoke test | Read |
-| `plan_deploy` | What deploying a commit would change: images, pending migrations, risk | Read |
-| `deploy_application` | Deploys a commit (steps below); returns a deployment ID | Write |
-| `get_deployment_status` | Progress and result of a deployment | Read |
-| `rollback_application` | Redeploys a previous commit | Write; approval |
-| `restart_service` | Restarts `backend` or `frontend` | Write; for the incident agent, only during an incident |
-| `scale_service` | Sets the number of `backend` replicas (1 to 3) | Write |
+| `get_service_status` | Containers, image commits and health, against the desired commit | Read |
+| `get_service_logs` | Recent logs of `backend`, `frontend` or `database`, redacted and bounded | Read |
+| `check_health` | `/health`, `/ready`, the frontend, and a smoke test against the fake data | Read |
+| `plan_deploy` | What deploying (or rolling back to) a commit would do: CI, images, migrations, risk, blockers, whether an approval is needed | Read |
+| `deploy_application` | Deploys a commit (steps below); returns a deployment ID at once | Write; approval when the plan needs one |
+| `get_deployment_status` | Steps and result of a deployment | Read |
+| `rollback_application` | Redeploys an earlier, successfully deployed commit | Write; approval |
 | `backup_database` | `pg_dump` of staging into the backup folder | Write |
-| `restore_database` | Restores a named backup | Write; approval |
+| `restart_service` | Restarts `backend` or `frontend` | Item 13: for the incident agent, only during an incident |
+| `scale_service` | Sets the number of `backend` replicas (1 to 3) | Item 17: needs the load balancer |
+| `restore_database` | Restores a named backup | Item 18: approval |
 
-Resources: staging runbooks. Prompts: one per runbook.
+Resources: staging runbooks. Prompts: one per runbook (item 13).
 
-`deploy_application` steps:
+`deploy_application` steps, as built:
 
-1. Check preconditions: CI green for the commit, approval verified when the risk score needs one, deploy lock free, freeze off, no open incident.
-2. Back up the staging database.
-3. Pull the exact backend and frontend images for the commit from GHCR.
-4. Run `alembic upgrade head`.
-5. Start the new containers.
-6. Wait for `/ready`, then run a smoke test against the fake data.
-7. If any check fails, put the previous images back (automatic: the failed deploy cleans up after itself) and report.
+1. Plan. Blockers refuse the call: CI not green for the commit, an image missing in GHCR, writes frozen, a deployment running (the lock, D38), or an older commit than the deployed one (going back is a rollback). An approval for this exact commit is needed for a first deploy, a commit not on `master`, a risk score at the threshold, or history unrelated to the deployed commit (D41).
+2. Back up the staging database (`pg_dump`, private file, newest 20 kept).
+3. Pull the exact backend and frontend images for the commit from GHCR (D43).
+4. Run `alembic upgrade head` in a one-off container of the new backend image. It runs in one transaction: a failed migration leaves the database as it was, and nothing is switched.
+5. Make sure the smoke-test user exists; seed fake data if the database has no borrowers (D42).
+6. Switch: the running containers are stopped and kept as `-previous`; the new ones start (D40).
+7. Wait for `/ready` and the frontend, then run the smoke test: log in, list borrowers (the fake ones must be there), overdue loans, dashboard.
+8. On success, remove the `-previous` containers. If anything fails after the switch, the previous containers come back by themselves (status `reverted`), and the failing backend's last log lines are kept in the record.
 
-A migration that already ran is not reverted automatically. The report says so, and restoring the database needs approval. Migrations should therefore stay backward-compatible: add first, remove later.
+A migration that already ran is not reverted automatically: the previous images run on the migrated database, and the report says so. Restoring the database needs approval (item 18). Migrations should therefore stay backward-compatible: add first, remove later. A rollback skips migrations for the same reason. Checking for an open incident before a deploy arrives with incidents (items 12 and 13).
 
 This server only touches the app services (`backend`, `frontend`), plus backups and restores of the staging database. The database container, the ops store and the monitoring stack belong to Terraform (section 4.6).
 
@@ -292,14 +293,14 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 | | `cicd` | `git` | `monitoring` | `containers` | `iac` |
 |---|---|---|---|---|---|
 | Monitoring agent | Read | Read (incl. stale branches, repo health) | Read; send alerts; open incidents from firing alerts | Read | Check drift |
-| Deployment agent | Run pipelines; request approvals | Merge, branch, tag; delete branches (approved) | Read | Deploy; roll back (approved); scale; back up | Plan; apply platform (approved) |
+| Deployment agent | Run pipelines; request approvals | Merge, branch, tag; delete branches (approved) | Read | Deploy (approved when the plan says so); roll back (approved); back up; scale (item 17) | Plan; apply platform (approved) |
 | Incident agent | Logs and analysis; rerun, rebuild, cancel | Read | Update and resolve incidents | Restart app services (during an incident only) | Read |
 | PR review agent | Read | Review, comment, add `ai-flagged` | None | None | None |
 | Operator console | Read\* | Read\* | Read | Read\* | Read\* |
 
 \* plus writes, each only with an approval the console requested.
 
-"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. For `git` (item 6): the PR review agent gets the read tools, `post_review_comment` and `flag_pr`; the monitoring and incident agents and the operator get the read tools; the deployment agent gets nothing until item 14. The table per tool is in [`access-control.md`](access-control.md).
+"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. For `git` (item 6): the PR review agent gets the read tools, `post_review_comment` and `flag_pr`; the monitoring and incident agents and the operator get the read tools; the deployment agent gets nothing until item 14. For `containers` (item 10a): the monitoring agent and the operator get every read-only tool; the deployment agent gets status, health, plans, deployments, `deploy_application`, `rollback_application` (approval) and `backup_database`; the incident agent gets status, logs, health and deployments; the operator's deploys and rollbacks each need an approval. The table per tool is in [`access-control.md`](access-control.md).
 
 ### 5.3 Contextual rules
 
@@ -364,11 +365,12 @@ Every server writes one JSON line per call: time, correlation ID, identity, role
 | GitHub App `lm-ops-cicd` | `cicd` | Actions, contents and pull requests read (item 3); Actions write and issues write for reruns, cancels, dispatches and escalations (item 5) | Installation tokens last at most an hour and cover this repository only; reads use a read-only token, and only write tools get the token with write permissions; private key rotated quarterly |
 | GitHub App `lm-ops-git` | `git` | Pull requests read and write; contents and checks read (item 6). Contents write arrives with Git operations (item 14) | Same; reads use a read-only token |
 | GitHub App `lm-ops-monitoring` | `monitoring` | Actions read on the main repo; issues write on the incidents repo | Same |
-| GitHub App `lm-ops-reader` | `containers`, `iac` | Actions and contents read (approval checks) | Same |
+| GitHub App `lm-ops-reader` | `containers`, `iac` | Actions, contents and metadata read: CI results and approval checks (item 10a) | Same |
 | Agent keys (5) | Each agent; the Claude app | Its own role | Rotated quarterly, or at once if exposed |
 | Model API key | Agent runtime (`~lmops/.config/lm-ops/openai.key`) | Model calls, within the weekly cap | A separate OpenAI project for lm-ops; rotated if exposed |
 | ntfy topic, Healthchecks ping URL | `monitoring` | Notifications, heartbeat | Rotated if exposed |
 | Staging database password | A file under `lmops` (`~/.config/lm-ops/staging-db.password`), mounted read-only into the database container (item 9); the `containers` server passes it to the backend (item 10). Never in Terraform's state (D34) | The staging database only | Generated |
+| Staging signing key and smoke-test password | Files under `lmops` (`~/.config/lm-ops/staging-auth.secret`, `staging-smoke.password`); the `containers` server passes them to the backend containers it starts (item 10a) | Staging's login tokens; the smoke-test user, which sees fake data only | Generated |
 | Rootless Docker socket | `containers`, `iac` (as `lmops`) | `lmops`'s own daemon, not root | Not applicable |
 | Christopher's GitHub admin access | Christopher | Governance changes; GitHub App settings | Never stored under `lmops` |
 
@@ -585,6 +587,12 @@ Item 19 adds a test for each mitigation that can be tested.
 | D35 | The ops store's volume is imported; its hand-made container is retired and recreated by Terraform | The data stays where it is; the old container's environment holds the password, which importing it would copy into the state and print in the plan | Importing the container (password in state and plan); a new volume and a restore (needless risk to the data) |
 | D36 | State in Terraform's local backend, outside the repository, in the account that applies it (`lmops` for platform, Christopher for governance), with 30 dated backups | One laptop and one operator: no extra account or credential; agents never reach the governance state; file locking covers one machine | A hosted backend (another account and credential for one laptop); the state in the ops store's PostgreSQL (the platform manages that very database) |
 | D37 | CI applies the platform to the runner's own Docker on every pull request and checks the result; governance is only validated in CI | Import mistakes, perpetual diffs, leaked passwords and lost data show up before the laptop; no credential that could change GitHub settings reaches CI | Validation only (misses what only an apply shows); a plan against the laptop (CI would need a way into it) |
+| D38 | Deployments are rows in the ops store; a unique index on running rows is the deploy lock; the desired state is the newest successful deployment | The lock survives restarts and can't be held twice (PostgreSQL refuses the second row); the history and the desired commit are where the other servers and agents can read them; a crash leaves a row that the next plan marks interrupted | A lock file (lost or stuck on a crash, invisible to other servers); Docker labels only (no history, no lock) |
+| D39 | The server speaks the Docker Engine API over `lmops`'s socket with its own small client | No shell commands, so nothing to inject; structured answers instead of parsed text; no new dependency (the HTTP library is already used) | The `docker` CLI in a subprocess (text parsing, argument injection); the Docker SDK for Python (a synchronous dependency) |
+| D40 | A deploy keeps the old containers, stopped, as `-previous` until the new version passes the smoke test; any failure after the switch puts them back by itself; migrations aren't reverted | The revert is a rename and a start: fast, and it needs nothing from GHCR; the deployment records why it failed | Blue-green on two ports (needs the load balancer of item 17); recreating the old containers from their images (slower, more steps that can fail); reverting migrations (can destroy data) |
+| D41 | Deploy approvals are asked for by `cicd` (it holds the App that can start the approval workflow) and verified by `containers` with its own read-only App; they are needed for a first deploy, a commit not on `master`, a risk score at the threshold, unrelated history, and every rollback | Routine green builds of `master` deploy without a click; anything unusual waits for Christopher; the containers server can't start workflows, only read them | Every deploy approved (approvals stop being read); none (a branch commit or a risky migration could ship unseen); giving `containers` write access to Actions |
+| D42 | The smoke test logs in as a staging-only user and reads fake data; a script seeds that data only into an empty database and refuses to run unless `APP_ENV=staging` | Health endpoints miss bugs that only show with data; the seed can't run against a real database by mistake, and no real borrower data is needed | Health endpoints only; a copy of real data (forbidden by the data rules) |
+| D43 | Staging runs only images CI built and published, by commit tag; images for a branch are published only by a manual CI run with `publish_images` | What runs is what CI tested; branch images exist only when someone asks for them, and deploying one still needs an approval (D41) | Building on the laptop (not the tested image); publishing every branch (untested code always deployable, GHCR clutter) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 

@@ -131,6 +131,33 @@ SCHEMA: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        3,
+        """
+        -- Item 10: staging deployments, newest first. At most one runs at a
+        -- time (the deploy lock: a second insert as 'running' fails), and the
+        -- latest that succeeded is what staging should be running.
+        CREATE TABLE deployments (
+            id              bigserial   PRIMARY KEY,
+            kind            text        NOT NULL,
+            sha             text        NOT NULL,
+            previous_sha    text,
+            status          text        NOT NULL,
+            requested_by    text        NOT NULL,
+            correlation_id  text,
+            approval_run_id bigint,
+            steps           jsonb       NOT NULL DEFAULT '[]'::jsonb,
+            error           text,
+            created_at      timestamptz NOT NULL DEFAULT now(),
+            finished_at     timestamptz
+        );
+        CREATE UNIQUE INDEX deployments_one_at_a_time
+            ON deployments ((true)) WHERE status = 'running';
+        CREATE INDEX deployments_recent ON deployments (created_at DESC);
+        CREATE INDEX deployments_succeeded
+            ON deployments (created_at DESC) WHERE status = 'succeeded';
+        """,
+    ),
 ]
 LATEST = SCHEMA[-1][0]
 

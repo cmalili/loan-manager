@@ -13,10 +13,10 @@ from typing import Any
 from ops.common.approvals import WORKFLOW_FILE
 from ops.common.errors import OpsError
 from ops.common.github import GitHubClient
+from ops.common.registry import RegistryClient
 from ops.common.serve import github_auth, run_server
 from ops.servers.cicd.approvals import ApprovalService
 from ops.servers.cicd.config import CICD_PERMISSIONS, CicdSettings, load_settings
-from ops.servers.cicd.registry import RegistryClient
 from ops.servers.cicd.server import build_server
 from ops.servers.cicd.service import CicdService
 

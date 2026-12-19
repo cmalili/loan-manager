@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 import secrets
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
@@ -44,6 +45,9 @@ ACTIONS: dict[str, str] = {
     "trigger_pipeline": "the branch's head commit",
     "rerun_failed_jobs": "the run and its attempt",
     "cancel_pipeline": "the run and its attempt",
+    # Item 10: staging deploys and rollbacks; the target is commit:<sha>.
+    "deploy": "the commit deployed to staging",
+    "rollback": "the commit staging goes back to",
 }
 
 _REQUEST_ID = re.compile(r"^apr-[0-9a-f]{12}$")
@@ -58,8 +62,21 @@ class Subject:
     """What an approval is for."""
 
     action: str
-    target: str  # pr:11, master, run:123
+    target: str  # pr:11, master, run:123, commit:<sha>
     fingerprint: str  # worked out by the server, never given by the caller
+
+
+# The approval a call used, set by ApprovalGate.consume for the rest of that
+# call: a tool that may need an approval itself (a risky deploy) sees that the
+# call already has one, instead of asking for a second.
+APPROVED: ContextVar[tuple[Subject, int] | None] = ContextVar("approved", default=None)
+_CHECKED: ContextVar[tuple[Subject, int] | None] = ContextVar("checked", default=None)
+
+
+def approved_run(subject: Subject) -> int | None:
+    """The approval run this call already used for `subject`, if any."""
+    found = APPROVED.get()
+    return found[1] if found is not None and found[0] == subject else None
 
 
 def new_request_id() -> str:
@@ -400,6 +417,7 @@ class ApprovalGate:
             )
         except OpsError as err:  # GitHub couldn't confirm it: fail closed
             return err, None
+        _CHECKED.set((subject, request.run_id))
         return None, request.run_id
 
     async def consume(
@@ -424,4 +442,7 @@ class ApprovalGate:
                 ErrorCode.APPROVAL_REQUIRED,
                 "That approval was used by another call a moment ago; each approval allows one call.",
             )
+        checked = _CHECKED.get()
+        if checked is not None and checked[1] == run_id:
+            APPROVED.set(checked)
         return None

@@ -27,9 +27,9 @@ on:
         description: What Christopher is asked to allow
         required: true
         type: choice
-        options: [merge, trigger_pipeline, rerun_failed_jobs, cancel_pipeline]
+        options: [merge, trigger_pipeline, rerun_failed_jobs, cancel_pipeline, deploy, rollback]
       target:
-        description: The exact target (pr:11, a branch, run:123)
+        description: The exact target (pr:11, a branch, run:123, commit:<sha>)
         required: true
         type: string
       fingerprint:

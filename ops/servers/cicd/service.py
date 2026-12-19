@@ -24,6 +24,7 @@ from ops.common.markdown import block as _block
 from ops.common.markdown import code as _code
 from ops.common.markdown import plain as _plain
 from ops.common.redact import redact, redact_lines
+from ops.common.registry import RegistryClient
 from ops.servers.cicd import failures
 from ops.servers.cicd import logs as job_logs
 from ops.servers.cicd.models import (
@@ -46,7 +47,6 @@ from ops.servers.cicd.models import (
     TriggeredRun,
     WorkflowRuns,
 )
-from ops.servers.cicd.registry import RegistryClient
 
 # Seconds each kind of data stays fresh in the cache.
 TTL = {

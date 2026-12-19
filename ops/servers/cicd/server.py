@@ -346,7 +346,12 @@ def build_server(
     async def request_approval(
         action: Annotated[
             Literal[
-                "merge", "trigger_pipeline", "rerun_failed_jobs", "cancel_pipeline"
+                "merge",
+                "trigger_pipeline",
+                "rerun_failed_jobs",
+                "cancel_pipeline",
+                "deploy",
+                "rollback",
             ],
             Field(description="What Christopher is asked to allow"),
         ],
@@ -357,7 +362,8 @@ def build_server(
                 max_length=200,
                 pattern=r"^[A-Za-z0-9._/:-]+$",
                 description="pr:<number> for merge, a branch for trigger_pipeline, "
-                "run:<run id> for rerun_failed_jobs and cancel_pipeline",
+                "run:<run id> for rerun_failed_jobs and cancel_pipeline, "
+                "commit:<40-character SHA> for deploy and rollback (staging)",
             ),
         ],
         reason: Reason,

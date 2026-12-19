@@ -25,7 +25,7 @@ from typing import Any
 
 from mcp.shared.exceptions import MCPError
 
-from ops.common import errors
+from ops.common import approvals, errors
 from ops.common.auth import current_identity
 from ops.common.errors import ErrorCode, OpsError
 from ops.common.guard import WriteGuard
@@ -98,6 +98,8 @@ class AccessMiddleware:
 
         if method == "tools/call":
             name = str(params.get("name", ""))
+            # Each call starts with no approval used (ops/common/approvals.py).
+            approvals.APPROVED.set(None)
             read_only = await self._read_only(name)
             decision = await policy.decide(
                 who,
