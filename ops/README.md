@@ -17,6 +17,8 @@ The ops layer of Loan Manager: MCP servers, agents and tools that operate CI and
 
 It runs on the laptop under the `lmops` user with the system Python (3.10 on Pop!_OS 22.04), separately from the backend (Python 3.12 in Docker).
 
+The databases it uses (the ops store, staging's PostgreSQL) and the GitHub settings that govern it are Terraform configurations in `infra/terraform` ([platform guide](../docs/ops/platform.md)).
+
 ## Develop
 
 From the repository root:

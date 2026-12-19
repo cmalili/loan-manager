@@ -271,10 +271,10 @@ Wraps Terraform. Credentials: the `lmops` Docker socket (for the Docker provider
 
 | Terraform config | Manages | Who applies it |
 |---|---|---|
-| `infra/terraform/platform` | Docker network, volumes (with `prevent_destroy`), staging Postgres, ops store, Prometheus, Grafana | The deployment agent through `iac`, with approval; Christopher |
-| `infra/terraform/governance` | Branch protection and required checks; the `staging-approval` environment | Christopher only, by hand, with his own admin access |
+| `infra/terraform/platform` | Networks, volumes (with `prevent_destroy`), staging Postgres and the ops store (item 9); Prometheus and Grafana (item 11) | The deployment agent through `iac`, with approval; Christopher |
+| `infra/terraform/governance` | The `master gate` ruleset (required checks, no deletion or force push) and the `staging-approval` environment with its `master` deployment policy | Christopher only, by hand, with his own GitHub sign-in |
 
-The platform state lives under `lmops`, is locked during runs and is backed up before every apply. The governance state stays in Christopher's own account. Agents never see plans or state unredacted.
+The platform state lives under `lmops`, is locked during runs and is backed up before every apply. The governance state stays in Christopher's own account. Agents never see plans or state unredacted. Item 9 built both configurations ([`platform.md`](platform.md)); passwords reach the databases as files and never enter the state (D34).
 
 ## 5. Access control
 
@@ -368,7 +368,7 @@ Every server writes one JSON line per call: time, correlation ID, identity, role
 | Agent keys (5) | Each agent; the Claude app | Its own role | Rotated quarterly, or at once if exposed |
 | Model API key | Agent runtime (`~lmops/.config/lm-ops/openai.key`) | Model calls, within the weekly cap | A separate OpenAI project for lm-ops; rotated if exposed |
 | ntfy topic, Healthchecks ping URL | `monitoring` | Notifications, heartbeat | Rotated if exposed |
-| Staging database password | Terraform platform; backend container | The staging database only | Generated |
+| Staging database password | A file under `lmops` (`~/.config/lm-ops/staging-db.password`), mounted read-only into the database container (item 9); the `containers` server passes it to the backend (item 10). Never in Terraform's state (D34) | The staging database only | Generated |
 | Rootless Docker socket | `containers`, `iac` (as `lmops`) | `lmops`'s own daemon, not root | Not applicable |
 | Christopher's GitHub admin access | Christopher | Governance changes; GitHub App settings | Never stored under `lmops` |
 
@@ -581,6 +581,10 @@ Item 19 adds a test for each mitigation that can be tested.
 | D31 | One approval allows one call; it is marked used (a row keyed by the run) after the freeze and budget checks pass, before the call runs | A replay can't repeat an action; a frozen or over-budget call doesn't waste the approval; two simultaneous calls can't both use it | Valid for any number of calls for 24 hours (a loop could repeat a destructive action); marked after the call (both of two simultaneous calls would pass) |
 | D32 | The money risk factor covers all of `services/`, `models/` and `schemas/` (auth files count as auth) | New money logic arrives in new files (PR #11's `late_fees.py`); a false alarm costs a click, a miss lets an unreviewed money change through | A list of today's money files (misses new ones) |
 | D33 | The console's writes need an approval for their exact target; agents' routine writes don't | The console runs a general model on whatever is pasted or read (logs, PR text), so it's the easiest to steer; agents' writes are narrow, budgeted and checked by the server | The console writes freely because it is "Christopher" (one injected instruction could act); every agent write approved (dozens of clicks a week, and approvals stop being read) |
+| D34 | Database passwords reach containers as read-only files (`POSTGRES_PASSWORD_FILE`); Terraform only checks that they exist | No password in a container's environment, `docker inspect`, Terraform's state, a plan or CI's logs (CI checks each) | Passwords as sensitive Terraform variables (the state stores them in plain text); Docker secrets (Swarm only) |
+| D35 | The ops store's volume is imported; its hand-made container is retired and recreated by Terraform | The data stays where it is; the old container's environment holds the password, which importing it would copy into the state and print in the plan | Importing the container (password in state and plan); a new volume and a restore (needless risk to the data) |
+| D36 | State in Terraform's local backend, outside the repository, in the account that applies it (`lmops` for platform, Christopher for governance), with 30 dated backups | One laptop and one operator: no extra account or credential; agents never reach the governance state; file locking covers one machine | A hosted backend (another account and credential for one laptop); the state in the ops store's PostgreSQL (the platform manages that very database) |
+| D37 | CI applies the platform to the runner's own Docker on every pull request and checks the result; governance is only validated in CI | Import mistakes, perpetual diffs, leaked passwords and lost data show up before the laptop; no credential that could change GitHub settings reaches CI | Validation only (misses what only an apply shows); a plan against the laptop (CI would need a way into it) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -628,6 +632,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 
 - **One laptop.** Two copies of a server show how failover works, not real availability. Staging and monitoring stop when the laptop sleeps; the external heartbeat reports it.
 - **One approver.** The course's escalation levels collapse to re-notify, then expire.
+- **Terraform state on one disk.** The platform and governance states and their backups live on the laptop until item 18 keeps copies elsewhere.
 - **Starting a workflow can't be pinned to a commit.** GitHub's `workflow_dispatch` takes a branch, so a push in the moment between the approval check and the dispatch would run CI on the new commit. Merges (item 14) pass the approved SHA to GitHub, which refuses if the head moved.
 - **Stand-ins for the course's examples:** GitHub Actions for Jenkins, Docker for Kubernetes, a private GitHub repo for an incident platform such as PagerDuty.
 - **More than a one-person app needs.** It's built this way to practice the patterns; a real solo setup would use two or three servers.
