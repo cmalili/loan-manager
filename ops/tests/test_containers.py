@@ -966,5 +966,28 @@ class DemuxTests(unittest.TestCase):
         self.assertEqual(demux(data), (b"output", b"err"))
 
 
+class ExecTests(unittest.IsolatedAsyncioTestCase):
+    async def test_waits_for_docker_to_record_the_exit_code(self) -> None:
+        inspected = []
+
+        def daemon(request: httpx2.Request) -> httpx2.Response:
+            path = request.url.path
+            if path.endswith("/exec"):
+                return httpx2.Response(201, json={"Id": "e1"})
+            if path.endswith("/start"):
+                return httpx2.Response(200, content=mux(1, b"done"))
+            inspected.append(path)
+            if len(inspected) == 1:  # the output ended; the exit isn't recorded yet
+                return httpx2.Response(200, json={"Running": True, "ExitCode": None})
+            return httpx2.Response(200, json={"Running": False, "ExitCode": 3})
+
+        client = DockerClient(
+            "unix:///tmp/x.sock", transport=httpx2.MockTransport(daemon)
+        )
+        self.assertEqual(await client.exec("db", ["true"]), (3, "done", ""))
+        self.assertEqual(len(inspected), 2)
+        await client.aclose()
+
+
 if __name__ == "__main__":
     unittest.main()

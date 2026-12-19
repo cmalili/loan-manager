@@ -11,6 +11,7 @@ length) and their bytes. `demux` splits them.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import struct
@@ -288,9 +289,13 @@ class DockerClient:
             ) from err
 
     async def _exit_code(self, exec_id: str) -> int:
-        info = (await self._request("GET", f"/exec/{exec_id}/json")).json()
-        code = info.get("ExitCode")
-        return -1 if code is None else int(code)
+        # The output can end a moment before Docker records the exit code.
+        for _ in range(50):
+            info = (await self._request("GET", f"/exec/{exec_id}/json")).json()
+            if not info.get("Running") and info.get("ExitCode") is not None:
+                return int(info["ExitCode"])
+            await asyncio.sleep(0.1)
+        return -1
 
     async def exec(
         self,
