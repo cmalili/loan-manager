@@ -230,6 +230,65 @@ jobs:
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: python -m unittest discover -s ops/tests -t . -v
 
+  # Infrastructure as code (item 9, docs/ops/platform.md). Both configurations
+  # are formatted and validated against their committed provider lock files;
+  # the platform is then applied to this runner's own Docker, rehearsing the
+  # laptop's steps and checking the result (tests/rehearse.sh). Governance is
+  # only validated here: no credential that could change GitHub settings ever
+  # reaches CI.
+  terraform:
+    name: Terraform checks and platform rehearsal
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Format check (terraform fmt)
+        run: terraform fmt -check -recursive -diff infra/terraform
+
+      # A missing lock file is generated, shown here and in the job summary,
+      # and fails the job at the end, so it gets reviewed and committed.
+      - name: Provider lock files
+        id: locks
+        run: |
+          missing=false
+          for dir in infra/terraform/platform infra/terraform/governance; do
+            if [ ! -f "$dir/.terraform.lock.hcl" ]; then
+              (cd "$dir" && terraform providers lock -no-color -platform=linux_amd64)
+              missing=true
+              cat "$dir/.terraform.lock.hcl"
+              {
+                echo "### Commit \`$dir/.terraform.lock.hcl\`"
+                echo '```hcl'
+                cat "$dir/.terraform.lock.hcl"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          echo "missing=$missing" >> "$GITHUB_OUTPUT"
+
+      - name: Validate governance (never applied in CI)
+        working-directory: infra/terraform/governance
+        run: |
+          terraform init -input=false -no-color -backend=false -lockfile=readonly
+          terraform validate -no-color
+
+      - name: Rehearse the platform on this runner's Docker
+        run: infra/terraform/platform/tests/rehearse.sh
+
+      - name: Lock files must be committed
+        if: ${{ steps.locks.outputs.missing == 'true' }}
+        run: |
+          echo "::error::Commit the provider lock files shown in the Provider lock files step."
+          exit 1
+
   # The merge gate (docs/ops/pr-review.md). Deterministic scanners decide; the
   # PR review agent explains their findings. Every scanner runs even if an
   # earlier one failed, and a scanner that can't run fails the job (fail
