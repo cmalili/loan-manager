@@ -202,6 +202,7 @@ class FakeWeb:
         self.docker = docker
         self.not_ready: set[str] = set()
         self.broken_borrowers: set[str] = set()
+        self.dropped = False  # uvicorn closes the connection after an unhandled error
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         url = urlsplit(str(request.url))
@@ -222,8 +223,14 @@ class FakeWeb:
             if body["password"] != SECRETS["staging-smoke.password"]:
                 return httpx2.Response(401, json={"detail": "bad"})
             return httpx2.Response(200, json={"access_token": "token"})
+        if self.dropped:
+            self.dropped = False
+            raise httpx2.RemoteProtocolError(
+                "Server disconnected without sending a response.", request=request
+            )
         if path == "/api/v1/borrowers/":
             if sha in self.broken_borrowers:
+                self.dropped = True
                 return httpx2.Response(500, json={"detail": "Internal Server Error"})
             names = [
                 f"Staging Borrower {i:02d} (fake)"
@@ -610,6 +617,8 @@ class ContainersTests(StoreTestCase):
         self.assertEqual(done.status, "reverted")
         self.assertIn("smoke failed", done.error)
         self.assertIn("smoke: borrowers: HTTP 500", done.error)
+        # The next read went out again on a fresh connection.
+        self.assertNotIn("RemoteProtocolError", done.error)
         names = [(s["name"], s["status"]) for s in done.steps]
         self.assertIn(("smoke", "failed"), names)
         self.assertEqual(names[-1], ("revert", "ok"))

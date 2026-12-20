@@ -285,14 +285,21 @@ class ContainersService:
     async def _get(
         self, url: str, **kwargs: Any
     ) -> tuple[httpx2.Response | None, int, str]:
+        method = kwargs.pop("method", "GET")
         start = time.monotonic()
-        try:
-            response = await self.http.request(
-                kwargs.pop("method", "GET"), url, **kwargs
-            )
-        except httpx2.HTTPError as err:
-            return None, int((time.monotonic() - start) * 1000), type(err).__name__
-        return response, int((time.monotonic() - start) * 1000), ""
+        for attempt in (1, 2):
+            try:
+                response = await self.http.request(method, url, **kwargs)
+            except httpx2.RemoteProtocolError as err:
+                # The server closed a kept-alive connection (uvicorn does after an
+                # unhandled error): a read is safe to send again, once.
+                if method == "GET" and attempt == 1:
+                    continue
+                return None, int((time.monotonic() - start) * 1000), type(err).__name__
+            except httpx2.HTTPError as err:
+                return None, int((time.monotonic() - start) * 1000), type(err).__name__
+            return response, int((time.monotonic() - start) * 1000), ""
+        raise AssertionError("unreachable")
 
     async def _check(self, name: str, url: str) -> HealthCheck:
         response, ms, error = await self._get(url)
