@@ -150,6 +150,19 @@ async def recent(store: Store, limit: int = 10) -> list[Deployment]:
     return [_row(row) for row in rows]
 
 
+async def since(store: Store, days: int) -> list[Deployment]:
+    """Deployments started in the last `days` days, oldest first (the metrics exporter)."""
+    async with store.transaction() as cur:
+        await cur.execute(
+            "SELECT * FROM deployments"
+            " WHERE created_at >= now() - make_interval(days => %s)"
+            " ORDER BY created_at, id",
+            (days,),
+        )
+        rows = await cur.fetchall()
+    return [_row(row) for row in rows]
+
+
 async def interrupt(store: Store) -> list[int]:
     """Marks deployments left running by a server that stopped; returns their IDs."""
     async with store.transaction() as cur:

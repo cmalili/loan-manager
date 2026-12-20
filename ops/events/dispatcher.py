@@ -18,8 +18,9 @@ dispatcher only knows which configuration to start each agent with:
   writes anyway. A handler that fails because of a freeze is put back without
   counting the attempt.
 - Timers: it queues a `poll_github` event every LM_OPS_EVENTS_POLL_EVERY_S
-  seconds (one per time slot, so two dispatchers don't double it), and tidies
-  the store once an hour. systemd timers take this over in item 17.
+  seconds and an `export_metrics` event every LM_OPS_EVENTS_EXPORT_EVERY_S
+  (one per time slot, so two dispatchers don't double them), and tidies the
+  store once an hour. systemd timers take this over in item 17.
 """
 
 from __future__ import annotations
@@ -97,6 +98,11 @@ HANDLERS: dict[str, Handler] = {
     ),
     "deployment-agent": Handler("ops.agents.deployment", _deploy_args, writes=True),
     "poller": Handler("ops.events.poller", lambda p: [], writes=False, retry=False),
+    # Writes only its own metrics files, so it runs during a freeze too:
+    # monitoring shouldn't stop when the agents do (item 11b).
+    "metrics-exporter": Handler(
+        "ops.metrics.exporter", lambda p: [], writes=False, retry=False
+    ),
 }
 # Handlers that may run while the freeze switch is on.
 READ_ONLY_TYPES = sorted(
@@ -146,21 +152,28 @@ class Dispatcher:
         self.python = python
         self.clock = clock
         self.stopping = asyncio.Event()
-        self._last_slot: int | None = None
+        self._last_slots: dict[str, int] = {}
         self._last_housekeeping = 0.0
         self._current: asyncio.subprocess.Process | None = None
 
     # ---- timers --------------------------------------------------------------
 
     async def timers(self) -> None:
-        if self.settings.handler_envs.get("poller") is None:
-            return  # no poller configured: no poll events to skip every 2 minutes
-        slot = int(self.clock() // self.settings.poll_every_s)
-        if slot != self._last_slot:
-            self._last_slot = slot
-            await enqueue(
-                self.store, NewEvent("poll_github", f"timer:poll_github:{slot}", TIMER)
-            )
+        # A timer whose handler isn't configured queues nothing: no events to
+        # skip every few minutes.
+        for event_type, handler, every in (
+            ("poll_github", "poller", self.settings.poll_every_s),
+            ("export_metrics", "metrics-exporter", self.settings.export_every_s),
+        ):
+            if self.settings.handler_envs.get(handler) is None:
+                continue
+            slot = int(self.clock() // every)
+            if slot != self._last_slots.get(event_type):
+                self._last_slots[event_type] = slot
+                await enqueue(
+                    self.store,
+                    NewEvent(event_type, f"timer:{event_type}:{slot}", TIMER),
+                )
         if self.clock() - self._last_housekeeping >= HOUSEKEEPING_S:
             self._last_housekeeping = self.clock()
             removed = await self.store.housekeeping()

@@ -89,7 +89,9 @@ async def cmd_log(
     if not events:
         print("No events yet." if status is None else f"No {status} events.")
         if not everything:
-            print("Polls that queued nothing are hidden: add --all to see them.")
+            print(
+                "Polls that queued nothing and metric exports that worked are hidden: add --all to see them."
+            )
         return 0
     header = f"{'id':>5}  {'received':14}  {'type':12}  {'key':26}  {'source':7}  {'handler':14}  {'status':7}  {'try':>3}  {'dup':>3}  outcome"
     print(header)
@@ -103,7 +105,9 @@ async def cmd_log(
             f"{outcome[:90]}"
         )
     if not everything:
-        print("Polls that queued nothing are hidden: add --all to see them.")
+        print(
+            "Polls that queued nothing and metric exports that worked are hidden: add --all to see them."
+        )
     print(
         f"Correlation IDs: python -m ops.events log --ids (last: {events[0].correlation_id})"
     )
@@ -230,7 +234,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     log.add_argument("--ids", action="store_true", help="show correlation IDs")
     log.add_argument(
-        "--all", action="store_true", help="include polls that queued nothing"
+        "--all",
+        action="store_true",
+        help="include polls that queued nothing and exports that worked",
     )
     freeze = sub.add_parser("freeze", help="the freeze switch")
     freeze.add_argument("action", choices=["on", "off", "status"])

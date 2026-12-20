@@ -1,5 +1,6 @@
 locals {
   secrets_dir = var.secrets_dir != "" ? var.secrets_dir : pathexpand("~/.config/lm-ops")
+  metrics_dir = var.metrics_dir != "" ? var.metrics_dir : pathexpand("~/.local/state/lm-ops/metrics")
 
   # Containers and networks Terraform owns carry these labels; the containers
   # server (item 10) leaves anything labelled managed-by=terraform alone.

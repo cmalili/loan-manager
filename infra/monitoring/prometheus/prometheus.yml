@@ -1,7 +1,8 @@
 # Prometheus for the Loan Manager ops layer (item 11a, docs/ops/monitoring.md).
 #
 # It runs as lmops-prometheus under lmops's rootless Docker, on two networks:
-# lmops-monitoring (blackbox, grafana) and lmops-staging (the backend). Terraform
+# lmops-monitoring (blackbox, grafana, ops-metrics) and lmops-staging (the
+# backend). Terraform
 # mounts this folder read-only; a change to any file in it replaces the
 # container, and the data stays in the volume lmops-prometheus-data.
 
@@ -52,3 +53,10 @@ scrape_configs:
   - job_name: grafana
     static_configs:
       - targets: ["grafana:3000"]
+
+  # CI and delivery metrics (item 11b, docs/ops/pipeline-metrics.md): the
+  # metrics exporter writes them to files every 5 minutes, and node_exporter's
+  # textfile collector serves them (design D53).
+  - job_name: ops-metrics
+    static_configs:
+      - targets: ["ops-metrics:9100"]

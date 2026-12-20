@@ -6,12 +6,13 @@ The ops layer of Loan Manager: MCP servers, agents and tools that operate CI and
 |---|---|
 | `policy.yaml` | Who may do what: roles and grants ([access control](../docs/ops/access-control.md)) |
 | `common/` | Shared code: structured errors, cache, identity keys, settings files, policy, access checks, audit log, redaction, GitHub and GHCR clients, server base; the ops store (`store.py`) and the write guard (`guard.py`: freeze switch and hourly budgets); risk scores (`risk.py`) and approvals bound to fingerprints (`approvals.py`, [guide](../docs/ops/approvals.md)); the Docker Engine client (`docker.py`) and the deployment records (`deployments.py`) |
-| `servers/cicd/` | The `cicd` MCP server ([guide](../docs/ops/cicd-server.md)); failure rules in `failures.py` ([incident agent](../docs/ops/incident-agent.md)); the approval tools in `approvals.py` ([approvals](../docs/ops/approvals.md)) |
+| `servers/cicd/` | The `cicd` MCP server ([guide](../docs/ops/cicd-server.md)); failure rules in `failures.py` ([incident agent](../docs/ops/incident-agent.md)); the approval tools in `approvals.py` ([approvals](../docs/ops/approvals.md)); CI metrics (`get_ci_metrics`, [guide](../docs/ops/pipeline-metrics.md)) |
 | `servers/git/` | The `git` MCP server: pull request review tools ([guide](../docs/ops/pr-review.md)) |
 | `servers/containers/` | The `containers` MCP server: staging's status, logs, health, backups, deploys and rollbacks ([guide](../docs/ops/containers.md)) |
 | `scanners/` | The merge gate's scanners and the project rules, run by CI and the `git` server |
 | `agents/` | The agent runtime (settings, MCP sessions, model calls, spending cap), `incident-agent-staging` ([guide](../docs/ops/incident-agent.md)), `pr-review-agent` ([guide](../docs/ops/pr-review.md)) and `deployment-agent-staging` ([guide](../docs/ops/deployment-agent.md)) |
 | `events/` | The event system: queue, webhook receiver, poller, dispatcher, freeze command ([guide](../docs/ops/events.md)) |
+| `metrics/` | The metrics exporter: CI and delivery metrics written as files for Prometheus ([guide](../docs/ops/pipeline-metrics.md)) |
 | `console/bridge.py` | Connects the Claude desktop app (the operator console) to a server |
 | `console/call.py` | Calls a server as any identity, from the command line (testing access rules) |
 | `tests/` | Unit and protocol tests; fixtures recorded from real CI runs |

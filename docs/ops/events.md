@@ -34,6 +34,7 @@ flowchart LR
 | `approval_decided` | webhook or poller (a run of `approval.yml` that finished: approved or rejected) | 2 | `deployment-agent-staging` (`--sha --request-id`), for deploy approvals; others are skipped |
 | `pr_opened`, `pr_updated` | webhook (`pull_request` opened, reopened, ready for review, new commits) or poller | 3 | `pr-review-agent` (`--pr`) |
 | `poll_github` | the dispatcher's timer | 4 | the poller |
+| `export_metrics` | the dispatcher's timer, every 5 minutes (`LM_OPS_EVENTS_EXPORT_EVERY_S`) | 5 | the metrics exporter (item 11b, [guide](pipeline-metrics.md)); read-only, so it runs during a freeze too |
 
 - Only `ci.yml` runs become `run_failed` and `master_green` events (`LM_OPS_EVENTS_WORKFLOWS`). Runs of `approval.yml` become `approval_decided`, never `run_failed`, even when a rejection ends them as failed. The `PR flags` workflow fails on purpose while a PR is flagged, and the incident agent shouldn't handle that. Runs from forks are left out too; forks' pull requests still get the review agent.
 - Draft pull requests wait until they're ready for review.
@@ -201,8 +202,8 @@ For the report: the `log` table, and the frozen refusal with its audit line.
 | Command | What it does |
 |---|---|
 | `python -m ops.events status` | Store, freeze switch, events by status, writes in the last hour per identity |
-| `python -m ops.events log [--status parked] [--limit N]` | Recent events and where each went; polls that queued nothing are hidden (item 8) |
-| `python -m ops.events log --all` | The same, with every poll |
+| `python -m ops.events log [--status parked] [--limit N]` | Recent events and where each went; polls that queued nothing (item 8) and metric exports that worked (item 11b) are hidden |
+| `python -m ops.events log --all` | The same, with every poll and export |
 | `python -m ops.events log --ids` | Their correlation IDs |
 | `python -m ops.events freeze on --reason "..."` / `off` / `status` | The freeze switch and its history |
 | `python -m ops.events requeue ID` | A parked event gets three more tries |

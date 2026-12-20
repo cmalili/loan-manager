@@ -10,6 +10,8 @@
   LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV       env file the deployment agent runs with
   LM_OPS_EVENTS_POLLER_ENV                 env file the poller runs with
   LM_OPS_EVENTS_POLL_EVERY_S               default 120 (at least 30)
+  LM_OPS_EVENTS_METRICS_EXPORTER_ENV       env file the metrics exporter runs with
+  LM_OPS_EVENTS_EXPORT_EVERY_S             default 300 (60 to 3600)
   LM_OPS_EVENTS_HANDLER_TIMEOUT_S          default 600 per agent run
   LM_OPS_REPO, LM_OPS_DEFAULT_BRANCH       default cmalili/loan-manager, master
   LM_OPS_AUDIT_DIR, LM_OPS_LOG_LEVEL       as for the servers
@@ -39,6 +41,7 @@ HANDLER_SETTINGS = {
     "incident-agent": "LM_OPS_EVENTS_INCIDENT_AGENT_ENV",
     "deployment-agent": "LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV",
     "poller": "LM_OPS_EVENTS_POLLER_ENV",
+    "metrics-exporter": "LM_OPS_EVENTS_METRICS_EXPORTER_ENV",
 }
 
 
@@ -56,6 +59,7 @@ class EventsSettings:
     audit_dir: Path
     log_level: str
     store: StoreSettings
+    export_every_s: int = 300
 
     @property
     def base_url(self) -> str:
@@ -132,6 +136,9 @@ def load_events_settings(env: Mapping[str, str]) -> EventsSettings:
         ),
         handler_timeout_s=_number(
             env, "LM_OPS_EVENTS_HANDLER_TIMEOUT_S", 600, 30, 3600, problems
+        ),
+        export_every_s=_number(
+            env, "LM_OPS_EVENTS_EXPORT_EVERY_S", 300, 60, 3600, problems
         ),
         audit_dir=path("LM_OPS_AUDIT_DIR", "~/.local/state/lm-ops/audit") or Path(),
         log_level=log_level,

@@ -1,0 +1,119 @@
+# Alert rules for CI and delivery (item 11b, docs/ops/pipeline-metrics.md).
+#
+# The metrics come from the metrics exporter (ops/metrics/exporter.py), which
+# writes them every 5 minutes from GitHub's run history and the ops store's
+# deploy history. They are gauges over fixed windows (design D52), so these
+# rules compare numbers rather than rates. Severities follow the design's four
+# levels (section 4.4, D56). Unit tests: ../tests/pipeline_test.yml.
+
+groups:
+  - name: pipeline
+    rules:
+      # Timestamps, not durations, are exported (Prometheus's advice): the
+      # rule works out how long master has been red from the current time.
+      - alert: MasterRed
+        expr: time() - lmops_ci_master_red_since_timestamp_seconds > 3600
+        labels:
+          severity: high
+        annotations:
+          summary: CI on master has been red for over an hour
+          description: >-
+            The newest finished run of {{ $labels.workflow }} on master failed,
+            and no run has passed since. Master can't be deployed until it's
+            green again.
+
+      # The design's SLO: at least 95% of master's runs pass over 7 days. With
+      # fewer than 5 finished runs in the window, one failure would break it,
+      # so the rule waits for enough runs to mean something.
+      - alert: PipelineSuccessLow
+        expr: |
+          lmops_ci_success_ratio{branch="master", window="7d"} < 0.95
+          and on (workflow, branch, window)
+            sum by (workflow, branch, window) (lmops_ci_runs{result=~"success|failure"}) >= 5
+        for: 15m
+        labels:
+          severity: medium
+        annotations:
+          summary: Fewer than 95% of master's CI runs passed in the last 7 days
+          description: >-
+            {{ $labels.workflow }} on master: the success ratio over 7 days is
+            below the 95% objective. Reruns count as separate attempts.
+
+      - alert: SlowBuilds
+        expr: |
+          (
+            lmops_ci_run_duration_seconds{quantile="0.95", window="7d"}
+              > on (workflow, branch)
+                (1.5 * lmops_ci_run_duration_seconds{quantile="0.95", window="prev_7d"})
+          )
+          and on (workflow, branch)
+            sum by (workflow, branch) (lmops_ci_runs{window="7d", result=~"success|failure"}) >= 5
+          and on (workflow, branch)
+            sum by (workflow, branch) (lmops_ci_runs{window="prev_7d", result=~"success|failure"}) >= 5
+        for: 1h
+        labels:
+          severity: low
+        annotations:
+          summary: CI got 50% slower than the week before
+          description: >-
+            {{ $labels.workflow }} on {{ $labels.branch }}: the 95th percentile
+            of run times this week is more than 1.5 times last week's.
+
+      # The design's other SLO: jobs wait less than 5 minutes for a runner at
+      # the 95th percentile.
+      - alert: CIQueueSlow
+        expr: |
+          lmops_ci_job_queue_seconds{quantile="0.95", window="7d"} > 300
+          and on (workflow, window) lmops_ci_queue_jobs >= 10
+        for: 1h
+        labels:
+          severity: low
+        annotations:
+          summary: CI jobs wait more than 5 minutes for a runner
+          description: >-
+            {{ $labels.workflow }}: the 95th percentile of queue times over the
+            last 7 days is above 5 minutes.
+
+      # The exporter writes both files every 5 minutes; three missed exports,
+      # or a file node_exporter can't parse, means the numbers above are old.
+      - alert: OpsMetricsStale
+        expr: |
+          time() - node_textfile_mtime_seconds{job="ops-metrics"} > 900
+          or node_textfile_scrape_error{job="ops-metrics"} == 1
+        labels:
+          severity: medium
+        annotations:
+          summary: The CI and delivery metrics aren't being updated
+          description: >-
+            A file the metrics exporter writes is over 15 minutes old or can't
+            be read. See the dispatcher's export_metrics lines:
+            python -m ops.events log --all
+
+  - name: delivery
+    rules:
+      # A deploy that failed its checks and was reverted (or failed before the
+      # switch) notifies for an hour after it ended.
+      - alert: StagingDeployFailed
+        expr: |
+          time() - lmops_delivery_last_deployment_timestamp_seconds{kind="deploy", status=~"reverted|failed"}
+            < 3600
+        labels:
+          severity: high
+        annotations:
+          summary: A staging deploy ended {{ $labels.status }}
+          description: >-
+            The newest staging deploy that didn't succeed ended within the last
+            hour; staging runs the version from before it. See
+            get_deployment_status on the containers server.
+
+      - alert: StagingRolledBack
+        expr: |
+          time() - lmops_delivery_last_deployment_timestamp_seconds{kind="rollback", status="succeeded"}
+            < 3600
+        labels:
+          severity: high
+        annotations:
+          summary: Staging was rolled back
+          description: >-
+            A rollback finished within the last hour: a deployed change was bad
+            enough to take back.
