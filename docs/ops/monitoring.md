@@ -71,7 +71,7 @@ Grafana > Dashboards > Loan Manager > **Staging**: up/down for the backend, `/re
 
 ## Set it up (as `lmops`)
 
-Do steps 1 and 2 right after merging. The deployment agent deploys the merge as soon as master's CI passes, and the backend only gets `METRICS_PORT` from a restarted containers server.
+Do step 1 before the merge is deployed: the backend only gets `METRICS_PORT` from a restarted containers server. This merge changes CI and Terraform (risk 7), so the deployment agent asks for your approval before deploying it, once master's CI passes: approve it in GitHub after step 1, and the agent deploys within a couple of minutes.
 
 ```bash
 sudo machinectl shell lmops@
