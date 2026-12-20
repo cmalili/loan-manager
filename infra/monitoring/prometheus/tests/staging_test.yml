@@ -94,7 +94,7 @@ tests:
         alertname: StagingHighErrorRate
         exp_alerts:
           - exp_labels:
-              severity: warning
+              severity: high
             exp_annotations:
               summary: More than 5% of staging's requests fail with a server error
               description: Over the last 5 minutes, more than 1 in 20 requests answered 5xx.
@@ -129,7 +129,7 @@ tests:
         alertname: StagingSlowResponses
         exp_alerts:
           - exp_labels:
-              severity: warning
+              severity: medium
             exp_annotations:
               summary: Staging's slowest 5% of requests take more than a second
               description: The 95th percentile of response times has been above 1 s for 10 minutes.
@@ -146,7 +146,7 @@ tests:
         alertname: MonitoringTargetDown
         exp_alerts:
           - exp_labels:
-              severity: warning
+              severity: medium
               job: grafana
               instance: grafana:3000
             exp_annotations:

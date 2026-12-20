@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Checks infra/monitoring with the tools inside the pinned images (item 11a):
+# Checks infra/monitoring with the tools inside the pinned images (items 11a, 11b):
 #
 #  - promtool check config: prometheus.yml and every rule file it loads;
-#  - promtool test rules: the alert rules' unit tests (prometheus/tests);
+#  - promtool test rules: the alert rules' unit tests (prometheus/tests/*_test.yml);
 #  - blackbox_exporter --config.check: blackbox.yml;
 #  - each Grafana dashboard parses, has a uid, and queries only the
 #    provisioned Prometheus datasource.
@@ -33,7 +33,11 @@ echo "== promtool check config ($prometheus_image)"
 promtool check config prometheus.yml
 
 echo "== promtool test rules"
-promtool test rules tests/staging_test.yml
+tests=()
+for file in "$here"/prometheus/tests/*_test.yml; do
+  tests+=("tests/$(basename "$file")")
+done
+promtool test rules "${tests[@]}"
 
 echo "== blackbox_exporter --config.check ($blackbox_image)"
 docker run --rm -v "$here/blackbox:/etc/blackbox_exporter:ro" "$blackbox_image" \

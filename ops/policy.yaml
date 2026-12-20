@@ -38,6 +38,7 @@ identities:
   incident-agent-staging: incident
   pr-review-agent: reviewer
   event-poller: poller # the event system's fallback to webhooks (item 7)
+  metrics-exporter: exporter # CI and delivery metrics for Prometheus (item 11b)
 
 roles:
   # Building block, not given to an identity: what every agent needs to
@@ -167,3 +168,9 @@ roles:
         tools: [list_workflow_runs]
       git:
         tools: [list_pull_requests]
+
+  exporter:
+    description: The metrics exporter; reads CI statistics to write them for Prometheus
+    grants:
+      cicd:
+        tools: [get_ci_metrics]

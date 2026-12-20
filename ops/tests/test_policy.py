@@ -170,6 +170,7 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
             "analyze_failure",
             "assess_change_risk",
             "check_approval",
+            "get_ci_metrics",
         }
         writes = {
             "rerun_failed_jobs",
@@ -209,6 +210,8 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
                 "get_run_logs",
                 "analyze_failure",
             },
+            # Item 11b: CI statistics only; it changes nothing.
+            "metrics-exporter": {"get_ci_metrics"},
         }
         for identity, tools in expected.items():
             decisions = {

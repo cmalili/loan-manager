@@ -9,9 +9,12 @@ appropriate TTL values"). Each answer reports how fresh it is.
 
 from __future__ import annotations
 
+import asyncio
+import math
 import time
 from collections.abc import Sequence
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -31,6 +34,10 @@ from ops.servers.cicd.models import (
     ActionResult,
     ActionsArtifact,
     Artifacts,
+    CiJob,
+    CiMetrics,
+    CiQueue,
+    CiWindow,
     DependencyChange,
     Escalation,
     FailedJob,
@@ -40,6 +47,8 @@ from ops.servers.cicd.models import (
     JobLogs,
     JobSummary,
     LogStep,
+    MasterRun,
+    MasterState,
     PipelineStatus,
     RunLogs,
     RunSummary,
@@ -65,6 +74,8 @@ TTL = {
     "image_missing": 60,
     "attempt_jobs": 3600,
     "compare": 3600,
+    # Finished attempts and their jobs never change (get_ci_metrics).
+    "history": 86400,
 }
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 DATA_NOTICE = (
@@ -91,6 +102,84 @@ def _seconds_between(start: str | None, end: str | None) -> int | None:
     if begin is None or finish is None:
         return None
     return max(0, int(finish - begin))
+
+
+def _iso(timestamp: float) -> str:
+    return (
+        datetime.fromtimestamp(timestamp, timezone.utc)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def _quantile(values: Sequence[float], q: float) -> float | None:
+    """Nearest-rank quantile: a value that occurred, never an interpolation."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return round(float(ordered[max(0, math.ceil(q * len(ordered)) - 1)]), 1)
+
+
+def _short_duration(seconds: float | None) -> str:
+    if seconds is None:
+        return "n/a"
+    minutes, rest = divmod(int(round(seconds)), 60)
+    return f"{minutes}m{rest:02d}s" if minutes else f"{rest}s"
+
+
+# get_ci_metrics (item 11b): how far back it reads, and what it leaves out.
+METRICS_DAYS = 14
+MASTER_DAYS = 30
+HISTORY_PAGE = 100
+METRICS_PAGES = 10  # 1,000 runs in 14 days; more is reported as truncated
+MASTER_PAGES = 3
+JOB_SAMPLE = 100  # newest runs of the last 7 days whose jobs are read
+ATTEMPT_LIMIT = 50  # earlier attempts of rerun runs read per call
+FETCH_CONCURRENCY = 8
+# Branches CI fails on purpose (demos and tests of the agents): not the
+# pipeline's health, so left out (docs/ops/git-conventions.md).
+EXCLUDED_PREFIXES = ("test/",)
+
+
+@dataclass
+class _Tally:
+    """Attempts of one window and branch class."""
+
+    succeeded: int = 0
+    failed: int = 0
+    cancelled: int = 0
+    durations: list[float] = field(default_factory=list)
+
+    def add(self, attempt: dict[str, Any]) -> bool:
+        conclusion = attempt.get("conclusion")
+        if conclusion == "success":
+            self.succeeded += 1
+        elif conclusion in FAILED:
+            self.failed += 1
+        else:
+            if conclusion == "cancelled":
+                self.cancelled += 1
+            return False
+        duration = _seconds_between(
+            attempt.get("run_started_at") or attempt.get("created_at"),
+            attempt.get("updated_at"),
+        )
+        if duration is not None:
+            self.durations.append(duration)
+        return True
+
+    def window(self, window: str, branch: str) -> CiWindow:
+        finished = self.succeeded + self.failed
+        return CiWindow(
+            window=window,  # type: ignore[arg-type]
+            branch=branch,  # type: ignore[arg-type]
+            succeeded=self.succeeded,
+            failed=self.failed,
+            cancelled=self.cancelled,
+            success_ratio=round(self.succeeded / finished, 4) if finished else None,
+            duration_p50_s=_quantile(self.durations, 0.5),
+            duration_p95_s=_quantile(self.durations, 0.95),
+        )
 
 
 def _state(run: RunSummary) -> str:
@@ -424,6 +513,277 @@ class CicdService:
             runs=[self._run_summary(run) for run in runs[:limit]],
             freshness=self._fresh([fresh]),
         )
+
+    # ---- CI metrics (item 11b) ---------------------------------------------
+
+    async def _history(
+        self, path: str, params: dict[str, Any], pages: int
+    ) -> tuple[list[dict[str, Any]], list[Freshness], bool]:
+        """Finished runs matching `params`, page by page; True if there were more."""
+        runs: dict[int, dict[str, Any]] = {}
+        freshness: list[Freshness] = []
+        for page in range(1, pages + 1):
+            query = {**params, "per_page": HISTORY_PAGE, "page": page}
+            data, fresh = await self._json(
+                f"history:{path}?{urlencode(sorted(query.items()))}",
+                TTL["runs"],
+                path,
+                query,
+            )
+            freshness.append(fresh)
+            batch = list(data.get("workflow_runs", []))
+            for run in batch:
+                runs.setdefault(run["id"], run)  # a run can shift to the next page
+            if len(batch) < HISTORY_PAGE:
+                return list(runs.values()), freshness, False
+        return list(runs.values()), freshness, True
+
+    async def _gather(
+        self, items: Sequence[tuple[str, str, dict[str, Any] | None]]
+    ) -> list[tuple[Any, Freshness] | None]:
+        """Finished things (attempts, job lists) by (cache key, path, params).
+
+        A few at a time, cached for a day (they never change); None where
+        GitHub didn't answer."""
+        limit = asyncio.Semaphore(FETCH_CONCURRENCY)
+
+        async def one(
+            key: str, path: str, params: dict[str, Any] | None
+        ) -> tuple[Any, Freshness] | None:
+            async with limit:
+                try:
+                    return await self._json(key, TTL["history"], path, params)
+                except OpsError:
+                    return None
+
+        return list(await asyncio.gather(*(one(*item) for item in items)))
+
+    def _master_run(self, run: dict[str, Any]) -> MasterRun:
+        return MasterRun(
+            id=run["id"],
+            number=run["run_number"],
+            attempt=run.get("run_attempt") or 1,
+            sha=run["head_sha"],
+            committed_at=(run.get("head_commit") or {}).get("timestamp"),
+            created_at=run["created_at"],
+            finished_at=run.get("updated_at"),
+            conclusion=run.get("conclusion"),
+        )
+
+    def _master_state(self, runs: list[dict[str, Any]]) -> MasterState:
+        """`runs`: finished runs on master, newest first."""
+        finished = [
+            r
+            for r in runs
+            if r.get("conclusion") == "success" or r.get("conclusion") in FAILED
+        ]
+        if not finished:
+            return MasterState(
+                red=None,
+                red_since=None,
+                red_since_exact=True,
+                last_success_at=None,
+                latest_run=None,
+            )
+        latest = finished[0]
+        last_success = next((r for r in finished if r["conclusion"] == "success"), None)
+        red = latest["conclusion"] in FAILED
+        red_since, exact = None, True
+        if red:
+            streak = []
+            for run in finished:
+                if run["conclusion"] == "success":
+                    break
+                streak.append(run)
+            exact = last_success is not None
+            red_since = streak[-1].get("updated_at") or streak[-1]["created_at"]
+        return MasterState(
+            red=red,
+            red_since=red_since,
+            red_since_exact=exact,
+            last_success_at=last_success.get("updated_at") if last_success else None,
+            latest_run=self._master_run(latest),
+        )
+
+    async def ci_metrics(self, *, workflow: str) -> CiMetrics:
+        """Success ratios, run and queue times, and master's state (design D52)."""
+        now = self._clock()
+        week = 7 * 86400
+        path = f"/repos/{self.repo}/actions/workflows/{workflow}/runs"
+        finished = {"status": "completed", "exclude_pull_requests": "true"}
+        runs, freshness, truncated = await self._history(
+            path,
+            {**finished, "created": f">={_iso(now - METRICS_DAYS * 86400)}"},
+            METRICS_PAGES,
+        )
+        master_runs, master_fresh, _ = await self._history(
+            path,
+            {
+                **finished,
+                "branch": self.default_branch,
+                "created": f">={_iso(now - MASTER_DAYS * 86400)}",
+            },
+            MASTER_PAGES,
+        )
+        freshness.extend(master_fresh)
+
+        tallies = {
+            (window, branch): _Tally()
+            for window in ("7d", "prev_7d")
+            for branch in ("master", "branches")
+        }
+        excluded = attempts = missing = 0
+        earlier: list[tuple[_Tally, str, str, dict[str, Any] | None]] = []
+        recent: list[dict[str, Any]] = []
+        for run in runs:
+            branch = run.get("head_branch") or ""
+            if branch.startswith(EXCLUDED_PREFIXES):
+                excluded += 1
+                continue
+            created = _ts(run.get("created_at")) or 0.0
+            window = "7d" if created >= now - week else "prev_7d"
+            tally = tallies[
+                (window, "master" if branch == self.default_branch else "branches")
+            ]
+            if tally.add(run):
+                attempts += 1
+                if window == "7d":
+                    recent.append(run)
+            for number in range(1, int(run.get("run_attempt") or 1)):
+                earlier.append(
+                    (
+                        tally,
+                        f"attempt:{run['id']}:{number}",
+                        f"/repos/{self.repo}/actions/runs/{run['id']}/attempts/{number}",
+                        None,
+                    )
+                )
+        missing += max(0, len(earlier) - ATTEMPT_LIMIT)
+        earlier = earlier[:ATTEMPT_LIMIT]
+        for (tally, *_), fetched in zip(
+            earlier, await self._gather([item[1:] for item in earlier])
+        ):
+            if fetched is None:
+                missing += 1
+                continue
+            attempt, fresh = fetched
+            freshness.append(fresh)
+            attempts += int(tally.add(attempt))
+
+        # Queue and job times: the latest attempt of the newest runs of the week.
+        recent.sort(key=lambda r: r.get("created_at") or "", reverse=True)
+        sample = recent[:JOB_SAMPLE]
+        job_lists = await self._gather(
+            [
+                (
+                    # The same key as _jobs: one cached copy per attempt.
+                    f"jobs:{run['id']}:{run.get('run_attempt')}:{run.get('updated_at')}",
+                    f"/repos/{self.repo}/actions/runs/{run['id']}/jobs",
+                    {"filter": "latest", "per_page": 100},
+                )
+                for run in sample
+            ]
+        )
+        queue: list[float] = []
+        per_job: dict[str, _Tally] = {}
+        for fetched in job_lists:
+            if fetched is None:
+                missing += 1
+                continue
+            data, fresh = fetched
+            freshness.append(fresh)
+            for job in data.get("jobs", []):
+                waited = _seconds_between(job.get("created_at"), job.get("started_at"))
+                if (
+                    job.get("conclusion") == "success"
+                    or job.get("conclusion") in FAILED
+                ):
+                    if waited is not None:
+                        queue.append(waited)
+                    per_job.setdefault(job["name"], _Tally()).add(
+                        {
+                            "conclusion": job.get("conclusion"),
+                            "run_started_at": job.get("started_at"),
+                            "updated_at": job.get("completed_at"),
+                        }
+                    )
+
+        master_sorted = sorted(
+            master_runs, key=lambda r: r.get("created_at") or "", reverse=True
+        )
+        master = self._master_state(master_sorted)
+        windows = [tallies[key].window(*key) for key in tallies]
+        result = CiMetrics(
+            repo=self.repo,
+            workflow=workflow,
+            generated_at=_iso(now),
+            summary="",
+            master=master,
+            windows=windows,
+            queue=CiQueue(
+                jobs=len(queue),
+                p50_s=_quantile(queue, 0.5),
+                p95_s=_quantile(queue, 0.95),
+            ),
+            jobs=[
+                CiJob(
+                    name=name,
+                    succeeded=tally.succeeded,
+                    failed=tally.failed,
+                    duration_p50_s=_quantile(tally.durations, 0.5),
+                    duration_p95_s=_quantile(tally.durations, 0.95),
+                )
+                for name, tally in sorted(per_job.items())
+            ],
+            master_runs=[
+                self._master_run(r)
+                for r in master_sorted
+                if r.get("conclusion") == "success" or r.get("conclusion") in FAILED
+            ][:100],
+            runs_examined=len(runs),
+            attempts_counted=attempts,
+            excluded_runs=excluded,
+            missing_details=missing,
+            truncated=truncated,
+            freshness=self._fresh(freshness),
+        )
+        result.summary = self._metrics_summary(result, now)
+        return result
+
+    def _metrics_summary(self, metrics: CiMetrics, now: float) -> str:
+        master = metrics.master
+        if master.red is None:
+            state = f"CI ({metrics.workflow}) has no finished runs on {self.default_branch} in {MASTER_DAYS} days."
+        elif master.red:
+            since = _ts(master.red_since) or now
+            hours = (now - since) / 3600
+            longer = "" if master.red_since_exact else " (at least)"
+            state = f"CI ({metrics.workflow}) on {self.default_branch} is RED, for {hours:.1f} h{longer}."
+        else:
+            state = f"CI ({metrics.workflow}) on {self.default_branch} is green."
+        parts = []
+        for window in metrics.windows:
+            if window.window != "7d":
+                continue
+            finished = window.succeeded + window.failed
+            label = (
+                self.default_branch if window.branch == "master" else "other branches"
+            )
+            if finished:
+                parts.append(
+                    f"{label} {window.succeeded} of {finished} passed "
+                    f"({100 * (window.success_ratio or 0):.0f}%), p95 {_short_duration(window.duration_p95_s)}"
+                )
+            else:
+                parts.append(f"{label}: no finished runs")
+        text = f"{state} Last 7 days: " + "; ".join(parts) + "."
+        if metrics.queue.jobs:
+            text += f" Jobs waited {_short_duration(metrics.queue.p95_s)} for a runner at p95."
+        if metrics.excluded_runs:
+            text += f" {metrics.excluded_runs} run(s) on test/ branches left out."
+        if metrics.truncated:
+            text += " More runs than read: counts are partial."
+        return text
 
     async def run_logs(
         self, *, run_id: int, job: str | None, max_lines: int

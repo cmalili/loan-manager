@@ -1,6 +1,6 @@
 # Monitoring: Prometheus and Grafana (item 11a)
 
-Prometheus collects staging's metrics and evaluates alert rules; Grafana shows them. Both run under lmops's rootless Docker, defined in the Terraform `platform` configuration, with their configuration in `infra/monitoring` (mounted read-only). Item 11b adds the CI and delivery metrics; item 12's monitoring agent reads the firing alerts and notifies.
+Prometheus collects staging's metrics and evaluates alert rules; Grafana shows them. Both run under lmops's rootless Docker, defined in the Terraform `platform` configuration, with their configuration in `infra/monitoring` (mounted read-only). Item 11b added the CI and delivery metrics, their alerts and two more dashboards ([`pipeline-metrics.md`](pipeline-metrics.md)); item 12's monitoring agent reads the firing alerts and notifies.
 
 Lesson: Pipeline Monitoring and Alerting Integration (metrics, health probes, alert rules, dashboards). Design: sections 4.4 and 9, decisions D48 to D51.
 
@@ -32,6 +32,7 @@ flowchart LR
 | `lmops-prometheus` | `prom/prometheus:v3.17.0` | 127.0.0.1:19090 | monitoring, staging |
 | `lmops-blackbox` | `prom/blackbox-exporter:v0.30.0` | not published | monitoring, staging |
 | `lmops-grafana` | `grafana/grafana:13.4.0` | 127.0.0.1:13001 | monitoring |
+| `lmops-ops-metrics` (item 11b) | `prom/node-exporter:v1.13.1` | not published | monitoring |
 
 - **Containers can't reach the host's 127.0.0.1** under rootless Docker, which keeps them away from the ops servers, n8n and everything else listening there. So everything Prometheus scrapes runs in a container on one of its networks, and only Prometheus and Grafana publish a port, on 127.0.0.1 (D48).
 - **The backend's metrics have their own port.** `METRICS_PORT=9100` serves `/metrics` on a port that's never published; the API's port answers 404 for `/metrics`. Without `METRICS_PORT` nothing is served, so production behind a proxy can't expose metrics by accident. They listen on 127.0.0.1 unless `METRICS_ADDR` says otherwise; the containers server sets `METRICS_ADDR=0.0.0.0` inside staging's container so Prometheus reaches it over the Docker network (D49).
@@ -59,11 +60,11 @@ flowchart LR
 | `StagingBackendDown` | Prometheus can't scrape the backend | 2 min | critical | staging-down |
 | `StagingNotReady` | `/ready` fails (usually the database) | 2 min | critical | database-down |
 | `StagingFrontendDown` | the login page fails | 2 min | critical | staging-down |
-| `StagingHighErrorRate` | more than 5% of requests answer 5xx | 5 min | warning | high-error-rate |
-| `StagingSlowResponses` | the 95th percentile of response times is above 1 s | 10 min | warning | |
-| `MonitoringTargetDown` | the blackbox exporter or Grafana doesn't answer | 5 min | warning | |
+| `StagingHighErrorRate` | more than 5% of requests answer 5xx | 5 min | high | high-error-rate |
+| `StagingSlowResponses` | the 95th percentile of response times is above 1 s | 10 min | medium | |
+| `MonitoringTargetDown` | the blackbox exporter, Grafana or node_exporter (`ops-metrics`) doesn't answer | 5 min | medium | |
 
-The `for` durations keep a single failed scrape or a deploy's few seconds of downtime from raising an alert. Prometheus only evaluates the rules; notifications (ntfy) and incidents arrive with the monitoring agent in item 12.
+The `for` durations keep a single failed scrape or a deploy's few seconds of downtime from raising an alert. Severities are the design's four levels (D56): critical, high, medium and low; item 11a's first version said `warning` for the last three rules. Prometheus only evaluates the rules; notifications (ntfy) and incidents arrive with the monitoring agent in item 12. The pipeline and delivery rules are in [`pipeline-metrics.md`](pipeline-metrics.md).
 
 ### The Staging dashboard
 
@@ -147,7 +148,7 @@ If the backend was deployed before step 1, `staging-backend` stays DOWN (and `St
 |---|---|
 | Metrics collection | The API's request counter and latency histogram, labelled by route template; the process's own metrics |
 | Health checks | Black-box probes of `/ready` and the login page, alongside Prometheus's own `up` |
-| Alerting rules | Six rules with `for` durations and severities, each tied to a runbook, each unit-tested in CI |
+| Alerting rules | Six staging rules with `for` durations and severities, each unit-tested in CI; four name the runbook to follow (item 13) |
 | Dashboards | A provisioned Staging dashboard, versioned in the repository |
 | Monitoring as code | Prometheus, Grafana and their configuration in Terraform and Git, rehearsed on every pull request |
 

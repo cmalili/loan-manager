@@ -124,7 +124,7 @@ Collaboration patterns:
 
 ### 4.2 `cicd` (CI/CD domain)
 
-Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: the packages are public). Credential: GitHub App `lm-ops-cicd`. Read tools since item 3 ([`cicd-server.md`](cicd-server.md)); failure analysis and the rerun, cancel, trigger and escalate tools since item 5 ([`incident-agent.md`](incident-agent.md)); approval tools since item 8 ([`approvals.md`](approvals.md)).
+Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: the packages are public). Credential: GitHub App `lm-ops-cicd`. Read tools since item 3 ([`cicd-server.md`](cicd-server.md)); failure analysis and the rerun, cancel, trigger and escalate tools since item 5 ([`incident-agent.md`](incident-agent.md)); approval tools since item 8 ([`approvals.md`](approvals.md)); CI metrics since item 11b ([`pipeline-metrics.md`](pipeline-metrics.md)).
 
 | Tool | What it does | Kind |
 |---|---|---|
@@ -140,6 +140,7 @@ Wraps GitHub Actions and checks the images CI publishes to GHCR (anonymously: th
 | `request_approval` | Asks Christopher to approve one action on one target; the server works out the fingerprint (section 5.4) | Write |
 | `check_approval` | State of an approval request: pending, approved, used, rejected, expired or invalid | Read |
 | `log_audit_event` | Records a decision and its justification in the audit log | Write (audit only) |
+| `get_ci_metrics` | Success ratios, run and queue times and master's state over the last 7 days and the 7 before, from GitHub's run history (item 11b, D52) | Read |
 
 Resources: release checklist, migration policy, workflow definitions. Prompts: `triage-pipeline-failure`, `release-readiness`.
 
@@ -224,7 +225,11 @@ Starting alert rules and SLOs:
 
 SLOs: pipeline success at least 95% over 7 days; p95 queue time under 5 minutes; staging time to restore under 30 minutes.
 
-As built so far: item 11a set up what this server will wrap. Prometheus, a blackbox exporter and Grafana run as containers in Terraform's `platform` configuration (D48 to D51). Prometheus scrapes the backend's metrics (D49) and probes staging's `/ready` and frontend. It evaluates staging alert rules that have unit tests in CI: backend down, not ready, frontend down (critical, 2 minutes), a 5xx ratio over 5%, p95 over 1 second, and a monitoring target down. A provisioned Grafana dashboard shows staging. Item 11b adds the CI and delivery metrics and their alerts. Until this server and the monitoring agent arrive (item 12), alerts show only in Prometheus and Grafana: nothing is sent and no incident is opened. How to run it: [`monitoring.md`](monitoring.md).
+As built so far: item 11a set up what this server will wrap. Prometheus, a blackbox exporter and Grafana run as containers in Terraform's `platform` configuration (D48 to D51). Prometheus scrapes the backend's metrics (D49) and probes staging's `/ready` and frontend. It evaluates staging alert rules that have unit tests in CI: backend down, not ready, frontend down (critical, 2 minutes), a 5xx ratio over 5%, p95 over 1 second, and a monitoring target down. A provisioned Grafana dashboard shows staging. How to run it: [`monitoring.md`](monitoring.md).
+
+Item 11b added the pipeline and delivery metrics. The `cicd` server computes the CI numbers from GitHub's run history (`get_ci_metrics`, D52), and a metrics exporter with its own read-only identity writes them, with delivery metrics from the deploy history (D55), to files that node_exporter serves to Prometheus (D53). Rules: master red over an hour (high), under 95% of master's attempts passing in 7 days (medium), the 95th percentile run time 50% above the week before (low), jobs waiting over 5 minutes for a runner at the 95th percentile (low), the metrics going stale (medium), a deploy reverted or failed and a rollback (high). Grafana shows them on Pipeline and Delivery dashboards. Severity labels follow the four levels in the table above (D56). How to run it: [`pipeline-metrics.md`](pipeline-metrics.md).
+
+Until this server and the monitoring agent arrive (item 12), alerts show only in Prometheus and Grafana: nothing is sent and no incident is opened.
 
 ### 4.5 `containers` (container orchestration)
 
@@ -283,7 +288,7 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 
 ### 5.1 Identities and keys
 
-- Five identities, each with exactly one role: `monitor`, `deployer`, `incident`, `reviewer`, `operator`.
+- Five identities, each with exactly one role: `monitor`, `deployer`, `incident`, `reviewer`, `operator`. Two more belong to the event system's own jobs and only read: `event-poller` (item 7) and `metrics-exporter` (item 11b).
 - Each identity has a random 256-bit key, sent as a bearer token with every request. Servers store only its SHA-256, in `identities.json` (outside Git), with an expiry date (90 days by default). An identity may hold two keys while one is rotated.
 - Keys live in files readable only by their owner: agent keys under `lmops`; the operator console's key in Christopher's own account (`~/.config/lm-ops/operator-console.key`), read by the console bridge (section 9).
 - Servers listen on 127.0.0.1 only.
@@ -397,7 +402,7 @@ The permissions listed are planned minimums. Exact permission names are confirme
 | `incident_opened`, `incident_updated` | `monitoring` server | Incident agent |
 | `rollback_requested` | Incident agent | Deployment agent |
 | `approval_decided` | GitHub (an approval run finished: approved or rejected), webhook or poller | The deployment agent, for deploy approvals it asked for (item 10b); later the agents that ask for merges and applies |
-| Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min); systemd timers from item 17 | The poller; later the monitoring and deployment agents |
+| Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min; item 11b: `export_metrics` every 5 min); systemd timers from item 17 | The poller and the metrics exporter; later the monitoring and deployment agents |
 
 - **One queue.** Events go into one queue in the ops store, a small Postgres database.
 - **Webhooks:** they arrive through a relay (`gh webhook forward`, D25) and are verified by signature. Polling the GitHub API through the servers is the fallback channel when the relay is down. Only `ci.yml` runs and this repository's branches count; the review agent also takes forks' pull requests. Runs of `approval.yml` become `approval_decided`, never `run_failed`.
@@ -500,7 +505,7 @@ Staging listens on 127.0.0.1:18000 (API) and 127.0.0.1:13000 (frontend), so it n
 
 The MCP servers listen on 127.0.0.1 too, one port each: `cicd` 18101, `git` 18102, `monitoring` 18103, `containers` 18104, `iac` 18105. Each serves MCP at `/mcp` and a liveness check at `/healthz`.
 
-Prometheus is on 127.0.0.1:19090 and Grafana on 127.0.0.1:13001 (item 11a). The blackbox exporter and the backend's metrics port (9100) aren't published: Prometheus reaches them over Docker networks (D48).
+Prometheus is on 127.0.0.1:19090 and Grafana on 127.0.0.1:13001 (item 11a). The blackbox exporter, node_exporter with the CI and delivery metrics (`ops-metrics:9100`, item 11b) and the backend's metrics port (9100) aren't published: Prometheus reaches them over Docker networks (D48).
 
 Planned repository layout:
 
@@ -607,6 +612,11 @@ Item 19 adds a test for each mitigation that can be tested.
 | D49 | The backend serves metrics only when `METRICS_PORT` is set, on that port and not the API's, on 127.0.0.1 unless `METRICS_ADDR` says otherwise (staging's container listens on its own interfaces, port unpublished). Labels use the route template, never the raw path | A proxy in front of the API can't expose metrics by accident, and nothing listens by default; no borrower or loan ID reaches a label, and the number of series stays bounded | `/metrics` on the API port (exposed with the API unless every proxy blocks it); raw paths as labels (IDs in metrics, unbounded series) |
 | D50 | Monitoring configuration lives in the repository and is mounted read-only. A hash of each container's configuration is a label, so a change replaces the container (Prometheus keeps its data in a protected volume). Dashboards and the data source are provisioned and can't be edited in Grafana. CI checks the configuration and unit-tests every alert rule | What runs is what was reviewed and tested, and a change is applied whole or not at all; dashboards can't drift from Git | Reloading Prometheus over its API (needs `--web.enable-lifecycle`, which lets any local process reload or stop it); dashboards edited in the UI (drift, never reviewed); untested rules (an alert that never fires is found during an outage) |
 | D51 | Grafana reads its admin password from an owner-only file, so it runs as root inside its container, which rootless Docker maps to `lmops`. It makes no calls to grafana.com (no update checks, usage reports, plugin installs or news) and allows no sign-up or anonymous access | The password never enters an environment variable or the Terraform state (as in D34); root in that container can do no more than `lmops` already can; nothing leaves the laptop | The password in an environment variable (readable with `docker inspect`, kept in the state); a group-readable password file for Grafana's own user; Grafana's defaults (calls home, installs plugins) |
+| D52 | The `cicd` server computes the CI metrics from GitHub's run history over fixed windows (the last 7 days, the 7 before) in one read tool, `get_ci_metrics`; Prometheus gets gauges, not a counter per run | The laptop sleeps and Prometheus started empty: counted runs would go missing, while GitHub keeps the history, so every export is right again; one call per export is one audit line; the credential stays in the server | Counters incremented per run (runs while the laptop sleeps are lost, history starts empty); the exporter calling GitHub itself (another credential); a `get_pipeline_status` call per run (an audit line each) |
+| D53 | A metrics exporter with its own read-only identity, started by the dispatcher every 5 minutes, writes Prometheus text files that node_exporter's textfile collector serves on the monitoring network; files are replaced whole, owner-only, read by node_exporter as root in its container (`lmops` on the host) | Containers can't reach the host's loopback (D48), so a file crosses the boundary instead of a port; no new open port; node_exporter reports each file's age, so a stalled exporter raises an alert; monitoring keeps running during a freeze | Pushgateway (any local process could push fake numbers, and it keeps old values forever); an HTTP exporter on the host (unreachable from the containers); host networking for Prometheus |
+| D54 | Every attempt counts toward the success ratio (a rerun that passes is one failure and one success); the objective (95% over 7 days) applies to master only; `test/` branches are left out; branch names never become labels (`master` or `branches`) | Flaky tests show instead of hiding behind a passing rerun; failures on pull requests are normal work; test branches fail on purpose; labels stay bounded | Counting only each run's final result (hides flakiness); one objective for every branch (always broken during development); a label per branch (unbounded series) |
+| D55 | Delivery metrics come from the ops store's deploy history joined with master's CI runs: lead time from the commit to running on staging; change failure rate = (reverted deploys + rollbacks) / deploys that reached staging; time to restore = how long a reverted deploy's version ran | The deploy history is the record of what ran on staging; the CI runs give the commit and CI times; with automatic reverts, a failed deploy's time to restore is measurable from its steps | Deploy events from GitHub (deploys don't happen there); waiting for incidents (item 13) before measuring any time to restore |
+| D56 | Alert severity labels use the design's four levels: critical, high, medium, low (item 11a's `warning` became high or medium) | Item 12 routes by these levels (urgent push and an incident, push, daily digest, dashboard); one vocabulary for every rule | Prometheus's usual critical and warning (two levels for four routes) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -661,7 +671,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 
 ## 15. Open questions
 
-- How to export CI metrics (item 11b), and which load balancer to use (item 17). (The webhook relay was settled in item 7: D25.)
+- Which load balancer to use (item 17). (The webhook relay was settled in item 7: D25; how to export CI metrics in item 11b: D52 and D53.)
 
 ## Glossary
 

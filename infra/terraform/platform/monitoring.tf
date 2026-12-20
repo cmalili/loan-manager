@@ -58,6 +58,11 @@ resource "docker_image" "blackbox" {
   keep_locally = true
 }
 
+resource "docker_image" "node_exporter" {
+  name         = var.node_exporter_image
+  keep_locally = true
+}
+
 resource "docker_image" "grafana" {
   name         = var.grafana_image
   keep_locally = true
@@ -274,6 +279,73 @@ resource "docker_container" "grafana" {
     precondition {
       condition     = fileexists("${local.secrets_dir}/grafana-admin.password")
       error_message = "Create Grafana's admin password first: ${local.secrets_dir}/grafana-admin.password (docs/ops/monitoring.md)."
+    }
+  }
+}
+
+# CI and delivery metrics (item 11b, docs/ops/pipeline-metrics.md). The
+# metrics exporter, started by the dispatcher every 5 minutes, writes them to
+# files; node_exporter's textfile collector, with every other collector off,
+# serves them to Prometheus (design D53). It reads only that folder.
+resource "docker_container" "ops_metrics" {
+  name    = "lmops-ops-metrics"
+  image   = docker_image.node_exporter.image_id
+  restart = "unless-stopped"
+  command = [
+    "--collector.disable-defaults",
+    "--collector.textfile",
+    "--collector.textfile.directory=/textfile",
+    "--web.disable-exporter-metrics",
+    "--web.listen-address=:9100",
+  ]
+
+  # The files are lmops's, owner-only. Root in the container is lmops on the
+  # host under rootless Docker, so it can read them; node_exporter's usual
+  # user (nobody) maps to an unrelated host account and couldn't (as for
+  # Grafana's password file, D51).
+  user = "0:0"
+
+  # No published port, and not on staging's network: only Prometheus reads it.
+  networks_advanced {
+    name    = docker_network.monitoring.name
+    aliases = ["ops-metrics"]
+  }
+
+  mounts {
+    type      = "bind"
+    source    = local.metrics_dir
+    target    = "/textfile"
+    read_only = true
+  }
+
+  healthcheck {
+    test     = ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/metrics"]
+    interval = "10s"
+    timeout  = "5s"
+    retries  = 6
+  }
+
+  wait         = true
+  wait_timeout = 60
+
+  log_driver = "json-file"
+  log_opts = {
+    "max-size" = "10m"
+    "max-file" = "3"
+  }
+
+  dynamic "labels" {
+    for_each = local.labels
+    content {
+      label = labels.key
+      value = labels.value
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = fileexists("${local.metrics_dir}/ci.prom")
+      error_message = "Run the metrics exporter once first, so ${local.metrics_dir}/ci.prom exists (docs/ops/pipeline-metrics.md)."
     }
   }
 }

@@ -32,8 +32,9 @@ flowchart LR
 | `incident-agent-staging` | incident | yes | yes | no | yes | `rerun_failed_jobs`, `cancel_pipeline`, `escalate_failure`, `log_audit_event` | yes |
 | `pr-review-agent` | reviewer | yes | yes | no | yes | none | no |
 | `event-poller` | poller | no | no | no | no | none (it reads `list_workflow_runs` only, item 7) | no |
+| `metrics-exporter` | exporter | no | no | no | no | none (it reads `get_ci_metrics` only, item 11b) | no |
 
-The read tools `assess_change_risk` and `check_approval` (item 8) go to the deployer by name and to the monitor and the operator through `@read`.
+The read tools `assess_change_risk` and `check_approval` (item 8) go to the deployer by name and to the monitor and the operator through `@read`. So does `get_ci_metrics` (item 11b, [`pipeline-metrics.md`](pipeline-metrics.md)) to the monitor and the operator; the metrics exporter gets it by name.
 
 On `git` (item 6): `pr-review-agent` gets the five read tools plus `post_review_comment` and `flag_pr`; the monitor, the incident agent and the operator get the read tools (`@read`); the deployer gets nothing yet. Details in [`pr-review.md`](pr-review.md). `event-poller` gets `list_pull_requests` only (item 7, [`events.md`](events.md)).
 
@@ -45,7 +46,7 @@ On `containers` (item 10a, [`containers.md`](containers.md)):
 | `monitoring-agent-staging` | yes | yes | yes | no | no | no |
 | `deployment-agent-staging` | yes | no | yes | yes; the server asks for an approval when the plan needs one | with an approval | yes |
 | `incident-agent-staging` | yes | yes | no | no | no | no |
-| `pr-review-agent`, `event-poller` | no | no | no | no | no | no |
+| `pr-review-agent`, `event-poller`, `metrics-exporter` | no | no | no | no | no | no |
 
 The deployer's `deploy_application` grant is plain: the server decides per commit whether Christopher must approve (first deploy, not on `master`, risk at the threshold, unrelated history). A call whose plan has blockers is refused before any approval is used.
 

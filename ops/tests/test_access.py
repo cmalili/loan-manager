@@ -88,6 +88,7 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
                 "assess_change_risk",
                 "cancel_pipeline",  # with an approval (item 8)
                 "check_approval",
+                "get_ci_metrics",
                 "get_pipeline_status",
                 "get_run_logs",
                 "list_artifacts",

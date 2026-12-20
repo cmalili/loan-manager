@@ -1,7 +1,9 @@
 # Alert rules for staging (item 11a, docs/ops/monitoring.md).
 #
 # Prometheus evaluates them every 30 seconds; the monitoring agent (item 12)
-# reads the firing ones and notifies. The runbook annotation names the
+# reads the firing ones and notifies by severity, the design's four levels
+# (section 4.4, D56): critical (urgent push and an incident), high (push),
+# medium (daily digest), low (dashboard only). The runbook annotation names the
 # runbook the incident agent follows (item 13). Every rule has unit tests in
 # ../tests/staging_test.yml, which CI runs with promtool.
 
@@ -49,7 +51,7 @@ groups:
             > 0.05
         for: 5m
         labels:
-          severity: warning
+          severity: high
         annotations:
           summary: More than 5% of staging's requests fail with a server error
           description: Over the last 5 minutes, more than 1 in 20 requests answered 5xx.
@@ -62,7 +64,7 @@ groups:
             > 1
         for: 10m
         labels:
-          severity: warning
+          severity: medium
         annotations:
           summary: Staging's slowest 5% of requests take more than a second
           description: The 95th percentile of response times has been above 1 s for 10 minutes.
@@ -70,10 +72,10 @@ groups:
   - name: monitoring
     rules:
       - alert: MonitoringTargetDown
-        expr: up{job=~"blackbox|grafana"} == 0
+        expr: up{job=~"blackbox|grafana|ops-metrics"} == 0
         for: 5m
         labels:
-          severity: warning
+          severity: medium
         annotations:
           summary: "{{ $labels.job }} doesn't answer Prometheus"
           description: The monitoring stack itself is degraded; staging's probes or dashboards may be missing.

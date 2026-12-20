@@ -1,0 +1,245 @@
+# Unit tests for rules/pipeline.yml (item 11b). CI runs them with promtool
+# (infra/monitoring/check.sh). Tests start at Unix time 0, so time() is the
+# evaluation time in seconds; the series carry the job and instance labels
+# Prometheus adds when it scrapes ops-metrics. Samples are at most 5 minutes
+# apart: an older sample is past Prometheus's lookback and counts as missing,
+# which would reset a rule's `for`.
+
+rule_files:
+  - ../rules/pipeline.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: master red for more than an hour fires
+    interval: 5m
+    input_series:
+      # Red since Unix time 0, the start of the test.
+      - series: 'lmops_ci_master_red_since_timestamp_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: MasterRed
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: MasterRed
+        exp_alerts:
+          - exp_labels:
+              severity: high
+              job: ops-metrics
+              instance: ops-metrics:9100
+              workflow: ci.yml
+            exp_annotations:
+              summary: CI on master has been red for over an hour
+              description: "The newest finished run of ci.yml on master failed, and no run has passed since. Master can't be deployed until it's green again."
+
+  - name: green master has no red-since series, so nothing fires
+    interval: 5m
+    input_series:
+      - series: 'lmops_ci_master_red{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: MasterRed
+        exp_alerts: []
+
+  - name: master under 95% over 7 days with enough runs; other branches don't count
+    interval: 5m
+    input_series:
+      - series: 'lmops_ci_success_ratio{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d"}'
+        values: "0.9x10"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d", result="success"}'
+        values: "9x10"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d", result="failure"}'
+        values: "1x10"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d", result="cancelled"}'
+        values: "3x10"
+      - series: 'lmops_ci_success_ratio{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="7d"}'
+        values: "0.5x10"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="7d", result="success"}'
+        values: "10x10"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="7d", result="failure"}'
+        values: "10x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PipelineSuccessLow
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: PipelineSuccessLow
+        exp_alerts:
+          - exp_labels:
+              severity: medium
+              job: ops-metrics
+              instance: ops-metrics:9100
+              workflow: ci.yml
+              branch: master
+              window: 7d
+            exp_annotations:
+              summary: Fewer than 95% of master's CI runs passed in the last 7 days
+              description: "ci.yml on master: the success ratio over 7 days is below the 95% objective. Reruns count as separate attempts."
+
+  - name: one failure in three runs is too few runs to judge
+    interval: 5m
+    input_series:
+      - series: 'lmops_ci_success_ratio{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d"}'
+        values: "0.6667x10"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d", result="success"}'
+        values: "2x10"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d", result="failure"}'
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PipelineSuccessLow
+        exp_alerts: []
+
+  - name: run times up more than 50% on the week before, with enough runs in both weeks
+    interval: 5m
+    input_series:
+      - series: 'lmops_ci_run_duration_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d", quantile="0.95"}'
+        values: "400x20"
+      - series: 'lmops_ci_run_duration_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="prev_7d", quantile="0.95"}'
+        values: "200x20"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d", result="success"}'
+        values: "6x20"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="prev_7d", result="success"}'
+        values: "6x20"
+      # Other branches are slower too, but had only 3 runs the week before.
+      - series: 'lmops_ci_run_duration_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="7d", quantile="0.95"}'
+        values: "400x20"
+      - series: 'lmops_ci_run_duration_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="prev_7d", quantile="0.95"}'
+        values: "100x20"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="7d", result="failure"}'
+        values: "8x20"
+      - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="prev_7d", result="success"}'
+        values: "3x20"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SlowBuilds
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: SlowBuilds
+        exp_alerts:
+          # Matching on (workflow, branch) keeps only those labels.
+          - exp_labels:
+              severity: low
+              workflow: ci.yml
+              branch: master
+            exp_annotations:
+              summary: CI got 50% slower than the week before
+              description: "ci.yml on master: the 95th percentile of run times this week is more than 1.5 times last week's."
+
+  - name: jobs waiting more than 5 minutes for a runner
+    interval: 5m
+    input_series:
+      - series: 'lmops_ci_job_queue_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", window="7d", quantile="0.95"}'
+        values: "400x20"
+      - series: 'lmops_ci_queue_jobs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", window="7d"}'
+        values: "20x20"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: CIQueueSlow
+        exp_alerts:
+          - exp_labels:
+              severity: low
+              job: ops-metrics
+              instance: ops-metrics:9100
+              workflow: ci.yml
+              window: 7d
+              quantile: "0.95"
+            exp_annotations:
+              summary: CI jobs wait more than 5 minutes for a runner
+              description: "ci.yml: the 95th percentile of queue times over the last 7 days is above 5 minutes."
+
+  - name: a metrics file that stops changing goes stale after 15 minutes
+    interval: 1m
+    input_series:
+      # Written at minute 0 and never again.
+      - series: 'node_textfile_mtime_seconds{job="ops-metrics", instance="ops-metrics:9100", file="/textfile/ci.prom"}'
+        values: "0x30"
+      # Rewritten every minute: its modification time follows the clock.
+      - series: 'node_textfile_mtime_seconds{job="ops-metrics", instance="ops-metrics:9100", file="/textfile/delivery.prom"}'
+        values: "0+60x30"
+      - series: 'node_textfile_scrape_error{job="ops-metrics", instance="ops-metrics:9100"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: OpsMetricsStale
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: OpsMetricsStale
+        exp_alerts:
+          - exp_labels:
+              severity: medium
+              job: ops-metrics
+              instance: ops-metrics:9100
+              file: /textfile/ci.prom
+            exp_annotations:
+              summary: The CI and delivery metrics aren't being updated
+              description: "A file the metrics exporter writes is over 15 minutes old or can't be read. See the dispatcher's export_metrics lines: python -m ops.events log --all"
+
+  - name: a file node_exporter can't parse
+    interval: 1m
+    input_series:
+      - series: 'node_textfile_scrape_error{job="ops-metrics", instance="ops-metrics:9100"}'
+        values: "1x5"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: OpsMetricsStale
+        exp_alerts:
+          - exp_labels:
+              severity: medium
+              job: ops-metrics
+              instance: ops-metrics:9100
+            exp_annotations:
+              summary: The CI and delivery metrics aren't being updated
+              description: "A file the metrics exporter writes is over 15 minutes old or can't be read. See the dispatcher's export_metrics lines: python -m ops.events log --all"
+
+  - name: a reverted deploy notifies for an hour after it ended
+    interval: 5m
+    input_series:
+      # Ended 10 minutes into the test.
+      - series: 'lmops_delivery_last_deployment_timestamp_seconds{job="ops-metrics", instance="ops-metrics:9100", kind="deploy", status="reverted"}'
+        values: "600x30"
+      - series: 'lmops_delivery_last_deployment_timestamp_seconds{job="ops-metrics", instance="ops-metrics:9100", kind="deploy", status="succeeded"}'
+        values: "300x30"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: StagingDeployFailed
+        exp_alerts:
+          - exp_labels:
+              severity: high
+              job: ops-metrics
+              instance: ops-metrics:9100
+              kind: deploy
+              status: reverted
+            exp_annotations:
+              summary: A staging deploy ended reverted
+              description: "The newest staging deploy that didn't succeed ended within the last hour; staging runs the version from before it. See get_deployment_status on the containers server."
+      - eval_time: 75m
+        alertname: StagingDeployFailed
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: StagingRolledBack
+        exp_alerts: []
+
+  - name: a rollback notifies for an hour
+    interval: 5m
+    input_series:
+      - series: 'lmops_delivery_last_deployment_timestamp_seconds{job="ops-metrics", instance="ops-metrics:9100", kind="rollback", status="succeeded"}'
+        values: "1200x30"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: StagingRolledBack
+        exp_alerts:
+          - exp_labels:
+              severity: high
+              job: ops-metrics
+              instance: ops-metrics:9100
+              kind: rollback
+              status: succeeded
+            exp_annotations:
+              summary: Staging was rolled back
+              description: "A rollback finished within the last hour: a deployed change was bad enough to take back."
+      - eval_time: 90m
+        alertname: StagingRolledBack
+        exp_alerts: []

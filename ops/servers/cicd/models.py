@@ -299,3 +299,91 @@ class AuditNote(BaseModel):
     recorded: bool
     correlation_id: str | None
     message: str
+
+
+# ---- CI metrics (item 11b) ------------------------------------------------
+
+
+class CiWindow(BaseModel):
+    window: Literal["7d", "prev_7d"] = Field(
+        description="7d: runs created in the last 7 days; prev_7d: the 7 days before"
+    )
+    branch: Literal["master", "branches"] = Field(
+        description="master, or every other branch (test/ branches are left out)"
+    )
+    succeeded: int = Field(description="Attempts that passed; every attempt counts")
+    failed: int
+    cancelled: int
+    success_ratio: float | None = Field(
+        description="succeeded / (succeeded + failed); None without finished runs"
+    )
+    duration_p50_s: float | None = Field(description="Median run time, seconds")
+    duration_p95_s: float | None
+
+
+class CiQueue(BaseModel):
+    window: Literal["7d"] = "7d"
+    jobs: int = Field(description="How many jobs the times come from")
+    p50_s: float | None = Field(
+        description="Median time a job waited for a runner, seconds"
+    )
+    p95_s: float | None
+
+
+class CiJob(BaseModel):
+    name: str
+    succeeded: int
+    failed: int
+    duration_p50_s: float | None
+    duration_p95_s: float | None
+
+
+class MasterRun(BaseModel):
+    id: int
+    number: int
+    attempt: int
+    sha: str
+    committed_at: str | None = Field(description="The commit's own timestamp")
+    created_at: str = Field(description="When the run started: the push to master")
+    finished_at: str | None
+    conclusion: str | None
+
+
+class MasterState(BaseModel):
+    red: bool | None = Field(
+        description="Whether the newest finished run on master failed; None without runs"
+    )
+    red_since: str | None = Field(
+        description="When master turned red: the end of the first failed run after the last success"
+    )
+    red_since_exact: bool = Field(
+        description="False when no successful run is in the 30 days looked at: red for longer"
+    )
+    last_success_at: str | None
+    latest_run: MasterRun | None
+
+
+class CiMetrics(BaseModel):
+    repo: str
+    workflow: str
+    generated_at: str
+    summary: str
+    master: MasterState
+    windows: list[CiWindow] = Field(
+        description="7d and prev_7d, for master and for other branches"
+    )
+    queue: CiQueue
+    jobs: list[CiJob] = Field(description="Each job of the last 7 days' runs")
+    master_runs: list[MasterRun] = Field(
+        description="Finished runs on master in the last 30 days, newest first (for lead time)"
+    )
+    runs_examined: int
+    attempts_counted: int
+    excluded_runs: int = Field(description="Runs on test/ branches, left out")
+    missing_details: int = Field(
+        description="Earlier attempts or job lists GitHub didn't return; left out"
+    )
+    truncated: bool = Field(
+        description="GitHub had more runs than the tool reads (1,000 in 14 days)"
+    )
+    freshness: FreshnessInfo

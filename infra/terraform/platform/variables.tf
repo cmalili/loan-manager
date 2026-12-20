@@ -4,6 +4,12 @@ variable "secrets_dir" {
   default     = ""
 }
 
+variable "metrics_dir" {
+  description = "Folder the metrics exporter writes ci.prom and delivery.prom to (item 11b). Empty means ~/.local/state/lm-ops/metrics."
+  type        = string
+  default     = ""
+}
+
 variable "postgres_image" {
   description = "PostgreSQL image for the ops store and the staging database: the major version production uses (docker-compose.production.yml), pinned by digest."
   type        = string
@@ -36,6 +42,17 @@ variable "blackbox_image" {
   validation {
     condition     = can(regex("^prom/blackbox-exporter:v0\\.[0-9.]+@sha256:[0-9a-f]{64}$", var.blackbox_image))
     error_message = "Use prom/blackbox-exporter:v0.<x>.<y>@sha256:<digest>."
+  }
+}
+
+variable "node_exporter_image" {
+  description = "node_exporter image, for its textfile collector only (item 11b), pinned by digest."
+  type        = string
+  default     = "prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe"
+
+  validation {
+    condition     = can(regex("^prom/node-exporter:v[0-9.]+@sha256:[0-9a-f]{64}$", var.node_exporter_image))
+    error_message = "Use prom/node-exporter:v<version>@sha256:<digest>."
   }
 }
 

@@ -10,10 +10,11 @@
 #  4. A second plan has nothing to do; replacing the ops store container
 #     keeps the data and shuts PostgreSQL down cleanly; destroying the
 #     volumes is refused (prevent_destroy).
-#  5. Monitoring (item 11a): Prometheus loads the rules and scrapes, the
-#     blackbox exporter probes staging's names, Grafana serves the dashboard
-#     to its admin only; a changed rule file replaces Prometheus and keeps
-#     its data.
+#  5. Monitoring (items 11a and 11b): Prometheus loads the rules and
+#     scrapes, the blackbox exporter probes staging's names, node_exporter
+#     serves the metric files the exporter writes (and a rewritten file shows
+#     at the next scrape), Grafana serves the dashboards to its admin only; a
+#     changed rule file replaces Prometheus and keeps its data.
 #
 # It creates and deletes containers with the real names, so it refuses to
 # run anywhere but GitHub Actions.
@@ -28,6 +29,7 @@ fi
 config="$(cd "$(dirname "$0")/.." && pwd)"
 work="${RUNNER_TEMP:?}/platform-rehearsal"
 secrets="$work/secrets"
+metrics="$work/metrics"
 state="$work/state/platform.tfstate"
 client="postgres:16-alpine"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -45,6 +47,17 @@ ops_password="$(cat "$secrets/ops-store.password")"
 db_password="$(cat "$secrets/staging-db.password")"
 grafana_password="$(cat "$secrets/grafana-admin.password")"
 export TF_VAR_secrets_dir="$secrets"
+# What the metrics exporter writes (item 11b): owner-only, as on the laptop.
+mkdir -m 700 "$metrics"
+(
+  umask 077
+  printf '%s\n' '# HELP lmops_ci_master_red rehearsal' '# TYPE lmops_ci_master_red gauge' \
+    'lmops_ci_master_red{workflow="ci.yml"} 0' > "$metrics/ci.prom"
+  printf '%s\n' '# HELP lmops_delivery_deployment_running rehearsal' \
+    '# TYPE lmops_delivery_deployment_running gauge' 'lmops_delivery_deployment_running 0' \
+    > "$metrics/delivery.prom"
+)
+export TF_VAR_metrics_dir="$metrics"
 export TF_IN_AUTOMATION=1
 
 passed=()
@@ -89,9 +102,9 @@ docker rename lmops-ops-store lmops-ops-store-handmade
 cd "$config"
 terraform init -input=false -no-color -lockfile=readonly -backend-config="path=$state"
 terraform plan -input=false -no-color -out="$work/tfplan" | tee "$work/plan.txt"
-grep -q "Plan: 1 to import, 15 to add, 0 to change, 0 to destroy." "$work/plan.txt" ||
-  fail "The first plan should import the ops store volume and add 15 resources (6 for the databases, 9 for monitoring)"
-ok "first plan: 1 to import, 15 to add, nothing changed or destroyed"
+grep -q "Plan: 1 to import, 17 to add, 0 to change, 0 to destroy." "$work/plan.txt" ||
+  fail "The first plan should import the ops store volume and add 17 resources (6 for the databases, 11 for monitoring)"
+ok "first plan: 1 to import, 17 to add, nothing changed or destroyed"
 terraform apply -input=false -no-color "$work/tfplan" | tee "$work/apply.txt"
 echo "::endgroup::"
 
@@ -125,7 +138,7 @@ networks() { docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}
 [[ "$(networks lmops-staging-db)" == "lmops-staging " ]] || fail "staging database networks: $(networks lmops-staging-db)"
 ok "networks: each database on its own network only"
 
-for container in lmops-ops-store lmops-staging-db lmops-prometheus lmops-blackbox lmops-grafana; do
+for container in lmops-ops-store lmops-staging-db lmops-prometheus lmops-blackbox lmops-grafana lmops-ops-metrics; do
   if docker inspect -f '{{json .Config.Env}}' "$container" | grep -qE 'POSTGRES_PASSWORD=|GF_SECURITY_ADMIN_PASSWORD='; then
     fail "$container has a password in its environment"
   fi
@@ -184,9 +197,9 @@ promql() { # instant query; prints the JSON result list
 curl -fsS "$prom/-/ready" > /dev/null || fail "Prometheus isn't ready on 127.0.0.1:19090"
 rules="$(curl -fsS "$prom/api/v1/rules" |
   python3 -c 'import json, sys; print(" ".join(sorted(r["name"] for g in json.load(sys.stdin)["data"]["groups"] for r in g["rules"])))')"
-[[ "$rules" == "MonitoringTargetDown StagingBackendDown StagingFrontendDown StagingHighErrorRate StagingNotReady StagingSlowResponses" ]] ||
+[[ "$rules" == "CIQueueSlow MasterRed MonitoringTargetDown OpsMetricsStale PipelineSuccessLow SlowBuilds StagingBackendDown StagingDeployFailed StagingFrontendDown StagingHighErrorRate StagingNotReady StagingRolledBack StagingSlowResponses" ]] ||
   fail "Prometheus loaded these alert rules instead: $rules"
-ok "Prometheus is ready and loaded the 6 alert rules"
+ok "Prometheus is ready and loaded the 13 alert rules"
 
 # Scrapes run every 30 s, each target at its own offset within the interval,
 # so wait for each series rather than for any one target.
@@ -198,8 +211,8 @@ wait_for() { # wait_for <query> <pattern its JSON result must match>
   done
   return 1
 }
-wait_for 'sum(up{job=~"prometheus|blackbox|grafana"})' '*"3"*' ||
-  fail "Prometheus doesn't scrape itself, the blackbox exporter and Grafana: $(promql 'up')"
+wait_for 'sum(up{job=~"prometheus|blackbox|grafana|ops-metrics"})' '*"4"*' ||
+  fail "Prometheus doesn't scrape itself, the blackbox exporter, Grafana and node_exporter: $(promql 'up')"
 # No backend runs in this rehearsal: its target exists and is down, and the
 # probes ran (through the blackbox exporter, over lmops-staging) and failed.
 wait_for 'up{job="staging-backend"}' '*"backend:9100"*"0"*' ||
@@ -208,6 +221,22 @@ wait_for 'count(probe_success{job="staging-probes"})' '*"2"*' ||
   fail "The blackbox exporter should have probed /ready and /login: $(promql 'probe_success')"
 ok "Prometheus scrapes its stack, finds staging's backend down and probes /ready and /login through the blackbox exporter"
 
+# node_exporter reads the files at every scrape: a rewritten file (the
+# exporter replaces it whole) shows without restarting anything.
+wait_for 'lmops_ci_master_red{job="ops-metrics"}' '*"workflow": "ci.yml"*"0"*' ||
+  fail "Prometheus doesn't have the exporter's metrics: $(promql 'lmops_ci_master_red')"
+(
+  umask 077
+  printf '%s\n' '# HELP lmops_ci_master_red rehearsal' '# TYPE lmops_ci_master_red gauge' \
+    'lmops_ci_master_red{workflow="ci.yml"} 1' > "$metrics/.ci.prom.tmp"
+  mv "$metrics/.ci.prom.tmp" "$metrics/ci.prom"
+)
+wait_for 'lmops_ci_master_red{job="ops-metrics"}' '*"workflow": "ci.yml"*"1"*' ||
+  fail "A rewritten ci.prom didn't reach Prometheus: $(promql 'lmops_ci_master_red')"
+[[ "$(promql 'node_textfile_scrape_error{job="ops-metrics"}')" == *'"0"'* ]] ||
+  fail "node_exporter couldn't read a metrics file: $(promql 'node_textfile_scrape_error')"
+ok "node_exporter serves the owner-only metric files, and a rewritten file reaches Prometheus at the next scrape"
+
 [[ "$(curl -fsS "$grafana/api/health")" == *'"database": "ok"'* || "$(curl -fsS "$grafana/api/health")" == *'"database":"ok"'* ]] ||
   fail "Grafana isn't healthy: $(curl -sS "$grafana/api/health")"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$grafana/api/search")" == "401" ]] ||
@@ -215,17 +244,20 @@ ok "Prometheus scrapes its stack, finds staging's backend down and probes /ready
 wrong_password="$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -u "admin:$wrong_password" "$grafana/api/search")" == "401" ]] ||
   fail "Grafana accepted a wrong password"
-[[ "$(curl -fsS -u "admin:$grafana_password" "$grafana/api/search?type=dash-db")" == *'"uid":"lm-ops-staging"'* ]] ||
-  fail "Grafana doesn't list the provisioned Staging dashboard"
+dashboards="$(curl -fsS -u "admin:$grafana_password" "$grafana/api/search?type=dash-db")"
+for uid in lm-ops-staging lm-ops-pipeline lm-ops-delivery; do
+  [[ "$dashboards" == *"\"uid\":\"$uid\""* ]] ||
+    fail "Grafana doesn't list the provisioned dashboard $uid: $dashboards"
+done
 [[ "$(curl -fsS -u "admin:$grafana_password" "$grafana/api/datasources/uid/prometheus/health")" == *'"status":"OK"'* ]] ||
   fail "Grafana can't query Prometheus: $(curl -sS -u "admin:$grafana_password" "$grafana/api/datasources/uid/prometheus/health")"
-ok "Grafana: the admin password logs in, no login or a wrong one doesn't; the Staging dashboard and the Prometheus datasource work"
+ok "Grafana: the admin password logs in, no login or a wrong one doesn't; the Staging, Pipeline and Delivery dashboards and the Prometheus datasource work"
 
-[[ "$(docker port lmops-prometheus 9090/tcp)" == "127.0.0.1:19090" && "$(docker port lmops-grafana 3000/tcp)" == "127.0.0.1:13001" && -z "$(docker port lmops-blackbox)" ]] ||
-  fail "Ports: Prometheus and Grafana on 127.0.0.1 only, the blackbox exporter not published"
-[[ "$(networks lmops-prometheus)" == "lmops-monitoring lmops-staging " && "$(networks lmops-blackbox)" == "lmops-monitoring lmops-staging " && "$(networks lmops-grafana)" == "lmops-monitoring " ]] ||
-  fail "Networks: prometheus $(networks lmops-prometheus); blackbox $(networks lmops-blackbox); grafana $(networks lmops-grafana)"
-ok "ports and networks: Prometheus and Grafana on 127.0.0.1 only; Grafana not on staging's network"
+[[ "$(docker port lmops-prometheus 9090/tcp)" == "127.0.0.1:19090" && "$(docker port lmops-grafana 3000/tcp)" == "127.0.0.1:13001" && -z "$(docker port lmops-blackbox)" && -z "$(docker port lmops-ops-metrics)" ]] ||
+  fail "Ports: Prometheus and Grafana on 127.0.0.1 only, the blackbox exporter and node_exporter not published"
+[[ "$(networks lmops-prometheus)" == "lmops-monitoring lmops-staging " && "$(networks lmops-blackbox)" == "lmops-monitoring lmops-staging " && "$(networks lmops-grafana)" == "lmops-monitoring " && "$(networks lmops-ops-metrics)" == "lmops-monitoring " ]] ||
+  fail "Networks: prometheus $(networks lmops-prometheus); blackbox $(networks lmops-blackbox); grafana $(networks lmops-grafana); ops-metrics $(networks lmops-ops-metrics)"
+ok "ports and networks: Prometheus and Grafana on 127.0.0.1 only; Grafana and node_exporter not on staging's network"
 
 # A rule change replaces Prometheus (the config-hash label); the data stays.
 samples() { # how many times Prometheus has scraped itself, in the last 30 minutes

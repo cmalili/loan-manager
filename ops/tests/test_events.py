@@ -625,6 +625,59 @@ class DispatcherTests(StoreTestCase):
         self.assertNotIn("poll_github", outcomes)  # no poller configured: no timer
         self.assertEqual(off.commands, [])
 
+    async def test_the_metrics_exporter_runs_on_its_own_timer_even_when_frozen(
+        self,
+    ) -> None:
+        """Item 11b: an export_metrics event every 5 minutes, read-only."""
+        (self.dir / "exporter.env").write_text("LM_OPS_AGENT_IDENTITY=x\n")
+        dispatcher = FakeDispatcher(
+            settings(
+                self.dir,
+                LM_OPS_EVENTS_METRICS_EXPORTER_ENV=str(self.dir / "exporter.env"),
+            ),
+            self.store,
+            self.audit,
+            clock=lambda: self.now,
+        )
+        dispatcher.commands = []
+        dispatcher.script = 'print(\'{"summary": "ci.prom: 40 samples"}\')'
+        self.assertEqual(dispatcher.settings.export_every_s, 300)
+        await self.store.set_freeze(True, "demo", "christopher")
+        while await dispatcher.step():
+            pass
+        self.now += 120  # same 5-minute slot: nothing new
+        while await dispatcher.step():
+            pass
+        self.now += 300
+        while await dispatcher.step():
+            pass
+        await self.store.set_freeze(False, "over", "christopher")
+        exports = [
+            e for e in await queue.recent(self.store) if e.type == "export_metrics"
+        ]
+        self.assertEqual([e.status for e in exports], ["done", "done"])
+        self.assertEqual(exports[0].outcome, "ci.prom: 40 samples")
+        command = dispatcher.commands[0]
+        self.assertEqual(command[1:3], ["-m", "ops.metrics.exporter"])
+        self.assertEqual(
+            command[command.index("--env-file") + 1], str(self.dir / "exporter.env")
+        )
+        # No poller configured: the poll timer stays quiet.
+        self.assertFalse(
+            [e for e in await queue.recent(self.store) if e.type == "poll_github"]
+        )
+
+    async def test_the_log_hides_exports_that_worked(self) -> None:
+        for slot, outcome in ((1, "ci.prom: 40 samples"), (2, "failed: CI: down")):
+            event_id, _ = await queue.enqueue(
+                self.store,
+                NewEvent("export_metrics", f"timer:export_metrics:{slot}", "timer"),
+            )
+            await queue.finish(self.store, event_id, "done", outcome)
+        shown = await queue.recent(self.store, hide_quiet_polls=True)
+        self.assertEqual([e.outcome for e in shown], ["failed: CI: down"])
+        self.assertEqual(len(await queue.recent(self.store)), 2)
+
     async def test_deployment_agent_commands(self) -> None:
         (self.dir / "deployment.env").write_text("LM_OPS_AGENT_IDENTITY=x\n")
         dispatcher = FakeDispatcher(

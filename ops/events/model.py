@@ -45,6 +45,8 @@ TYPES: dict[str, EventType] = {
         EventType("pr_opened", 3, "review-agent", frozenset({WEBHOOK, POLLER})),
         EventType("pr_updated", 3, "review-agent", frozenset({WEBHOOK, POLLER})),
         EventType("poll_github", 4, "poller", frozenset({TIMER})),
+        # CI and delivery metrics for Prometheus (item 11b).
+        EventType("export_metrics", 5, "metrics-exporter", frozenset({TIMER})),
     )
 }
 # Later items add alert_changed and incident_opened/updated (12, 13) and

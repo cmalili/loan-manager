@@ -27,10 +27,11 @@ output "postgres_image" {
 }
 
 output "monitoring" {
-  description = "Where Prometheus and Grafana answer, from the host (item 11a)."
+  description = "Where Prometheus and Grafana answer, from the host (item 11a), and where the CI and delivery metrics come from (item 11b)."
   value = {
-    prometheus = "http://127.0.0.1:19090"
-    grafana    = "http://127.0.0.1:13001"
-    network    = docker_network.monitoring.name
+    prometheus  = "http://127.0.0.1:19090"
+    grafana     = "http://127.0.0.1:13001"
+    network     = docker_network.monitoring.name
+    ops_metrics = "${local.metrics_dir} (served on ops-metrics:9100, monitoring network only)"
   }
 }
