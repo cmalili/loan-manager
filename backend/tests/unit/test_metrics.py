@@ -94,11 +94,11 @@ class MetricsEndpointTests(unittest.TestCase):
 
     def test_served_once_and_only_with_a_port(self) -> None:
         with patch("app.core.metrics.start_http_server") as start:
-            metrics.serve_metrics(None)
+            metrics.serve_metrics(None, "127.0.0.1")
             start.assert_not_called()
-            metrics.serve_metrics(9100)
-            metrics.serve_metrics(9100)
-        start.assert_called_once_with(9100, addr="0.0.0.0")
+            metrics.serve_metrics(9100, "127.0.0.1")
+            metrics.serve_metrics(9100, "127.0.0.1")
+        start.assert_called_once_with(9100, addr="127.0.0.1")
 
     def test_the_app_starts_it_from_settings(self) -> None:
         with (
@@ -107,9 +107,10 @@ class MetricsEndpointTests(unittest.TestCase):
         ):
             settings.cors_allowed_origins = ()
             settings.metrics_port = 9123
+            settings.metrics_addr = "10.0.0.5"
             with TestClient(create_application()):
                 pass
-        start.assert_called_once_with(9123, addr="0.0.0.0")
+        start.assert_called_once_with(9123, addr="10.0.0.5")
 
 
 class MetricsPortSettingTests(unittest.TestCase):
@@ -118,6 +119,14 @@ class MetricsPortSettingTests(unittest.TestCase):
             env = {} if value is None else {"METRICS_PORT": value}
             with patch.dict(os.environ, env, clear=True):
                 self.assertIsNone(get_settings().metrics_port)
+                self.assertEqual(get_settings().metrics_addr, "127.0.0.1")
+
+    def test_the_address_is_an_ip(self) -> None:
+        with patch.dict(os.environ, {"METRICS_ADDR": " ::1 "}, clear=True):
+            self.assertEqual(get_settings().metrics_addr, "::1")
+        with patch.dict(os.environ, {"METRICS_ADDR": "everywhere"}, clear=True):
+            with self.assertRaises(RuntimeError):
+                get_settings()
 
     def test_a_port_from_1024(self) -> None:
         with patch.dict(os.environ, {"METRICS_PORT": "9100"}, clear=True):

@@ -7,9 +7,10 @@ the process's own metrics (CPU, memory, open files).
 
 The metrics are served on their own port (``METRICS_PORT``), never on the
 API's port: a reverse proxy in front of the API can't expose them by
-accident. Without ``METRICS_PORT`` (the default) nothing is served. Staging
-sets it, and Prometheus scrapes it over staging's Docker network
-(docs/ops/monitoring.md).
+accident. Without ``METRICS_PORT`` (the default) nothing is served. They
+listen on ``METRICS_ADDR``, 127.0.0.1 unless set: a container sets it to all
+of its interfaces so Prometheus can reach it over a Docker network, without
+publishing the port. Staging does both (docs/ops/monitoring.md).
 """
 
 from __future__ import annotations
@@ -68,12 +69,12 @@ async def record_request(
         DURATION.labels(method, route).observe(time.perf_counter() - start)
 
 
-def serve_metrics(port: int | None) -> None:
-    """Serve /metrics on ``port`` (all interfaces), once per process."""
+def serve_metrics(port: int | None, addr: str) -> None:
+    """Serve /metrics on ``addr``:``port``, once per process."""
 
     global _served_on
     if port is None or _served_on is not None:
         return
-    start_http_server(port, addr="0.0.0.0")
+    start_http_server(port, addr=addr)
     _served_on = port
-    logger.info("Serving Prometheus metrics on port %s", port)
+    logger.info("Serving Prometheus metrics on %s:%s", addr, port)

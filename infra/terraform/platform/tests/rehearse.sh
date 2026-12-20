@@ -211,7 +211,8 @@ ok "Prometheus scrapes its stack, finds staging's backend down and probes /ready
   fail "Grafana isn't healthy: $(curl -sS "$grafana/api/health")"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$grafana/api/search")" == "401" ]] ||
   fail "Grafana answered without a login"
-[[ "$(curl -s -o /dev/null -w '%{http_code}' -u "admin:wrong-password" "$grafana/api/search")" == "401" ]] ||
+wrong_password="$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -u "admin:$wrong_password" "$grafana/api/search")" == "401" ]] ||
   fail "Grafana accepted a wrong password"
 [[ "$(curl -fsS -u "admin:$grafana_password" "$grafana/api/search?type=dash-db")" == *'"uid":"lm-ops-staging"'* ]] ||
   fail "Grafana doesn't list the provisioned Staging dashboard"

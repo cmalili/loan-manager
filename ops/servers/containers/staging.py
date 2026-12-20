@@ -89,9 +89,11 @@ def backend_env(secrets: StagingSecrets) -> list[str]:
         f"AUTH_SECRET_KEY={secrets.auth_secret}",
         "ACCESS_TOKEN_EXPIRE_MINUTES=60",
         "CORS_ALLOWED_ORIGINS=http://localhost:13000,http://127.0.0.1:13000",
-        # Prometheus scrapes backend:9100 over lmops-staging (item 11a); the
-        # port isn't published, and the API's own port never serves metrics.
+        # Prometheus scrapes backend:9100 over lmops-staging (item 11a): on all
+        # of the container's interfaces, but the port is never published, and
+        # the API's own port never serves metrics.
         f"METRICS_PORT={METRICS_PORT}",
+        "METRICS_ADDR=0.0.0.0",
     ]
 
 

@@ -20,7 +20,7 @@ from app.db.session import engine
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Start the metrics endpoint when METRICS_PORT is set."""
 
-    serve_metrics(settings.metrics_port)
+    serve_metrics(settings.metrics_port, settings.metrics_addr)
     yield
 
 

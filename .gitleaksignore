@@ -1,0 +1,6 @@
+# Findings gitleaks may ignore, one fingerprint per line (commit:file:rule:line).
+# Each is a test value that was already pushed; the line has since changed.
+#
+# Item 11a: a made-up wrong password in the platform rehearsal's Grafana
+# login check (rehearse.sh), replaced by a random one in the next commit.
+e047a158637070028eefeb6ea4194f647cf591a4:infra/terraform/platform/tests/rehearse.sh:curl-auth-user:210

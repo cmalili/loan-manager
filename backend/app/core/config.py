@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass
 
@@ -26,8 +27,9 @@ class Settings:
         "http://127.0.0.1:3000",
     )
     # Port for Prometheus metrics, separate from the API's (app/core/metrics.py).
-    # None: no metrics endpoint.
+    # None: no metrics endpoint. The address defaults to loopback.
     metrics_port: int | None = None
+    metrics_addr: str = "127.0.0.1"
 
     @property
     def is_production(self) -> bool:
@@ -97,6 +99,17 @@ def _parse_metrics_port(value: str | None) -> int | None:
     return port
 
 
+def _parse_metrics_addr(value: str | None) -> str:
+    """METRICS_ADDR: an IP address to listen on; 127.0.0.1 unless set."""
+
+    if value is None or not value.strip():
+        return "127.0.0.1"
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError as exc:
+        raise RuntimeError("METRICS_ADDR must be an IP address") from exc
+
+
 def get_settings() -> Settings:
     """Build settings from environment variables."""
 
@@ -121,6 +134,7 @@ def get_settings() -> Settings:
         access_token_expire_minutes=expires_in,
         cors_allowed_origins=cors_origins,
         metrics_port=_parse_metrics_port(os.getenv("METRICS_PORT")),
+        metrics_addr=_parse_metrics_addr(os.getenv("METRICS_ADDR")),
     )
 
 
