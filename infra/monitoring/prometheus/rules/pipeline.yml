@@ -39,6 +39,8 @@ groups:
             {{ $labels.workflow }} on master: the success ratio over 7 days is
             below the 95% objective. Reruns count as separate attempts.
 
+      # Comparing this week with the last matches on (workflow, branch), so
+      # the alert carries just those two labels.
       - alert: SlowBuilds
         expr: |
           (

@@ -119,14 +119,11 @@ tests:
       - eval_time: 70m
         alertname: SlowBuilds
         exp_alerts:
+          # Matching on (workflow, branch) keeps only those labels.
           - exp_labels:
               severity: low
-              job: ops-metrics
-              instance: ops-metrics:9100
               workflow: ci.yml
               branch: master
-              window: 7d
-              quantile: "0.95"
             exp_annotations:
               summary: CI got 50% slower than the week before
               description: "ci.yml on master: the 95th percentile of run times this week is more than 1.5 times last week's."
