@@ -17,10 +17,11 @@ class BorrowerNotFoundError(LookupError):
 
 
 def list_borrowers(db: Session) -> list[Borrower]:
-    """Return all borrowers ordered by creation time descending."""
+    """Return all borrowers ordered by phone number, for the call list."""
 
-    statement = select(Borrower).order_by(Borrower.created_at.desc())
-    return list(db.scalars(statement).all())
+    statement = select(Borrower)
+    borrowers = list(db.scalars(statement).all())
+    return sorted(borrowers, key=lambda borrower: borrower.phone_number)
 
 
 def get_borrower(db: Session, borrower_id: UUID) -> Borrower:
