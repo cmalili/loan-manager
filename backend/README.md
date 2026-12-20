@@ -52,6 +52,8 @@ ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='change-this-password' \
   python3 scripts/create_admin.py --full-name "Local Admin"
 ```
 
+Metrics: with `METRICS_PORT` set, the app serves Prometheus metrics at `/metrics` on that port, never on the API's port (which answers 404 there). It listens on 127.0.0.1 unless `METRICS_ADDR` names another address. The counters and the latency histogram are labelled by route template (`/api/v1/borrowers/{borrower_id}`), never by the raw path, so no ID reaches a metric. Staging sets both variables inside its container, and the ops layer's Prometheus scrapes it ([docs/ops/monitoring.md](../docs/ops/monitoring.md)). Unset, nothing is served.
+
 Staging only: `scripts/seed_staging.py` fills an empty database with fake borrowers, loans and payments (all named "(fake)", phone numbers in the 555-01xx range), recorded by the user named in `SEED_USER_EMAIL`, which must be an active admin. It refuses to run unless `APP_ENV=staging`, and adds nothing if any borrower exists. The ops layer's `containers` server runs it after migrations ([docs/ops/containers.md](../docs/ops/containers.md)).
 
 Run tests with:

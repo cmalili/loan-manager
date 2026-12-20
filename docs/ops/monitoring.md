@@ -2,7 +2,7 @@
 
 Prometheus collects staging's metrics and evaluates alert rules; Grafana shows them. Both run under lmops's rootless Docker, defined in the Terraform `platform` configuration, with their configuration in `infra/monitoring` (mounted read-only). Item 11b adds the CI and delivery metrics; item 12's monitoring agent reads the firing alerts and notifies.
 
-Lesson: Pipeline Monitoring and Alerting Integration (metrics, health probes, alert rules, dashboards). Design: section 9, decisions D48 to D51.
+Lesson: Pipeline Monitoring and Alerting Integration (metrics, health probes, alert rules, dashboards). Design: sections 4.4 and 9, decisions D48 to D51.
 
 ## What runs
 
@@ -37,7 +37,7 @@ flowchart LR
 - **The backend's metrics have their own port.** `METRICS_PORT=9100` serves `/metrics` on a port that's never published; the API's port answers 404 for `/metrics`. Without `METRICS_PORT` nothing is served, so production behind a proxy can't expose metrics by accident. They listen on 127.0.0.1 unless `METRICS_ADDR` says otherwise; the containers server sets `METRICS_ADDR=0.0.0.0` inside staging's container so Prometheus reaches it over the Docker network (D49).
 - **Labels carry route templates, never paths:** `/api/v1/borrowers/{borrower_id}`, not an ID. Requests that match no route share the label `unmatched`.
 - **Probes from outside the app.** The blackbox exporter checks `/ready` (which also checks the database) and the frontend's login page, the way a load balancer would.
-- **Configuration from the repository.** A change to a file in `infra/monitoring/prometheus` or `blackbox` replaces that container at the next apply (a `lmops.config-hash` label), keeping Prometheus's data. Grafana reloads dashboards from the files every 30 seconds; it can't save edits made in its UI, so a dashboard changes through a pull request (D50).
+- **Configuration from the repository.** A change to a file under `infra/monitoring/prometheus`, `blackbox` or `grafana` replaces that container at the next apply (a `lmops.config-hash` label); Prometheus and Grafana keep their data volumes. Grafana also rereads the dashboard files every 30 seconds, and it can't save edits made in its UI, so a dashboard changes through a pull request (D50).
 - **Grafana stays local:** sign-in required (admin, password from `~lmops/.config/lm-ops/grafana-admin.password`), no sign-up, no anonymous access, and no calls to grafana.com (update checks, plugin installs, usage reports, news). Prometheus's API is read-only: no admin or lifecycle endpoints.
 
 ### What's measured
@@ -87,7 +87,10 @@ sudo machinectl shell lmops@
    (umask 077; read -rsp "Grafana admin password: " pw && echo && printf '%s' "$pw" > ~/.config/lm-ops/grafana-admin.password; unset pw)
    ls -l ~/.config/lm-ops/grafana-admin.password
    ```
-   `-rw-------`. Grafana reads it only when it creates its database, at the first start. To change it later: `docker exec lmops-grafana grafana cli admin reset-admin-password '<new>'`.
+   `-rw-------`. Grafana reads it only when it creates its database, at its first start. To change the password later, run the line above again, then:
+   ```bash
+   docker exec -i lmops-grafana grafana cli admin reset-admin-password --password-from-stdin < ~/.config/lm-ops/grafana-admin.password
+   ```
 3. **Plan.** It should add 9 resources and change nothing else:
    ```bash
    cd ~/loan-manager
@@ -123,7 +126,7 @@ If the backend was deployed before step 1, `staging-backend` stays DOWN (and `St
 
 ## Day to day
 
-- **A new alert rule or dashboard:** a pull request. CI checks the configuration with promtool, runs the rule tests and the blackbox config check (`infra/monitoring/check.sh`), and rehearses the stack. After merging, plan and apply as above: a changed Prometheus file replaces that container; dashboards reload by themselves.
+- **A new alert rule or dashboard:** a pull request. CI checks the configuration with promtool, runs the rule tests and the blackbox config check (`infra/monitoring/check.sh`), and rehearses the stack. After merging, pull, plan and apply as above: each container whose files changed is replaced, and its data stays. A dashboard change shows in Grafana within 30 seconds of the pull.
 - **Image updates:** pin the new digest in `infra/terraform/platform/variables.tf`; the plan replaces that container, data stays.
 - **Querying:** http://localhost:19090/graph, or Grafana's Explore.
 
@@ -135,7 +138,7 @@ If the backend was deployed before step 1, `staging-backend` stays DOWN (and `St
 | `staging-backend` DOWN, `connection refused` | The backend runs without `METRICS_PORT`: restart the containers server and redeploy |
 | `staging-backend` DOWN, `no such host` | No backend container is running (`docker ps -a`) |
 | The probes fail but the backend is UP | `/ready` can't reach the database (`docker ps`: `lmops-staging-db`), or the frontend isn't running |
-| Grafana: invalid username or password | The password file was created after Grafana's first start. Reset it (step 2) |
+| Grafana: invalid username or password | The password file changed after Grafana's first start: reset from it (the command under step 2) |
 | Grafana: "Dashboard not found" | `docker logs lmops-grafana` shows provisioning errors; the JSON file may not parse |
 
 ## How this maps to the lesson
