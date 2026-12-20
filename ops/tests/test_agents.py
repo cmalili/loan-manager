@@ -76,6 +76,24 @@ class SettingsTests(unittest.TestCase):
         ):
             self.assertIn(expected, message)
 
+    def test_the_deployment_agents_settings(self) -> None:
+        settings = load_agent_settings(self.env, home=self.tmp)
+        self.assertEqual(settings.containers_url, "http://127.0.0.1:18104/mcp")
+        self.assertEqual(
+            (settings.containers_timeout_s, settings.deploy_wait_s), (120, 420)
+        )
+        env = {
+            **self.env,
+            "LM_OPS_CONTAINERS_URL": "http://staging.example.com/mcp",
+            "LM_OPS_DEPLOY_WAIT_S": "5",
+        }
+        with self.assertRaises(ConfigError) as caught:
+            load_agent_settings(env, home=self.tmp)
+        self.assertIn("LM_OPS_CONTAINERS_URL may use http only", str(caught.exception))
+        self.assertIn(
+            "LM_OPS_DEPLOY_WAIT_S must be a whole number from 30", str(caught.exception)
+        )
+
     def test_unknown_model_works_with_explicit_prices(self) -> None:
         env = {
             **self.env,

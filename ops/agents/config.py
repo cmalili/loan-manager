@@ -7,8 +7,12 @@ and the model API key live in files only their owner can read.
   LM_OPS_AGENT_KEY_FILE     its lm-ops key (mode 600)
   LM_OPS_CICD_URL           default http://127.0.0.1:18101/mcp
   LM_OPS_GIT_URL            default http://127.0.0.1:18102/mcp
+  LM_OPS_CONTAINERS_URL     default http://127.0.0.1:18104/mcp
   LM_OPS_CICD_TIMEOUT_S     default 120: how long to wait for one answer
   LM_OPS_GIT_TIMEOUT_S      default 120
+  LM_OPS_CONTAINERS_TIMEOUT_S  default 120
+  LM_OPS_DEPLOY_WAIT_S      default 420: how long the deployment agent follows
+                            a deployment before reporting it still running
   LM_OPS_MODEL              default gpt-6.1-terra
   LM_OPS_REASONING_EFFORT   default low ("default": let the model decide)
   LM_OPS_OPENAI_KEY_FILE    model API key (mode 600); unset = rules only, no AI
@@ -59,6 +63,9 @@ class AgentSettings:
     git_url: str = "http://127.0.0.1:18102/mcp"
     cicd_timeout_s: int = 120
     git_timeout_s: int = 120
+    containers_url: str = "http://127.0.0.1:18104/mcp"
+    containers_timeout_s: int = 120
+    deploy_wait_s: int = 420
 
     @property
     def ai_enabled(self) -> bool:
@@ -127,6 +134,7 @@ def load_agent_settings(
 
     cicd_url = server_url("LM_OPS_CICD_URL", "http://127.0.0.1:18101/mcp")
     git_url = server_url("LM_OPS_GIT_URL", "http://127.0.0.1:18102/mcp")
+    containers_url = server_url("LM_OPS_CONTAINERS_URL", "http://127.0.0.1:18104/mcp")
 
     model = env.get("LM_OPS_MODEL", DEFAULT_MODEL)
     effort = env.get("LM_OPS_REASONING_EFFORT", "low")
@@ -194,8 +202,16 @@ def load_agent_settings(
             600,
             problems,
         )
-        for server in ("cicd", "git")
+        for server in ("cicd", "git", "containers")
     }
+    # The dispatcher gives a handler 600 s by default (LM_OPS_EVENTS_HANDLER_TIMEOUT_S).
+    deploy_wait = _int(
+        env.get("LM_OPS_DEPLOY_WAIT_S", "420"),
+        "LM_OPS_DEPLOY_WAIT_S",
+        30,
+        3000,
+        problems,
+    )
 
     if problems:
         raise ConfigError("Agent settings have problems:\n- " + "\n- ".join(problems))
@@ -217,6 +233,9 @@ def load_agent_settings(
         git_url=git_url,
         cicd_timeout_s=timeouts["cicd"],
         git_timeout_s=timeouts["git"],
+        containers_url=containers_url,
+        containers_timeout_s=timeouts["containers"],
+        deploy_wait_s=deploy_wait,
     )
 
 

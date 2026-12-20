@@ -30,13 +30,14 @@ flowchart LR
 | Event | Source | Priority | Handled by |
 |---|---|---|---|
 | `run_failed` | webhook (`workflow_run` completed: failure, timed out, startup failure) or poller | 1 | `incident-agent-staging` (`--run-id`) |
-| `master_green` | webhook or poller (a `push` run on `master` that passed) | 2 | Nothing yet: logged and skipped until the deployment agent (item 10) |
+| `master_green` | webhook or poller (a `push` run on `master` that passed) | 2 | `deployment-agent-staging` (`--sha`), item 10b ([guide](deployment-agent.md)) |
+| `approval_decided` | webhook or poller (a run of `approval.yml` that finished: approved or rejected) | 2 | `deployment-agent-staging` (`--sha --request-id`), for deploy approvals; others are skipped |
 | `pr_opened`, `pr_updated` | webhook (`pull_request` opened, reopened, ready for review, new commits) or poller | 3 | `pr-review-agent` (`--pr`) |
 | `poll_github` | the dispatcher's timer | 4 | the poller |
 
-- Only `ci.yml` runs become events (`LM_OPS_EVENTS_WORKFLOWS`). The `PR flags` workflow fails on purpose while a PR is flagged, and the incident agent shouldn't handle that. Runs from forks are left out too; forks' pull requests still get the review agent.
+- Only `ci.yml` runs become `run_failed` and `master_green` events (`LM_OPS_EVENTS_WORKFLOWS`). Runs of `approval.yml` become `approval_decided`, never `run_failed`, even when a rejection ends them as failed. The `PR flags` workflow fails on purpose while a PR is flagged, and the incident agent shouldn't handle that. Runs from forks are left out too; forks' pull requests still get the review agent.
 - Draft pull requests wait until they're ready for review.
-- **Keys** say what an event is about: `pr:11:<head sha>`, `run:<run id>:<attempt>`, `master:<sha>`. A key seen in the last 10 minutes is a duplicate: it's dropped, and the first event's `dup` count goes up. So a webhook and the poller seeing the same commit make one event.
+- **Keys** say what an event is about: `pr:11:<head sha>`, `run:<run id>:<attempt>`, `master:<sha>`, `approval:<run id>`. A key seen in the last 10 minutes is a duplicate: it's dropped, and the first event's `dup` count goes up. So a webhook and the poller seeing the same commit make one event.
 - **Priority**, then age, decides what runs next.
 - **Retries:** a handler that fails is retried after 1 minute, then 5. After the third failure the event is parked for you (`log --status parked`, then `requeue ID`).
 - **Correlation IDs:** each event gets one (`ev-pr-updated-3f9a…`). The dispatcher passes it to the agent, the agent sends it with every server call, and the servers write it in every audit line. `grep` it across `~/.local/state/lm-ops/audit/` to follow an event end to end.
@@ -137,7 +138,7 @@ LM_OPS_EVENTS_POLLER_ENV=~/.config/lm-ops/poller.env
 EOF
 ```
 
-To keep an agent from starting on events, leave its line out.
+To keep an agent from starting on events, leave its line out. The deployment agent's line (`LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV`) comes with item 10b: [`deployment-agent.md`](deployment-agent.md), step 5.
 
 **7. The webhook secret** (your terminal, as `cmalili`). One copy for the relay, one for the receiver:
 

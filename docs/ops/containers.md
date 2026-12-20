@@ -2,7 +2,7 @@
 
 The `containers` server runs staging's backend and frontend under `lmops`'s rootless Docker. It reports their status, logs and health, backs up staging's database, and deploys a commit's images with checks at every step. If the new version fails its health gate, the previous one comes back by itself.
 
-Lesson: MCP Server Design Patterns for Infrastructure (capability abstraction, idempotency and state, safety checks, error handling, long-running operations). Design: [section 4.5](design.md#45-containers-container-orchestration), decisions D38 to D43. The deployment agent, which deploys green builds of `master` on its own, is item 10b.
+Lesson: MCP Server Design Patterns for Infrastructure (capability abstraction, idempotency and state, safety checks, error handling, long-running operations). Design: [section 4.5](design.md#45-containers-container-orchestration), decisions D38 to D43. The deployment agent, which deploys green builds of `master` on its own, is item 10b ([`deployment-agent.md`](deployment-agent.md)).
 
 ## What it does
 
@@ -11,7 +11,7 @@ Lesson: MCP Server Design Patterns for Infrastructure (capability abstraction, i
 | `get_service_status` | Each container's state, health and commit, against the desired commit (the last successful deployment) | Monitor, deployer, incident agent, console |
 | `get_service_logs` | Recent logs of `backend`, `frontend` or `database`: at most 200 lines and 32 KB, redacted | Monitor, incident agent, console |
 | `check_health` | `/health`, `/ready`, the frontend's login page, then the smoke test | Monitor, deployer, incident agent, console |
-| `plan_deploy` | What deploying (or rolling back to) a commit would do, its blockers, and whether Christopher must approve | Monitor, deployer, console |
+| `plan_deploy` | What deploying (or rolling back to) a commit would do: its blockers, whether Christopher must approve, the commits and files that would change | Monitor, deployer, console |
 | `deploy_application` | Starts a deployment and returns its ID at once | Deployer (approval when the plan says so); console (always an approval) |
 | `get_deployment_status` | A deployment's steps and result, or the recent ones | Monitor, deployer, incident agent, console |
 | `rollback_application` | Redeploys an earlier commit that was once deployed successfully | Deployer and console, each with an approval |

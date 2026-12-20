@@ -10,7 +10,7 @@ The ops layer of Loan Manager: MCP servers, agents and tools that operate CI and
 | `servers/git/` | The `git` MCP server: pull request review tools ([guide](../docs/ops/pr-review.md)) |
 | `servers/containers/` | The `containers` MCP server: staging's status, logs, health, backups, deploys and rollbacks ([guide](../docs/ops/containers.md)) |
 | `scanners/` | The merge gate's scanners and the project rules, run by CI and the `git` server |
-| `agents/` | The agent runtime (settings, MCP sessions, model calls, spending cap), `incident-agent-staging` ([guide](../docs/ops/incident-agent.md)) and `pr-review-agent` ([guide](../docs/ops/pr-review.md)) |
+| `agents/` | The agent runtime (settings, MCP sessions, model calls, spending cap), `incident-agent-staging` ([guide](../docs/ops/incident-agent.md)), `pr-review-agent` ([guide](../docs/ops/pr-review.md)) and `deployment-agent-staging` ([guide](../docs/ops/deployment-agent.md)) |
 | `events/` | The event system: queue, webhook receiver, poller, dispatcher, freeze command ([guide](../docs/ops/events.md)) |
 | `console/bridge.py` | Connects the Claude desktop app (the operator console) to a server |
 | `console/call.py` | Calls a server as any identity, from the command line (testing access rules) |

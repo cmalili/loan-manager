@@ -28,6 +28,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import signal
 import sys
 import time
@@ -66,6 +67,27 @@ def _number(payload: dict[str, Any], name: str) -> str:
     return str(value)
 
 
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+_REQUEST_ID = re.compile(r"^apr-[0-9a-f]{12}$")
+
+
+def _deploy_args(payload: dict[str, Any]) -> list[str]:
+    """master_green: --sha. approval_decided: --sha and --request-id, deploys only."""
+    if "request_id" in payload:
+        if payload.get("action") != "deploy":
+            raise ValueError(
+                f"an approval for {payload.get('action')}: nothing for the deployment agent"
+            )
+        sha, request_id = str(payload.get("sha") or ""), str(payload["request_id"])
+        if not (_SHA.match(sha) and _REQUEST_ID.match(request_id)):
+            raise ValueError("event payload has no valid sha and request_id")
+        return ["--sha", sha, "--request-id", request_id]
+    sha = str(payload.get("head_sha") or "")
+    if not _SHA.match(sha):
+        raise ValueError("event payload has no valid head_sha")
+    return ["--sha", sha]
+
+
 HANDLERS: dict[str, Handler] = {
     "review-agent": Handler(
         "ops.agents.review", lambda p: ["--pr", _number(p, "pr")], writes=True
@@ -73,6 +95,7 @@ HANDLERS: dict[str, Handler] = {
     "incident-agent": Handler(
         "ops.agents.incident", lambda p: ["--run-id", _number(p, "run_id")], writes=True
     ),
+    "deployment-agent": Handler("ops.agents.deployment", _deploy_args, writes=True),
     "poller": Handler("ops.events.poller", lambda p: [], writes=False, retry=False),
 }
 # Handlers that may run while the freeze switch is on.
