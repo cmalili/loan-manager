@@ -1,7 +1,9 @@
 # Unit tests for rules/pipeline.yml (item 11b). CI runs them with promtool
 # (infra/monitoring/check.sh). Tests start at Unix time 0, so time() is the
 # evaluation time in seconds; the series carry the job and instance labels
-# Prometheus adds when it scrapes ops-metrics.
+# Prometheus adds when it scrapes ops-metrics. Samples are at most 5 minutes
+# apart: an older sample is past Prometheus's lookback and counts as missing,
+# which would reset a rule's `for`.
 
 rule_files:
   - ../rules/pipeline.yml
@@ -91,25 +93,25 @@ tests:
         exp_alerts: []
 
   - name: run times up more than 50% on the week before, with enough runs in both weeks
-    interval: 10m
+    interval: 5m
     input_series:
       - series: 'lmops_ci_run_duration_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d", quantile="0.95"}'
-        values: "400x12"
+        values: "400x20"
       - series: 'lmops_ci_run_duration_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="prev_7d", quantile="0.95"}'
-        values: "200x12"
+        values: "200x20"
       - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="7d", result="success"}'
-        values: "6x12"
+        values: "6x20"
       - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="master", window="prev_7d", result="success"}'
-        values: "6x12"
+        values: "6x20"
       # Other branches are slower too, but had only 3 runs the week before.
       - series: 'lmops_ci_run_duration_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="7d", quantile="0.95"}'
-        values: "400x12"
+        values: "400x20"
       - series: 'lmops_ci_run_duration_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="prev_7d", quantile="0.95"}'
-        values: "100x12"
+        values: "100x20"
       - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="7d", result="failure"}'
-        values: "8x12"
+        values: "8x20"
       - series: 'lmops_ci_runs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", branch="branches", window="prev_7d", result="success"}'
-        values: "3x12"
+        values: "3x20"
     alert_rule_test:
       - eval_time: 30m
         alertname: SlowBuilds
@@ -130,12 +132,12 @@ tests:
               description: "ci.yml on master: the 95th percentile of run times this week is more than 1.5 times last week's."
 
   - name: jobs waiting more than 5 minutes for a runner
-    interval: 10m
+    interval: 5m
     input_series:
       - series: 'lmops_ci_job_queue_seconds{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", window="7d", quantile="0.95"}'
-        values: "400x12"
+        values: "400x20"
       - series: 'lmops_ci_queue_jobs{job="ops-metrics", instance="ops-metrics:9100", workflow="ci.yml", window="7d"}'
-        values: "20x12"
+        values: "20x20"
     alert_rule_test:
       - eval_time: 70m
         alertname: CIQueueSlow
