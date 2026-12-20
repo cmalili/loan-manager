@@ -224,6 +224,8 @@ Starting alert rules and SLOs:
 
 SLOs: pipeline success at least 95% over 7 days; p95 queue time under 5 minutes; staging time to restore under 30 minutes.
 
+As built so far: item 11a set up what this server will wrap. Prometheus, a blackbox exporter and Grafana run as containers in Terraform's `platform` configuration (D48 to D51). Prometheus scrapes the backend's metrics (D49) and probes staging's `/ready` and frontend. It evaluates staging alert rules that have unit tests in CI: backend down, not ready, frontend down (critical, 2 minutes), a 5xx ratio over 5%, p95 over 1 second, and a monitoring target down. A provisioned Grafana dashboard shows staging. Item 11b adds the CI and delivery metrics and their alerts. Until this server and the monitoring agent arrive (item 12), alerts show only in Prometheus and Grafana: nothing is sent and no incident is opened. How to run it: [`monitoring.md`](monitoring.md).
+
 ### 4.5 `containers` (container orchestration)
 
 Wraps the rootless Docker daemon that runs staging. Credentials: the `lmops` Docker socket, and GitHub App `lm-ops-reader` (read-only: CI results and approval checks). Built in item 10a; how to run it is in [`containers.md`](containers.md).
@@ -498,6 +500,8 @@ Staging listens on 127.0.0.1:18000 (API) and 127.0.0.1:13000 (frontend), so it n
 
 The MCP servers listen on 127.0.0.1 too, one port each: `cicd` 18101, `git` 18102, `monitoring` 18103, `containers` 18104, `iac` 18105. Each serves MCP at `/mcp` and a liveness check at `/healthz`.
 
+Prometheus is on 127.0.0.1:19090 and Grafana on 127.0.0.1:13001 (item 11a). The blackbox exporter and the backend's metrics port (9100) aren't published: Prometheus reaches them over Docker networks (D48).
+
 Planned repository layout:
 
 ```text
@@ -537,7 +541,7 @@ Trust boundaries:
 | T6 | One compromised server reaches other domains | The `git` server's key used to rerun pipelines | One GitHub App per server, minimum permissions; read-only App for verification | 3, 4, 6, 12 |
 | T7 | Docker access becomes root on the laptop | A container mounts the host filesystem | Rootless Docker under `lmops`; only images by commit from GHCR; no generic container tool | 1, 10 |
 | T8 | Stolen agent key | Another process replays the deployment agent's key | A key per identity, hashed by servers, owner-only files, localhost only, rotation; every call audited | 4 |
-| T9 | Sensitive data leaves the laptop | A log tool hands secrets or borrower rows to the model | Fake data only; no rows, secrets or state; redaction | 4, 9, 10 |
+| T9 | Sensitive data leaves the laptop | A log tool hands secrets or borrower rows to the model | Fake data only; no rows, secrets or state; redaction; metrics labelled by route template, never by ID | 4, 9, 10, 11 |
 | T10 | Runaway loops or cost | Failed deploy, alert, rollback, alert, and so on; a flood of outside PRs | De-duplication, idempotency keys, budgets, weekly model cap, freeze switch | 7, 16 |
 | T11 | Spoofed events | A fake "master is green" event triggers a deploy | Webhook signatures verified; servers re-check facts with GitHub before acting | 7, 10 |
 | T12 | Untrusted code in CI | A fork's PR runs on a self-hosted runner | GitHub-hosted runners only; no `pull_request_target`; fork PRs get no secrets; actions pinned to commit SHAs | 2 |
@@ -599,6 +603,10 @@ Item 19 adds a test for each mitigation that can be tested.
 | D45 | An approval decision comes back as an event: the approval run's completion becomes `approval_decided` (webhook or poller), which starts the agent again; it acts only on approvals it asked for | No agent waits hours for Christopher; nothing extra polls GitHub; approvals the console asked for stay Christopher's to use (human-first) | The agent waiting or polling until the approval is decided (holds the dispatcher, times out); re-checking pending approvals on a timer |
 | D46 | For a routine deploy, the model takes a second look (a release check) that can only add caution: deploy or ask_human. It reads the plan, with commit titles as untrusted data, and gets no tools; without an answer, the rules decide | File-based risk scores miss intent ("needs a data fix first"); routine deploys still ship without a click; prompt injection in a commit message can at worst cause an approval request | No model (intent unexamined); a model that can override the rules (unsafe); failing closed when the model is unavailable (an outage turns every deploy into an approval, and approvals stop being read) |
 | D47 | Blockers that clear by themselves (a deploy running, CI or images not ready, a freeze) end the agent's run with exit 1, and the dispatcher retries after 1 and 5 minutes | The retry policy stays in one place; the agent never sleeps in a handler slot | The agent sleeping and re-planning on its own (blocks other events; a second retry policy) |
+| D48 | Everything Prometheus scrapes runs in a container on a Docker network it shares with Prometheus: staging's backend, the blackbox exporter, Grafana. Only Prometheus and Grafana publish ports, on 127.0.0.1 | Rootless Docker keeps containers off the host's loopback, so a target published on the host can't be scraped anyway; unpublished targets can't be read or faked by other local processes | Host networking for Prometheus (gives up the network isolation of rootless Docker); publishing every target on 127.0.0.1 (more open ports, and still unreachable from the container) |
+| D49 | The backend serves metrics only when `METRICS_PORT` is set, on that port and not the API's, on 127.0.0.1 unless `METRICS_ADDR` says otherwise (staging's container listens on its own interfaces, port unpublished). Labels use the route template, never the raw path | A proxy in front of the API can't expose metrics by accident, and nothing listens by default; no borrower or loan ID reaches a label, and the number of series stays bounded | `/metrics` on the API port (exposed with the API unless every proxy blocks it); raw paths as labels (IDs in metrics, unbounded series) |
+| D50 | Monitoring configuration lives in the repository and is mounted read-only. A hash of each container's configuration is a label, so a change replaces the container (Prometheus keeps its data in a protected volume). Dashboards and the data source are provisioned and can't be edited in Grafana. CI checks the configuration and unit-tests every alert rule | What runs is what was reviewed and tested, and a change is applied whole or not at all; dashboards can't drift from Git | Reloading Prometheus over its API (needs `--web.enable-lifecycle`, which lets any local process reload or stop it); dashboards edited in the UI (drift, never reviewed); untested rules (an alert that never fires is found during an outage) |
+| D51 | Grafana reads its admin password from an owner-only file, so it runs as root inside its container, which rootless Docker maps to `lmops`. It makes no calls to grafana.com (no update checks, usage reports, plugin installs or news) and allows no sign-up or anonymous access | The password never enters an environment variable or the Terraform state (as in D34); root in that container can do no more than `lmops` already can; nothing leaves the laptop | The password in an environment variable (readable with `docker inspect`, kept in the state); a group-readable password file for Grafana's own user; Grafana's defaults (calls home, installs plugins) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -614,7 +622,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 8. Approval gates bound to fingerprints
 9. Staging platform as code
 10. `containers` server and deployment agent (reported as 10a, the server and deploys, and 10b, the agent)
-11. Observability stack
+11. Observability stack (reported as 11a, Prometheus, Grafana and staging alerts, and 11b, CI and delivery metrics)
 12. `monitoring` server and monitoring agent
 13. Incident agent for staging incidents
 14. Git operations
@@ -653,7 +661,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 
 ## 15. Open questions
 
-- How to export CI metrics (item 11), and which load balancer to use (item 17). (The webhook relay was settled in item 7: D25.)
+- How to export CI metrics (item 11b), and which load balancer to use (item 17). (The webhook relay was settled in item 7: D25.)
 
 ## Glossary
 

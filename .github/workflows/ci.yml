@@ -246,7 +246,7 @@ jobs:
   terraform:
     name: Terraform checks and platform rehearsal
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -286,6 +286,11 @@ jobs:
         run: |
           terraform init -input=false -no-color -backend=false -lockfile=readonly
           terraform validate -no-color
+
+      # promtool check config and test rules, the blackbox config check and
+      # the dashboards, with the tools of the images Terraform pins (item 11a).
+      - name: Check the monitoring configuration
+        run: infra/monitoring/check.sh
 
       - name: Rehearse the platform on this runner's Docker
         run: infra/terraform/platform/tests/rehearse.sh

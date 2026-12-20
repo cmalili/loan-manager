@@ -541,6 +541,9 @@ class ContainersTests(StoreTestCase):
             [{"HostIp": "127.0.0.1", "HostPort": "18000"}],
         )
         self.assertIn("APP_ENV=staging", config["Config"]["Env"])
+        self.assertIn("METRICS_PORT=9100", config["Config"]["Env"])
+        self.assertIn("METRICS_ADDR=0.0.0.0", config["Config"]["Env"])
+        self.assertNotIn("9100/tcp", config["HostConfig"]["PortBindings"])
         self.assertEqual(
             self.docker.containers["lmops-staging-frontend"]["Config"]["Env"], []
         )

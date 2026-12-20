@@ -13,6 +13,7 @@ from typing import Any
 NETWORK = "lmops-staging"
 DATABASE = "lmops-staging-db"
 DATABASE_HOST = "postgres"  # its alias on lmops-staging (item 9)
+METRICS_PORT = 9100  # the backend's Prometheus metrics, inside lmops-staging only
 DATABASE_NAME = DATABASE_USER = "loan_manager"
 PREVIOUS = "-previous"  # the last version, kept stopped until a deploy succeeds
 
@@ -88,6 +89,11 @@ def backend_env(secrets: StagingSecrets) -> list[str]:
         f"AUTH_SECRET_KEY={secrets.auth_secret}",
         "ACCESS_TOKEN_EXPIRE_MINUTES=60",
         "CORS_ALLOWED_ORIGINS=http://localhost:13000,http://127.0.0.1:13000",
+        # Prometheus scrapes backend:9100 over lmops-staging (item 11a): on all
+        # of the container's interfaces, but the port is never published, and
+        # the API's own port never serves metrics.
+        f"METRICS_PORT={METRICS_PORT}",
+        "METRICS_ADDR=0.0.0.0",
     ]
 
 

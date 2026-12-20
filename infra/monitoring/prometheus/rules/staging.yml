@@ -1,0 +1,79 @@
+# Alert rules for staging (item 11a, docs/ops/monitoring.md).
+#
+# Prometheus evaluates them every 30 seconds; the monitoring agent (item 12)
+# reads the firing ones and notifies. The runbook annotation names the
+# runbook the incident agent follows (item 13). Every rule has unit tests in
+# ../tests/staging_test.yml, which CI runs with promtool.
+
+groups:
+  - name: staging
+    rules:
+      - alert: StagingBackendDown
+        expr: up{job="staging-backend"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Staging's backend doesn't answer Prometheus
+          description: >-
+            Every scrape of {{ $labels.instance }} has failed for 2 minutes: the
+            container is stopped, crashed or restarting.
+          runbook: staging-down
+
+      - alert: StagingNotReady
+        expr: probe_success{job="staging-probes", instance="http://backend:8000/ready"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Staging's backend isn't ready
+          description: /ready has failed for 2 minutes, which usually means the database.
+          runbook: database-down
+
+      - alert: StagingFrontendDown
+        expr: probe_success{job="staging-probes", instance="http://frontend:3000/login"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Staging's frontend doesn't serve its login page
+          description: The login page has failed for 2 minutes.
+          runbook: staging-down
+
+      # A ratio, so a quiet hour with one failed request doesn't page anyone:
+      # it has to stay above 5% for 5 minutes. No traffic means no alert.
+      - alert: StagingHighErrorRate
+        expr: |
+          sum(rate(loan_manager_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(loan_manager_http_requests_total[5m]))
+            > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 5% of staging's requests fail with a server error
+          description: Over the last 5 minutes, more than 1 in 20 requests answered 5xx.
+          runbook: high-error-rate
+
+      - alert: StagingSlowResponses
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(loan_manager_http_request_duration_seconds_bucket[5m])))
+            > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Staging's slowest 5% of requests take more than a second
+          description: The 95th percentile of response times has been above 1 s for 10 minutes.
+
+  - name: monitoring
+    rules:
+      - alert: MonitoringTargetDown
+        expr: up{job=~"blackbox|grafana"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} doesn't answer Prometheus"
+          description: The monitoring stack itself is degraded; staging's probes or dashboards may be missing.

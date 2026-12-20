@@ -19,6 +19,8 @@ Lesson: MCP Server Design Patterns for Infrastructure (capability abstraction, i
 
 No tool takes a container name, an image or a command: the server knows what staging is made of (`ops/servers/containers/staging.py`) and only touches its own two containers. The database, its network and the ops store belong to Terraform ([platform](platform.md)).
 
+The backend it starts serves Prometheus metrics on port 9100 inside the container (`METRICS_PORT=9100`, `METRICS_ADDR=0.0.0.0`). That port is never published: Prometheus reaches it over `lmops-staging` (item 11a, [monitoring](monitoring.md)). A deploy made by a server started before item 11a has no metrics until the next deploy.
+
 ### A deployment
 
 ```mermaid

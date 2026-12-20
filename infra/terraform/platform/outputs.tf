@@ -25,3 +25,12 @@ output "postgres_image" {
   description = "The PostgreSQL image both databases run."
   value       = docker_image.postgres.name
 }
+
+output "monitoring" {
+  description = "Where Prometheus and Grafana answer, from the host (item 11a)."
+  value = {
+    prometheus = "http://127.0.0.1:19090"
+    grafana    = "http://127.0.0.1:13001"
+    network    = docker_network.monitoring.name
+  }
+}

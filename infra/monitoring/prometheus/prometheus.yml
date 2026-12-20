@@ -1,0 +1,54 @@
+# Prometheus for the Loan Manager ops layer (item 11a, docs/ops/monitoring.md).
+#
+# It runs as lmops-prometheus under lmops's rootless Docker, on two networks:
+# lmops-monitoring (blackbox, grafana) and lmops-staging (the backend). Terraform
+# mounts this folder read-only; a change to any file in it replaces the
+# container, and the data stays in the volume lmops-prometheus-data.
+
+global:
+  scrape_interval: 30s
+  scrape_timeout: 10s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # The API's own metrics (backend/app/core/metrics.py): requests by route
+  # template and status, durations, the process. The containers server starts
+  # the backend with METRICS_PORT=9100; the port is never published.
+  - job_name: staging-backend
+    static_configs:
+      - targets: ["backend:9100"]
+        labels:
+          service: backend
+
+  # Checks from outside the app, the way a person or a load balancer sees it:
+  # /ready also checks the database; the frontend must serve its login page.
+  - job_name: staging-probes
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - http://backend:8000/ready
+          - http://frontend:3000/login
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  - job_name: blackbox
+    static_configs:
+      - targets: ["blackbox:9115"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]

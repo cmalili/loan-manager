@@ -10,6 +10,10 @@
 #  4. A second plan has nothing to do; replacing the ops store container
 #     keeps the data and shuts PostgreSQL down cleanly; destroying the
 #     volumes is refused (prevent_destroy).
+#  5. Monitoring (item 11a): Prometheus loads the rules and scrapes, the
+#     blackbox exporter probes staging's names, Grafana serves the dashboard
+#     to its admin only; a changed rule file replaces Prometheus and keeps
+#     its data.
 #
 # It creates and deletes containers with the real names, so it refuses to
 # run anywhere but GitHub Actions.
@@ -35,9 +39,11 @@ mkdir -m 700 "$secrets"
   umask 077
   python3 -c 'import secrets; print(secrets.token_hex(24))' > "$secrets/ops-store.password"
   python3 -c 'import secrets; print(secrets.token_hex(24))' > "$secrets/staging-db.password"
+  python3 -c 'import secrets; print(secrets.token_hex(16))' > "$secrets/grafana-admin.password"
 )
 ops_password="$(cat "$secrets/ops-store.password")"
 db_password="$(cat "$secrets/staging-db.password")"
+grafana_password="$(cat "$secrets/grafana-admin.password")"
 export TF_VAR_secrets_dir="$secrets"
 export TF_IN_AUTOMATION=1
 
@@ -83,9 +89,9 @@ docker rename lmops-ops-store lmops-ops-store-handmade
 cd "$config"
 terraform init -input=false -no-color -lockfile=readonly -backend-config="path=$state"
 terraform plan -input=false -no-color -out="$work/tfplan" | tee "$work/plan.txt"
-grep -q "Plan: 1 to import, 6 to add, 0 to change, 0 to destroy." "$work/plan.txt" ||
-  fail "The first plan should import the ops store volume and add 6 resources"
-ok "first plan: 1 to import, 6 to add, nothing changed or destroyed"
+grep -q "Plan: 1 to import, 15 to add, 0 to change, 0 to destroy." "$work/plan.txt" ||
+  fail "The first plan should import the ops store volume and add 15 resources (6 for the databases, 9 for monitoring)"
+ok "first plan: 1 to import, 15 to add, nothing changed or destroyed"
 terraform apply -input=false -no-color "$work/tfplan" | tee "$work/apply.txt"
 echo "::endgroup::"
 
@@ -119,15 +125,15 @@ networks() { docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}
 [[ "$(networks lmops-staging-db)" == "lmops-staging " ]] || fail "staging database networks: $(networks lmops-staging-db)"
 ok "networks: each database on its own network only"
 
-for container in lmops-ops-store lmops-staging-db; do
-  if docker inspect -f '{{json .Config.Env}}' "$container" | grep -q 'POSTGRES_PASSWORD='; then
+for container in lmops-ops-store lmops-staging-db lmops-prometheus lmops-blackbox lmops-grafana; do
+  if docker inspect -f '{{json .Config.Env}}' "$container" | grep -qE 'POSTGRES_PASSWORD=|GF_SECURITY_ADMIN_PASSWORD='; then
     fail "$container has a password in its environment"
   fi
   [[ "$(docker inspect -f '{{index .Config.Labels "lmops.managed-by"}} {{.HostConfig.RestartPolicy.Name}}' "$container")" == "terraform unless-stopped" ]] ||
     fail "$container should be labelled managed-by=terraform and restart unless-stopped"
 done
 terraform show -json "$work/tfplan" > "$work/plan.json"
-for secret in "$ops_password" "$db_password"; do
+for secret in "$ops_password" "$db_password" "$grafana_password"; do
   if grep -qF "$secret" "$state" "$work/plan.txt" "$work/plan.json" "$work/apply.txt"; then
     fail "A password leaked into the state, the plan or Terraform's output"
   fi
@@ -165,6 +171,81 @@ fi
 ok "destroying the volumes is refused (prevent_destroy)"
 
 docker rm lmops-ops-store-handmade > /dev/null
+echo "::endgroup::"
+
+echo "::group::5. Monitoring"
+prom="http://127.0.0.1:19090"
+grafana="http://127.0.0.1:13001"
+promql() { # instant query; prints the JSON result list
+  curl -fsS --get "$prom/api/v1/query" --data-urlencode "query=$1" |
+    python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["data"]["result"]))'
+}
+
+curl -fsS "$prom/-/ready" > /dev/null || fail "Prometheus isn't ready on 127.0.0.1:19090"
+rules="$(curl -fsS "$prom/api/v1/rules" |
+  python3 -c 'import json, sys; print(" ".join(sorted(r["name"] for g in json.load(sys.stdin)["data"]["groups"] for r in g["rules"])))')"
+[[ "$rules" == "MonitoringTargetDown StagingBackendDown StagingFrontendDown StagingHighErrorRate StagingNotReady StagingSlowResponses" ]] ||
+  fail "Prometheus loaded these alert rules instead: $rules"
+ok "Prometheus is ready and loaded the 6 alert rules"
+
+# Scrapes run every 30 s, each target at its own offset within the interval,
+# so wait for each series rather than for any one target.
+wait_for() { # wait_for <query> <pattern its JSON result must match>
+  for _ in $(seq 30); do
+    # shellcheck disable=SC2053 # $2 is a pattern
+    [[ "$(promql "$1")" == $2 ]] && return 0
+    sleep 5
+  done
+  return 1
+}
+wait_for 'sum(up{job=~"prometheus|blackbox|grafana"})' '*"3"*' ||
+  fail "Prometheus doesn't scrape itself, the blackbox exporter and Grafana: $(promql 'up')"
+# No backend runs in this rehearsal: its target exists and is down, and the
+# probes ran (through the blackbox exporter, over lmops-staging) and failed.
+wait_for 'up{job="staging-backend"}' '*"backend:9100"*"0"*' ||
+  fail "The staging-backend target should exist and be down here: $(promql 'up{job="staging-backend"}')"
+wait_for 'count(probe_success{job="staging-probes"})' '*"2"*' ||
+  fail "The blackbox exporter should have probed /ready and /login: $(promql 'probe_success')"
+ok "Prometheus scrapes its stack, finds staging's backend down and probes /ready and /login through the blackbox exporter"
+
+[[ "$(curl -fsS "$grafana/api/health")" == *'"database": "ok"'* || "$(curl -fsS "$grafana/api/health")" == *'"database":"ok"'* ]] ||
+  fail "Grafana isn't healthy: $(curl -sS "$grafana/api/health")"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' "$grafana/api/search")" == "401" ]] ||
+  fail "Grafana answered without a login"
+wrong_password="$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -u "admin:$wrong_password" "$grafana/api/search")" == "401" ]] ||
+  fail "Grafana accepted a wrong password"
+[[ "$(curl -fsS -u "admin:$grafana_password" "$grafana/api/search?type=dash-db")" == *'"uid":"lm-ops-staging"'* ]] ||
+  fail "Grafana doesn't list the provisioned Staging dashboard"
+[[ "$(curl -fsS -u "admin:$grafana_password" "$grafana/api/datasources/uid/prometheus/health")" == *'"status":"OK"'* ]] ||
+  fail "Grafana can't query Prometheus: $(curl -sS -u "admin:$grafana_password" "$grafana/api/datasources/uid/prometheus/health")"
+ok "Grafana: the admin password logs in, no login or a wrong one doesn't; the Staging dashboard and the Prometheus datasource work"
+
+[[ "$(docker port lmops-prometheus 9090/tcp)" == "127.0.0.1:19090" && "$(docker port lmops-grafana 3000/tcp)" == "127.0.0.1:13001" && -z "$(docker port lmops-blackbox)" ]] ||
+  fail "Ports: Prometheus and Grafana on 127.0.0.1 only, the blackbox exporter not published"
+[[ "$(networks lmops-prometheus)" == "lmops-monitoring lmops-staging " && "$(networks lmops-blackbox)" == "lmops-monitoring lmops-staging " && "$(networks lmops-grafana)" == "lmops-monitoring " ]] ||
+  fail "Networks: prometheus $(networks lmops-prometheus); blackbox $(networks lmops-blackbox); grafana $(networks lmops-grafana)"
+ok "ports and networks: Prometheus and Grafana on 127.0.0.1 only; Grafana not on staging's network"
+
+# A rule change replaces Prometheus (the config-hash label); the data stays.
+samples() { # how many times Prometheus has scraped itself, in the last 30 minutes
+  promql 'count_over_time(up{job="prometheus"}[30m])' |
+    python3 -c 'import json, sys; r = json.load(sys.stdin); print(int(r[0]["value"][1]) if r else 0)'
+}
+kept="$(samples)"
+before="$(docker inspect -f '{{.Id}}' lmops-prometheus)"
+echo "# rehearsal" >> "$config/../../monitoring/prometheus/rules/staging.yml"
+terraform plan -input=false -no-color > "$work/plan3.txt"
+grep -q "docker_container.prometheus must be replaced" "$work/plan3.txt" ||
+  fail "A changed rule file should replace the Prometheus container"
+grep -q "Plan: 1 to add, 0 to change, 1 to destroy." "$work/plan3.txt" ||
+  fail "Only Prometheus should be replaced: $(grep '^Plan:' "$work/plan3.txt")"
+terraform apply -input=false -no-color -auto-approve > "$work/apply3.txt"
+[[ "$(docker inspect -f '{{.Id}}' lmops-prometheus)" != "$before" ]] || fail "Prometheus wasn't replaced"
+curl -fsS "$prom/-/ready" > /dev/null || fail "The new Prometheus isn't ready"
+(( kept >= 1 && $(samples) >= kept )) ||
+  fail "The new Prometheus lost the old samples: $kept before, $(samples) after"
+ok "a changed rule file replaces Prometheus, which keeps its data"
 echo "::endgroup::"
 
 {

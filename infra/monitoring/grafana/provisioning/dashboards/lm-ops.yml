@@ -1,0 +1,14 @@
+# Dashboards come from the repository (infra/monitoring/grafana/dashboards),
+# mounted read-only. Edits in the UI can't be saved: change the JSON in a
+# pull request instead. Grafana reloads the files every 30 seconds.
+apiVersion: 1
+
+providers:
+  - name: lm-ops
+    folder: Loan Manager
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
@@ -9,7 +12,16 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.router import api_router
 from app.core.config import settings
+from app.core.metrics import record_request, serve_metrics
 from app.db.session import engine
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Start the metrics endpoint when METRICS_PORT is set."""
+
+    serve_metrics(settings.metrics_port, settings.metrics_addr)
+    yield
 
 
 def create_application() -> FastAPI:
@@ -18,6 +30,7 @@ def create_application() -> FastAPI:
     app = FastAPI(
         title="Loan Manager API",
         version="0.1.0",
+        lifespan=lifespan,
     )
 
     app.add_middleware(
@@ -27,6 +40,8 @@ def create_application() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Added last, so it runs first and times everything inside, CORS included.
+    app.middleware("http")(record_request)
 
     @app.get("/health", tags=["health"])
     def health_check() -> dict[str, str]:

@@ -40,6 +40,10 @@ NEXT_PUBLIC_API_BASE_URL=https://loan-manager-api.example.internal/api/v1
 `AUTH_SECRET_KEY` must be at least 32 characters in production. Production CORS
 origins must be HTTPS non-local origins and must not include `*`.
 
+Optional: `METRICS_PORT` serves Prometheus metrics on a port of their own, on
+127.0.0.1 unless `METRICS_ADDR` says otherwise. Never publish that port to the
+internet or route it through the public proxy: only Prometheus should reach it.
+
 `NEXT_PUBLIC_API_BASE_URL` is baked into the frontend JavaScript at build time.
 Rebuild the frontend image if that URL changes.
 
@@ -124,6 +128,6 @@ explicit data-retention decision.
 ## Current Gaps
 
 - No secrets manager integration is defined.
-- No centralized logging or metrics are configured.
+- No centralized logging is configured, and production has no monitoring. The backend can serve metrics (`METRICS_PORT`); only staging is scraped, by the ops layer's Prometheus (`docs/ops/monitoring.md`).
 - No automated deployment pipeline is configured.
 - Backup automation and restore drills are not yet codified.
