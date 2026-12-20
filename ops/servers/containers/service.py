@@ -39,6 +39,7 @@ from ops.servers.containers.config import ContainersSettings
 from ops.servers.containers.models import (
     BackupInfo,
     ContainerInfo,
+    DeployCommit,
     DeploymentInfo,
     DeploymentStarted,
     DeploymentStep,
@@ -53,6 +54,9 @@ from ops.servers.containers.models import (
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 MIGRATIONS = "backend/alembic/versions/"
+JOB_LOG_LINES = 400  # enough to count every migration a first deploy applies
+CHANGED_FILES_SHOWN = 60
+COMMITS_SHOWN = 20
 LOG_LINES_MAX = 200
 LOG_BYTES_MAX = 32_768
 JOB_TIMEOUT_S = 300
@@ -60,6 +64,14 @@ JOB_TIMEOUT_S = 300
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def printable_line(text: str, limit: int = 120) -> str:
+    """One line of untrusted text (a commit title): no control characters, bounded."""
+    return _CONTROL.sub("?", text).strip()[:limit]
 
 
 def short(sha: str | None) -> str:
@@ -273,14 +285,21 @@ class ContainersService:
     async def _get(
         self, url: str, **kwargs: Any
     ) -> tuple[httpx2.Response | None, int, str]:
+        method = kwargs.pop("method", "GET")
         start = time.monotonic()
-        try:
-            response = await self.http.request(
-                kwargs.pop("method", "GET"), url, **kwargs
-            )
-        except httpx2.HTTPError as err:
-            return None, int((time.monotonic() - start) * 1000), type(err).__name__
-        return response, int((time.monotonic() - start) * 1000), ""
+        for attempt in (1, 2):
+            try:
+                response = await self.http.request(method, url, **kwargs)
+            except httpx2.RemoteProtocolError as err:
+                # The server closed a kept-alive connection (uvicorn does after an
+                # unhandled error): a read is safe to send again, once.
+                if method == "GET" and attempt == 1:
+                    continue
+                return None, int((time.monotonic() - start) * 1000), type(err).__name__
+            except httpx2.HTTPError as err:
+                return None, int((time.monotonic() - start) * 1000), type(err).__name__
+            return response, int((time.monotonic() - start) * 1000), ""
+        raise AssertionError("unreachable")
 
     async def _check(self, name: str, url: str) -> HealthCheck:
         response, ms, error = await self._get(url)
@@ -466,6 +485,7 @@ class ContainersService:
         threshold = self._policy().approvals.risk_threshold
 
         files: list[dict[str, Any]] = []
+        commits: list[dict[str, Any]] = []
         direction = "first"
         migrations: list[str] = []
         risk: DeployRisk | None = None
@@ -478,13 +498,17 @@ class ContainersService:
                 if status == "ahead":
                     direction = "forward"
                     files = forward.get("files") or []
+                    commits = forward.get("commits") or []
                 elif status == "behind":
                     direction = "back"
                     # What the older commit doesn't have: those migrations stay applied.
-                    files = (await self._compare(sha, current.sha)).get("files") or []
+                    undone = await self._compare(sha, current.sha)
+                    files = undone.get("files") or []
+                    commits = undone.get("commits") or []
                 else:
                     direction = "unrelated"
                     files = forward.get("files") or []
+                    commits = forward.get("commits") or []
             migrations = [
                 f["filename"]
                 for f in files
@@ -579,6 +603,17 @@ class ContainersService:
             current_sha=current.sha if current else None,
             direction=direction,
             files_changed=len(files),
+            changed_files=[f["filename"] for f in files[:CHANGED_FILES_SHOWN]],
+            commits=[
+                DeployCommit(
+                    sha=short(c.get("sha")),
+                    title=printable_line(
+                        ((c.get("commit") or {}).get("message") or "").split("\n")[0]
+                    ),
+                )
+                # GitHub lists them oldest first.
+                for c in reversed(commits[-COMMITS_SHOWN:])
+            ],
             migrations=migrations,
             risk=risk,
             needs_approval=bool(reasons),
@@ -751,7 +786,7 @@ class ContainersService:
             async def do_migrate() -> str:
                 if plan.kind == "rollback":
                     return "skipped: a rollback doesn't run migrations; newer ones stay applied"
-                code, logs = await self._job(
+                code, logs, applied = await self._job(
                     deployment_id, sha, "migrate", ["alembic", "upgrade", "head"], env
                 )
                 if code != 0:
@@ -759,12 +794,10 @@ class ContainersService:
                     raise StepFailed(
                         "migrate", f"alembic upgrade head exited {code}: {logs}"
                     )
-                if plan.migrations:
+                if applied:
                     migrated.append(True)
-                return "alembic upgrade head: done" + (
-                    f" ({len(plan.migrations)} new)"
-                    if plan.migrations
-                    else " (nothing new)"
+                return "alembic upgrade head: " + (
+                    f"{applied} migration(s) applied" if applied else "nothing to apply"
                 )
 
             async def do_seed() -> str:
@@ -773,7 +806,7 @@ class ContainersService:
                     "ADMIN_FULL_NAME=Staging Smoke Test",
                     f"ADMIN_PASSWORD={secrets.smoke_password}",
                 ]
-                code, logs = await self._job(
+                code, logs, _ = await self._job(
                     deployment_id,
                     sha,
                     "smoke-user",
@@ -786,7 +819,7 @@ class ContainersService:
                 if count:
                     return f"smoke-test user ready; the database has {count} borrowers already"
                 seed_env = env + [f"SEED_USER_EMAIL={self.settings.smoke_email}"]
-                code, logs = await self._job(
+                code, logs, _ = await self._job(
                     deployment_id,
                     sha,
                     "seed",
@@ -942,8 +975,12 @@ class ContainersService:
 
     async def _job(
         self, deployment_id: int, sha: str, job: str, cmd: list[str], env: list[str]
-    ) -> tuple[int, str]:
-        """Runs a one-off container of the new backend image; (exit code, log tail)."""
+    ) -> tuple[int, str, int]:
+        """Runs a one-off container of the new backend image.
+
+        Returns (exit code, the log's last 1500 characters, how many migrations
+        Alembic says it applied: one "Running upgrade" line each).
+        """
         name = f"lmops-staging-job-{deployment_id}-{job}"
         await self.docker.remove(name, force=True)
         await self.docker.create(
@@ -955,8 +992,8 @@ class ContainersService:
         try:
             await self.docker.start(name)
             code = await self.docker.wait(name, JOB_TIMEOUT_S)
-            logs = self.scrub(await self.docker.logs(name, tail=40))
-            return code, logs.strip()[-1500:]
+            logs = self.scrub(await self.docker.logs(name, tail=JOB_LOG_LINES))
+            return code, logs.strip()[-1500:], logs.count("Running upgrade")
         finally:
             try:
                 await self.docker.remove(name, force=True)

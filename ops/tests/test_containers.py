@@ -202,6 +202,7 @@ class FakeWeb:
         self.docker = docker
         self.not_ready: set[str] = set()
         self.broken_borrowers: set[str] = set()
+        self.dropped = False  # uvicorn closes the connection after an unhandled error
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         url = urlsplit(str(request.url))
@@ -222,8 +223,14 @@ class FakeWeb:
             if body["password"] != SECRETS["staging-smoke.password"]:
                 return httpx2.Response(401, json={"detail": "bad"})
             return httpx2.Response(200, json={"access_token": "token"})
+        if self.dropped:
+            self.dropped = False
+            raise httpx2.RemoteProtocolError(
+                "Server disconnected without sending a response.", request=request
+            )
         if path == "/api/v1/borrowers/":
             if sha in self.broken_borrowers:
+                self.dropped = True
                 return httpx2.Response(500, json={"detail": "Internal Server Error"})
             names = [
                 f"Staging Borrower {i:02d} (fake)"
@@ -243,6 +250,7 @@ class FakeGitHub:
         self.branch = [BRANCH]  # a test branch off A
         self.ci = {A: "success", B: "success", BROKEN: "success", BRANCH: "success"}
         self.files: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        self.commit_list: dict[tuple[str, str], list[dict[str, Any]]] = {}
         self.runs: dict[int, dict[str, Any]] = {}
         self.reviews: dict[int, list[dict[str, Any]]] = {}
 
@@ -269,7 +277,12 @@ class FakeGitHub:
             else:
                 status = "diverged"
             return httpx2.Response(
-                200, json={"status": status, "files": self.files.get((base, head), [])}
+                200,
+                json={
+                    "status": status,
+                    "files": self.files.get((base, head), []),
+                    "commits": self.commit_list.get((base, head), []),  # oldest first
+                },
             )
         if parts[:3] == ["actions", "workflows", "ci.yml"]:
             sha = query.get("head_sha")
@@ -471,6 +484,10 @@ class ContainersTests(StoreTestCase):
     async def test_the_first_deploy_needs_an_approval_then_runs_every_step(
         self,
     ) -> None:
+        self.docker.job_logs["migrate"] = (
+            "INFO  [alembic.runtime.migration] Running upgrade  -> 0001, initial\n"
+            "INFO  [alembic.runtime.migration] Running upgrade 0001 -> 0002, auth\n"
+        )
         async with running_app(self.server) as app:
             _, plan = await self.call(
                 app, "deployment-agent-staging", "plan_deploy", sha=A
@@ -512,6 +529,10 @@ class ContainersTests(StoreTestCase):
         )
         self.assertTrue(all(s["status"] == "ok" for s in done.steps), done.steps)
         self.assertEqual(self.docker.jobs_run, ["migrate", "smoke-user", "seed"])
+        self.assertEqual(
+            next(s for s in done.steps if s["name"] == "migrate")["detail"],
+            "alembic upgrade head: 2 migration(s) applied",
+        )
         self.assertEqual(self.docker.sha("backend"), A)
         self.assertEqual(self.docker.sha("frontend"), A)
         config = self.docker.containers["lmops-staging-backend"]
@@ -596,6 +617,8 @@ class ContainersTests(StoreTestCase):
         self.assertEqual(done.status, "reverted")
         self.assertIn("smoke failed", done.error)
         self.assertIn("smoke: borrowers: HTTP 500", done.error)
+        # The next read went out again on a fresh connection.
+        self.assertNotIn("RemoteProtocolError", done.error)
         names = [(s["name"], s["status"]) for s in done.steps]
         self.assertIn(("smoke", "failed"), names)
         self.assertEqual(names[-1], ("revert", "ok"))
@@ -699,6 +722,14 @@ class ContainersTests(StoreTestCase):
                 "deletions": 0,
             }
         ]
+        self.github.commit_list[(A, B)] = [
+            {"sha": "1" * 40, "commit": {"message": "Prepare the migration\n\nWhy."}},
+            {"sha": B, "commit": {"message": "Add a column\x1b[31m (#18)\nmore"}},
+        ]
+        self.docker.job_logs["migrate"] = (
+            "INFO  [alembic.runtime.migration] Will assume transactional DDL.\n"
+            "INFO  [alembic.runtime.migration] Running upgrade 0002 -> 0003, add column\n"
+        )
         async with running_app(self.server) as app:
             _, plan = await self.call(
                 app, "deployment-agent-staging", "plan_deploy", sha=B
@@ -733,8 +764,19 @@ class ContainersTests(StoreTestCase):
         self.assertEqual(code, 0, started)
         done = await self.finished(started["deployment_id"])
         self.assertEqual((done.status, done.approval_run_id), ("succeeded", 901))
-        self.assertIn(
-            "1 new", next(s for s in done.steps if s["name"] == "migrate")["detail"]
+        self.assertEqual(
+            next(s for s in done.steps if s["name"] == "migrate")["detail"],
+            "alembic upgrade head: 1 migration(s) applied",
+        )
+        self.assertEqual(
+            plan["changed_files"], ["backend/alembic/versions/0003_add_column.py"]
+        )
+        self.assertEqual(
+            plan["commits"],
+            [
+                {"sha": B[:12], "title": "Add a column?[31m (#18)"},
+                {"sha": "1" * 12, "title": "Prepare the migration"},
+            ],
         )
         # One approval, one deploy: the second call is refused (running, or used).
         self.assertEqual(again_code, 1)

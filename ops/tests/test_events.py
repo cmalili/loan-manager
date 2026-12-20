@@ -18,7 +18,7 @@ from ops.common.store import Store, StoreSettings
 from ops.events import queue
 from ops.events.config import load_events_settings
 from ops.events.dispatcher import READ_ONLY_TYPES, Dispatcher, handler_env, summarize
-from ops.events.model import NewEvent, from_github, pr_event
+from ops.events.model import NewEvent, from_github, pr_event, run_events
 from ops.events.poller import poll
 from ops.events.receiver import build_app, signature_ok
 from ops.tests.store_support import StoreTestCase, needs_store
@@ -107,6 +107,78 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(
             from_github("issues", {"repository": {"full_name": REPO}}, repo=REPO), []
         )
+
+    def test_approval_runs_become_approval_decided_never_run_failed(self) -> None:
+        deploy = f"Approval apr-0123456789ab: deploy commit:{SHA} @ {SHA}"
+
+        def approval(conclusion: str, **changes) -> dict:
+            payload = run_payload(
+                conclusion,
+                path=".github/workflows/approval.yml",
+                branch="master",
+                event="workflow_dispatch",
+            )
+            payload["workflow_run"]["display_title"] = deploy
+            payload["workflow_run"].update(changes)
+            return payload
+
+        approved = from_github("workflow_run", approval("success"), repo=REPO)
+        rejected = from_github("workflow_run", approval("failure"), repo=REPO)
+        self.assertEqual(
+            [(e.type, e.key) for e in approved + rejected],
+            [("approval_decided", "approval:4242")] * 2,
+        )
+        self.assertEqual(
+            approved[0].payload,
+            {
+                "run_id": 4242,
+                "request_id": "apr-0123456789ab",
+                "action": "deploy",
+                "target": f"commit:{SHA}",
+                "fingerprint": SHA,
+                "conclusion": "success",
+                "sha": SHA,
+            },
+        )
+        merge = from_github(
+            "workflow_run",
+            approval(
+                "success",
+                display_title=f"Approval apr-0123456789ab: merge pr:11 @ {SHA}",
+            ),
+            repo=REPO,
+        )
+        self.assertNotIn("sha", merge[0].payload)  # nothing for the deployment agent
+        # The poller sees the same run through list_workflow_runs.
+        polled = run_events(
+            {
+                "id": 4242,
+                "attempt": 1,
+                "workflow_file": ".github/workflows/approval.yml@refs/heads/master",
+                "event": "workflow_dispatch",
+                "branch": "master",
+                "head_sha": SHA2,
+                "conclusion": "success",
+                "title": deploy,
+                "from_fork": False,
+            },
+            source="poller",
+            workflows=(".github/workflows/ci.yml",),
+            default_branch="master",
+        )
+        self.assertEqual([e.key for e in polled], ["approval:4242"])
+        for ignored in (
+            approval("success", display_title="Approval: deploy everything"),
+            approval(
+                "success",
+                display_title=f"Approval apr-0123456789ab: deploy commit:{SHA} @ {SHA2}"
+                + "x",
+            ),
+            approval("success", head_branch="test/x"),
+            approval("success", event="push"),
+            approval(None),
+        ):
+            self.assertEqual(from_github("workflow_run", ignored, repo=REPO), [])
 
     def test_correlation_ids_fit_the_servers_pattern(self) -> None:
         from ops.agents.mcp import VALID_CORRELATION_ID
@@ -544,12 +616,68 @@ class DispatcherTests(StoreTestCase):
             e.type: (e.status, e.outcome) for e in await queue.recent(self.store)
         }
         self.assertEqual(outcomes["master_green"][0], "skipped")
-        self.assertIn("item 10", outcomes["master_green"][1])
+        self.assertIn(
+            "LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV not set", outcomes["master_green"][1]
+        )
         self.assertIn(
             "LM_OPS_EVENTS_REVIEW_AGENT_ENV not set", outcomes["pr_opened"][1]
         )
         self.assertNotIn("poll_github", outcomes)  # no poller configured: no timer
         self.assertEqual(off.commands, [])
+
+    async def test_deployment_agent_commands(self) -> None:
+        (self.dir / "deployment.env").write_text("LM_OPS_AGENT_IDENTITY=x\n")
+        dispatcher = FakeDispatcher(
+            settings(
+                self.dir,
+                LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV=str(self.dir / "deployment.env"),
+            ),
+            self.store,
+            self.audit,
+        )
+        dispatcher.commands = []
+        deploy = {
+            "run_id": 7,
+            "request_id": "apr-0123456789ab",
+            "action": "deploy",
+            "target": f"commit:{SHA2}",
+            "fingerprint": SHA2,
+            "conclusion": "success",
+            "sha": SHA2,
+        }
+        for event in (
+            NewEvent("master_green", f"master:{SHA}", "webhook", {"head_sha": SHA}),
+            NewEvent("approval_decided", "approval:7", "webhook", deploy),
+            NewEvent(
+                "approval_decided",
+                "approval:8",
+                "webhook",
+                {**deploy, "action": "merge", "target": "pr:11", "sha": None},
+            ),
+            NewEvent(
+                "approval_decided",
+                "approval:9",
+                "webhook",
+                {**deploy, "sha": "$(reboot)"},
+            ),
+        ):
+            await queue.enqueue(self.store, event)
+        while await dispatcher.step():
+            pass
+        green, approved = dispatcher.commands
+        self.assertEqual(green[1:3], ["-m", "ops.agents.deployment"])
+        self.assertEqual(green[green.index("--sha") + 1], SHA)
+        self.assertNotIn("--request-id", green)
+        self.assertEqual(approved[approved.index("--sha") + 1], SHA2)
+        self.assertEqual(
+            approved[approved.index("--request-id") + 1], "apr-0123456789ab"
+        )
+        outcomes = {
+            e.key: (e.status, e.outcome) for e in await queue.recent(self.store)
+        }
+        self.assertEqual(outcomes["approval:8"][0], "skipped")
+        self.assertIn("nothing for the deployment agent", outcomes["approval:8"][1])
+        self.assertEqual(outcomes["approval:9"][0], "skipped")
 
     async def test_failures_are_retried_then_parked(self) -> None:
         self.dispatcher.script = "import sys; print('post_review_comment failed', file=sys.stderr); sys.exit(1)"

@@ -7,6 +7,7 @@
                                            default .github/workflows/ci.yml
   LM_OPS_EVENTS_REVIEW_AGENT_ENV           env file the review agent runs with
   LM_OPS_EVENTS_INCIDENT_AGENT_ENV         env file the incident agent runs with
+  LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV       env file the deployment agent runs with
   LM_OPS_EVENTS_POLLER_ENV                 env file the poller runs with
   LM_OPS_EVENTS_POLL_EVERY_S               default 120 (at least 30)
   LM_OPS_EVENTS_HANDLER_TIMEOUT_S          default 600 per agent run
@@ -36,6 +37,7 @@ _WORKFLOW = re.compile(r"^\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml$")
 HANDLER_SETTINGS = {
     "review-agent": "LM_OPS_EVENTS_REVIEW_AGENT_ENV",
     "incident-agent": "LM_OPS_EVENTS_INCIDENT_AGENT_ENV",
+    "deployment-agent": "LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV",
     "poller": "LM_OPS_EVENTS_POLLER_ENV",
 }
 

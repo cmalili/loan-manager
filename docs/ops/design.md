@@ -96,7 +96,7 @@ The course names four agent roles: monitoring, deployment and incident response 
 | Identity | Job | Starts when | Uses a model to | Never |
 |---|---|---|---|---|
 | `monitoring-agent-staging` | Watch metrics, health, drift and repo health; group, prioritize and send alerts; open incidents for critical alerts | Every 5 minutes; daily drift check; weekly repo-health check | Group related alerts and judge severity, only when something changed | Change anything except alerts and incident records |
-| `deployment-agent-staging` | Deploy green `master` to staging; merge approved PRs; roll back; apply approved platform changes; branches, tags, cleanup; nightly backups | `master` goes green; a rollback is requested; weekly maintenance; nightly backup | Decide whether a routine deploy goes ahead and write approval summaries | Touch governance settings; merge a PR labelled `ai-flagged`; act without a required approval |
+| `deployment-agent-staging` | Deploy green `master` to staging (item 10b, [guide](deployment-agent.md)); merge approved PRs; roll back; apply approved platform changes; branches, tags, cleanup; nightly backups | `master` goes green; Christopher decides an approval it asked for; a rollback is requested; weekly maintenance; nightly backup | Take a second look at a routine deploy (a release check that can only ask Christopher) and write approval summaries | Touch governance settings; merge a PR labelled `ai-flagged`; act without a required approval |
 | `incident-agent-staging` | Pipeline failures: classify, rerun within budget, escalate. Staging incidents: diagnose with runbooks, restart app services, request a rollback, update and resolve the incident, write the post-incident summary | A pipeline run fails; an incident opens | Diagnose failures the rules can't classify, follow runbooks, write summaries | Open incidents; use incident powers when no alert-opened incident is open |
 | `pr-review-agent` | Review each PR against scanner results and the project's rules; post one structured review; add `ai-flagged` when something needs a human | A PR opens or gets new commits | Explain and prioritize findings | Merge; clear a scanner failure; remove `ai-flagged` |
 | `operator-console` | Christopher's own work through the Claude app: read anything, request approvals, run approved actions | Christopher asks | (Claude, directed by Christopher) | Write anything without an approval |
@@ -390,15 +390,15 @@ The permissions listed are planned minimums. Exact permission names are confirme
 |---|---|---|
 | `pr_opened`, `pr_updated` | GitHub webhook (`pull_request`) | PR review agent |
 | `run_failed` | GitHub webhook (`workflow_run`, failed) | Incident agent |
-| `master_green` | GitHub webhook (`workflow_run`, succeeded on `master`) | Deployment agent |
+| `master_green` | GitHub webhook (`workflow_run`, succeeded on `master`) | Deployment agent (item 10b) |
 | `alert_changed` | Prometheus, polled by the event pollers | Monitoring agent (and the incident agent while an incident is open) |
 | `incident_opened`, `incident_updated` | `monitoring` server | Incident agent |
 | `rollback_requested` | Incident agent | Deployment agent |
-| `approval_decided` | GitHub (approval workflow run) | The requesting agent |
+| `approval_decided` | GitHub (an approval run finished: approved or rejected), webhook or poller | The deployment agent, for deploy approvals it asked for (item 10b); later the agents that ask for merges and applies |
 | Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min); systemd timers from item 17 | The poller; later the monitoring and deployment agents |
 
 - **One queue.** Events go into one queue in the ops store, a small Postgres database.
-- **Webhooks:** they arrive through a relay (`gh webhook forward`, D25) and are verified by signature. Polling the GitHub API through the servers is the fallback channel when the relay is down. Only `ci.yml` runs and this repository's branches count; the review agent also takes forks' pull requests.
+- **Webhooks:** they arrive through a relay (`gh webhook forward`, D25) and are verified by signature. Polling the GitHub API through the servers is the fallback channel when the relay is down. Only `ci.yml` runs and this repository's branches count; the review agent also takes forks' pull requests. Runs of `approval.yml` become `approval_decided`, never `run_failed`.
 - **Duplicates are dropped:** same key within 10 minutes. Keys name what the event is about (`pr:11:<head sha>`, `run:<id>:<attempt>`), so a webhook and the poller seeing the same commit make one event.
 - **Priority:** incidents first, then deploys, then reviews, then maintenance.
 - **IDs:** each event has an idempotency key and a correlation ID. The correlation ID travels through every agent step, server call and GitHub request.
@@ -419,34 +419,36 @@ Budgets, set in item 7 as `limits` in `ops/policy.yaml` and counted by the serve
 
 There's also a cap on model spending (item 5): $3 over any 7 days for all agents together, and $0.50 per job; each call's worst case is reserved before it is made. The freeze switch, one command (`python -m ops.events freeze on`), stops every agent's writes at once: every server refuses every write tool with `FROZEN` before the budgets are even checked, and the dispatcher holds agent events until it's off. Guide: [`events.md`](events.md).
 
-Deploy with approval:
+Deploy with approval, as built in item 10b (a routine deploy skips steps 4 to 11: the model's release check, then step 12):
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant Q as Event queue
     participant DA as deployment-agent-staging
+    participant CO as containers server
     participant CI as cicd server
     participant GH as GitHub
     actor C as Christopher
-    participant CO as containers server
     participant ST as Staging
     Q->>DA: master_green for commit abc123
-    DA->>CI: assess_change_risk(abc123)
-    CI-->>DA: score 4, approval needed (migration)
-    DA->>CI: request_approval(deploy, abc123)
-    CI->>GH: dispatch approval workflow as lm-ops-cicd
-    CI-->>C: ntfy push with the risk summary
-    GH-->>C: review request
+    DA->>CO: plan_deploy(abc123)
+    CO-->>DA: no blockers, approval needed (migration, risk 4)
+    DA->>CI: request_approval(deploy, commit:abc123)
+    CI->>GH: dispatch the approval workflow as lm-ops-cicd
+    GH-->>C: review request, with the risk against the deployed commit
     C->>GH: approve
+    GH-->>Q: the approval run finished (webhook or poller): approval_decided
+    Q->>DA: approval_decided (apr-..., abc123)
+    DA->>CI: check_approval(apr-...)
+    CI-->>DA: approved, asked by deployment-agent-staging
     DA->>CO: deploy_application(abc123)
-    CO->>GH: verify the approval for abc123 as lm-ops-reader
-    CO->>ST: back up the database, pull images, migrate, start
-    CO->>ST: wait for /ready, run the smoke test
+    CO->>GH: verify the approval for abc123 as lm-ops-reader, use it once
+    CO->>ST: back up, pull, migrate, switch, wait for /ready, smoke test
     alt checks fail
-        CO->>ST: put the previous images back
+        CO->>ST: put the previous containers back
     end
-    CO-->>DA: deployment result
+    DA->>CO: get_deployment_status, until it ends
 ```
 
 Incident handoff (monitoring, then incident, then deployment):
@@ -593,6 +595,10 @@ Item 19 adds a test for each mitigation that can be tested.
 | D41 | Deploy approvals are asked for by `cicd` (it holds the App that can start the approval workflow) and verified by `containers` with its own read-only App; they are needed for a first deploy, a commit not on `master`, a risk score at the threshold, unrelated history, and every rollback | Routine green builds of `master` deploy without a click; anything unusual waits for Christopher; the containers server can't start workflows, only read them | Every deploy approved (approvals stop being read); none (a branch commit or a risky migration could ship unseen); giving `containers` write access to Actions |
 | D42 | The smoke test logs in as a staging-only user and reads fake data; a script seeds that data only into an empty database and refuses to run unless `APP_ENV=staging` | Health endpoints miss bugs that only show with data; the seed can't run against a real database by mistake, and no real borrower data is needed | Health endpoints only; a copy of real data (forbidden by the data rules) |
 | D43 | Staging runs only images CI built and published, by commit tag; images for a branch are published only by a manual CI run with `publish_images` | What runs is what CI tested; branch images exist only when someone asks for them, and deploying one still needs an approval (D41) | Building on the laptop (not the tested image); publishing every branch (untested code always deployable, GHCR clutter) |
+| D44 | The deployment agent has no risk logic of its own: it follows the containers server's plan (blockers, approval reasons) | One source of truth for what may deploy; the agent can't disagree with the server that enforces it | The agent scoring risk with `assess_change_risk` and deciding (two answers that can drift apart) |
+| D45 | An approval decision comes back as an event: the approval run's completion becomes `approval_decided` (webhook or poller), which starts the agent again; it acts only on approvals it asked for | No agent waits hours for Christopher; nothing extra polls GitHub; approvals the console asked for stay Christopher's to use (human-first) | The agent waiting or polling until the approval is decided (holds the dispatcher, times out); re-checking pending approvals on a timer |
+| D46 | For a routine deploy, the model takes a second look (a release check) that can only add caution: deploy or ask_human. It reads the plan, with commit titles as untrusted data, and gets no tools; without an answer, the rules decide | File-based risk scores miss intent ("needs a data fix first"); routine deploys still ship without a click; prompt injection in a commit message can at worst cause an approval request | No model (intent unexamined); a model that can override the rules (unsafe); failing closed when the model is unavailable (an outage turns every deploy into an approval, and approvals stop being read) |
+| D47 | Blockers that clear by themselves (a deploy running, CI or images not ready, a freeze) end the agent's run with exit 1, and the dispatcher retries after 1 and 5 minutes | The retry policy stays in one place; the agent never sleeps in a handler slot | The agent sleeping and re-planning on its own (blocks other events; a second retry policy) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -607,7 +613,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 7. Event queue, budgets and freeze switch
 8. Approval gates bound to fingerprints
 9. Staging platform as code
-10. `containers` server and deployment agent
+10. `containers` server and deployment agent (reported as 10a, the server and deploys, and 10b, the agent)
 11. Observability stack
 12. `monitoring` server and monitoring agent
 13. Incident agent for staging incidents
@@ -626,7 +632,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 | MCP Server Design Patterns for Infrastructure | Sections 4.1 and 4.5; items 3, 10 |
 | Security and Access Control in MCP | Sections 5, 6, 7; items 4, 13 |
 | MCP Client Configuration and Connection Management | Section 8; items 7, 16 |
-| Approval Workflows and Human-AI Collaboration | Sections 3 and 5.4; item 8 |
+| Approval Workflows and Human-AI Collaboration | Sections 3 and 5.4; items 8, 10b |
 | MCP Integration with CI/CD Platforms | Section 4.2; items 2, 5 |
 | Building Intelligent PR Review Agents | Section 4.3; item 6 |
 | Pipeline Monitoring and Alerting Integration | Section 4.4; items 11, 12 |

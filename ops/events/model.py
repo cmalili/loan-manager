@@ -17,6 +17,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ops.common.approvals import parse_title
+
 WEBHOOK = "webhook"
 POLLER = "poller"
 TIMER = "timer"
@@ -35,25 +37,24 @@ TYPES: dict[str, EventType] = {
     t.name: t
     for t in (
         EventType("run_failed", 1, "incident-agent", frozenset({WEBHOOK, POLLER})),
+        EventType("master_green", 2, "deployment-agent", frozenset({WEBHOOK, POLLER})),
+        # An approval run finished: Christopher approved or rejected (item 10b).
         EventType(
-            "master_green",
-            2,
-            None,
-            frozenset({WEBHOOK, POLLER}),
-            later="the deployment agent (item 10)",
+            "approval_decided", 2, "deployment-agent", frozenset({WEBHOOK, POLLER})
         ),
         EventType("pr_opened", 3, "review-agent", frozenset({WEBHOOK, POLLER})),
         EventType("pr_updated", 3, "review-agent", frozenset({WEBHOOK, POLLER})),
         EventType("poll_github", 4, "poller", frozenset({TIMER})),
     )
 }
-# Later items add alert_changed and incident_opened/updated (12, 13),
-# rollback_requested (13, published by the incident agent only) and
-# approval_decided (8).
+# Later items add alert_changed and incident_opened/updated (12, 13) and
+# rollback_requested (13, published by the incident agent only).
 
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 DEFAULT_WORKFLOWS = (".github/workflows/ci.yml",)
+APPROVAL_WORKFLOW = ".github/workflows/approval.yml"
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+_COMMIT_TARGET = re.compile(r"^commit:([0-9a-f]{40})$")
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,40 @@ def pr_event(
     )
 
 
+def approval_events(
+    run: Mapping[str, Any], *, source: str, default_branch: str
+) -> list[NewEvent]:
+    """A finished run of the approval workflow: approval_decided.
+
+    Only runs that look like request_approval's (dispatched on the default
+    branch, with its title) count. The event is a hint, not a proof: the
+    deployment agent asks check_approval, and the containers server checks the
+    approval with GitHub itself before it deploys.
+    """
+    parsed = parse_title(str(run.get("title") or ""))
+    if (
+        parsed is None
+        or run.get("event") != "workflow_dispatch"
+        or run.get("branch") != default_branch
+        or run.get("conclusion") is None
+        or run.get("from_fork") is not False
+    ):
+        return []
+    request_id, subject = parsed
+    facts: dict[str, Any] = {
+        "run_id": int(run["id"]),
+        "request_id": request_id,
+        "action": subject.action,
+        "target": subject.target,
+        "fingerprint": subject.fingerprint,
+        "conclusion": run.get("conclusion"),
+    }
+    commit = _COMMIT_TARGET.match(subject.target)
+    if subject.action == "deploy" and commit and commit[1] == subject.fingerprint:
+        facts["sha"] = commit[1]
+    return [NewEvent("approval_decided", f"approval:{facts['run_id']}", source, facts)]
+
+
 def run_events(
     run: Mapping[str, Any],
     *,
@@ -94,6 +129,9 @@ def run_events(
     incident agent works on this repo's branches, and forks' pull requests get
     the review agent instead.
     """
+    # Runs of a workflow dispatched on a branch name it as "path@ref".
+    if str(run.get("workflow_file") or "").split("@")[0] == APPROVAL_WORKFLOW:
+        return approval_events(run, source=source, default_branch=default_branch)
     if (
         run.get("workflow_file") not in set(workflows)
         or run.get("from_fork") is not False
@@ -163,6 +201,7 @@ def from_github(
                 "branch": run.get("head_branch"),
                 "head_sha": run.get("head_sha"),
                 "conclusion": run.get("conclusion"),
+                "title": run.get("display_title"),
                 "from_fork": (run.get("head_repository") or {}).get("full_name")
                 != repo,
             },
