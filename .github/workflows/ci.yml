@@ -11,7 +11,9 @@
 #
 # Steps 7 (CORS origins) and 8 (backups) depend on the target environment and
 # stay manual. Images are built once, rehearsed, and pushed to GHCR tagged with
-# the commit SHA, only for pushes to master after every check has passed.
+# the commit SHA, only for pushes to master after every check has passed, or
+# when someone starts CI by hand with publish_images (to deploy a branch to
+# staging, which then always needs Christopher's approval: docs/ops/containers.md).
 # The scanners job (secrets, Python security rules, pip-audit, npm audit and
 # the project rules) is the merge gate that branch protection requires
 # (docs/ops/pr-review.md).
@@ -26,6 +28,11 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_images:
+        description: Also publish this commit's images to GHCR, to deploy it to staging
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -354,7 +361,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: write # used only by the push step, which runs for pushes to master
+      packages: write # used only by the push step: pushes to master, or publish_images
     env:
       BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/loan-manager-backend:${{ github.sha }}
       FRONTEND_IMAGE: ghcr.io/${{ github.repository_owner }}/loan-manager-frontend:${{ github.sha }}
@@ -456,7 +463,7 @@ jobs:
             --env-file "$RUNNER_TEMP/rehearsal.env" down -v || true
 
       - name: Log in to GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.publish_images)
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -464,7 +471,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push images tagged with the commit SHA
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.publish_images)
         run: |
           docker push "$BACKEND_IMAGE"
           docker push "$FRONTEND_IMAGE"

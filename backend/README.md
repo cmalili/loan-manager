@@ -52,6 +52,8 @@ ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='change-this-password' \
   python3 scripts/create_admin.py --full-name "Local Admin"
 ```
 
+Staging only: `scripts/seed_staging.py` fills an empty database with fake borrowers, loans and payments (all named "(fake)", phone numbers in the 555-01xx range), recorded by the user named in `SEED_USER_EMAIL`, which must be an active admin. It refuses to run unless `APP_ENV=staging`, and adds nothing if any borrower exists. The ops layer's `containers` server runs it after migrations ([docs/ops/containers.md](../docs/ops/containers.md)).
+
 Run tests with:
 
 ```bash

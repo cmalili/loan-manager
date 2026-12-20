@@ -61,6 +61,8 @@ roles:
       git:
         tools: ["@read"]
         resources: ["git://docs/*", "git://rules"]
+      containers: # item 10: status, logs, health, plans, deployments
+        tools: ["@read"]
 
   deployer:
     description: Deploys green builds to staging; needs the images a commit produced
@@ -78,6 +80,18 @@ roles:
           # items 10 and 14), and notes a decision in the audit log.
           - request_approval
           - log_audit_event
+      containers:
+        tools:
+          - get_service_status
+          - check_health
+          - plan_deploy
+          - get_deployment_status
+          # Writes. A deploy needs Christopher's approval when its plan says so
+          # (first deploy, not on master, risk at the threshold); the server
+          # decides that, not the agent. A rollback always needs one.
+          - deploy_application
+          - { name: rollback_application, approval: required }
+          - backup_database
 
   incident:
     description: Diagnoses pipeline failures and staging incidents
@@ -99,6 +113,8 @@ roles:
       git: # design 5.2: the incident agent reads source control
         tools: ["@read"]
         resources: ["git://docs/*", "git://rules"]
+      containers: # restarts, only during an incident, arrive with item 13
+        tools: [get_service_status, get_service_logs, check_health, get_deployment_status]
 
   reviewer:
     description: Reviews pull requests; reads their CI results and logs
@@ -139,6 +155,10 @@ roles:
         prompts: [triage-pipeline-failure]
       git:
         prompts: [review-pull-request]
+      containers:
+        tools:
+          - { name: deploy_application, approval: required }
+          - { name: rollback_application, approval: required }
 
   poller:
     description: The event system's poller; lists recent CI runs and open pull requests

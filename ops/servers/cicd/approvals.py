@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
+from ops.common import deployments
 from ops.common.approvals import (
     ACTIONS,
     WORKFLOW_FILE,
@@ -48,6 +49,7 @@ from ops.servers.cicd.models import (
 
 _PR = re.compile(r"^pr:(\d{1,7})$")
 _RUN = re.compile(r"^run:(\d{1,20})$")
+_COMMIT = re.compile(r"^commit:([0-9a-f]{40})$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 MAX_FILES = 300
@@ -101,6 +103,17 @@ class ApprovalService:
                 context={"actions": sorted(ACTIONS)},
             )
         # GitHub's own answers (404 and the rest) arrive as OpsErrors already.
+        if action in ("deploy", "rollback"):
+            match = _COMMIT.match(target)
+            if not match:
+                raise OpsError(
+                    ErrorCode.INVALID_INPUT,
+                    f"For {action}, target is commit:<the full 40-character SHA>.",
+                )
+            commit = await self.github.get_json(
+                f"/repos/{self.repo}/commits/{match[1]}"
+            )
+            return Subject(action, target, commit["sha"])
         if action == "merge":
             match = _PR.match(target)
             if not match:
@@ -239,6 +252,7 @@ class ApprovalService:
         requested_by: str,
         reason: str,
         risk: RiskAssessment | None,
+        extra: list[str] | None = None,
     ) -> str:
         settings = self._policy().approvals
         lines = [
@@ -253,6 +267,7 @@ class ApprovalService:
             f"| Reason | {_cell(prose(reason, 300))} |",
             f"| Expires | {settings.expire_hours} hours after this request |",
         ]
+        lines += extra or []
         if risk is not None:
             lines += [
                 f"| Risk | **{risk.score} ({risk.level})**, approval needed at "
@@ -283,6 +298,61 @@ class ApprovalService:
             "Reject if anything looks wrong.",
         ]
         return "\n".join(lines)[:SUMMARY_CHARS]
+
+    async def _deploy_risk(
+        self, store: Store, sha: str
+    ) -> tuple[RiskAssessment | None, list[str]]:
+        """The changes between what staging runs (the ops store says) and `sha`."""
+        current = await deployments.current(store)
+        ci = await self._ci_state(sha)
+        if current is None:
+            return None, [
+                "| Deployed now | nothing yet: a first deploy has nothing to compare with |",
+                f"| CI | {_cell(ci)} |",
+            ]
+        rows = [f"| Deployed now | {code(current.sha)} |", f"| CI | {_cell(ci)} |"]
+        if current.sha == sha:
+            return None, rows + ["| Changes | none: this commit is the deployed one |"]
+        data = await self.github.get_json(
+            f"/repos/{self.repo}/compare/{current.sha}...{sha}"
+        )
+        if data.get("status") == "behind":
+            rows.append(
+                "| Direction | back to an older commit; newer migrations stay applied |"
+            )
+            data = await self.github.get_json(
+                f"/repos/{self.repo}/compare/{sha}...{current.sha}"
+            )
+        files = data.get("files") or []
+        risk = assess(
+            [
+                ChangedFile(f["filename"], f.get("additions", 0), f.get("deletions", 0))
+                for f in files
+            ],
+            threshold=self._policy().approvals.risk_threshold,
+        )
+        named = (
+            ", ".join(f"{f.name} {f.weight}" for f in risk.factors) or "nothing risky"
+        )
+        return RiskAssessment(
+            target=f"commit:{sha}",
+            head_sha=sha,
+            score=risk.score,
+            level=risk.level,
+            threshold=risk.threshold,
+            needs_approval=risk.needs_approval,
+            factors=[
+                RiskFactorInfo(
+                    name=f.name, weight=f.weight, reason=f.reason, files=list(f.files)
+                )
+                for f in risk.factors
+            ],
+            files_changed=risk.files_changed,
+            lines_changed=risk.lines_changed,
+            ci_state=ci,
+            summary=f"Risk {risk.score} ({risk.level}) against the deployed "
+            f"{current.sha[:12]}: {named}.",
+        ), rows
 
     def _need_store(self) -> Store:
         if self.store is None or self.store.setup_problem():
@@ -341,10 +411,13 @@ class ApprovalService:
                         message=message,
                     )
             risk = None
+            extra: list[str] = []
             if action == "merge":
                 risk = await self.assess(
                     pr=int(subject.target.split(":")[1]), commit=None
                 )
+            elif action in ("deploy", "rollback"):
+                risk, extra = await self._deploy_risk(store, subject.fingerprint)
             request_id = new_request_id()
             inputs = {
                 "request_id": request_id,
@@ -352,7 +425,7 @@ class ApprovalService:
                 "target": subject.target,
                 "fingerprint": subject.fingerprint,
                 "summary": self._summary(
-                    request_id, subject, requested_by, reason, risk
+                    request_id, subject, requested_by, reason, risk, extra
                 ),
             }
             try:

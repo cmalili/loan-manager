@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx2
 
+from ops.common import deployments
 from ops.common.approvals import (
     ApprovalVerifier,
     Subject,
@@ -638,6 +639,86 @@ class ApprovalFlowTests(StoreTestCase):
         self.assertIn("needs a new commit", again["message"])
         self.assertTrue(after_fix["performed"])
         self.assertEqual(len(self.dispatches("approval.yml")), 2)
+
+    async def deployed(self, sha: str) -> None:
+        """Staging runs `sha` (item 10a's containers server records deployments)."""
+        found = await deployments.start(
+            self.store,
+            kind="deploy",
+            sha=sha,
+            previous_sha=None,
+            requested_by="test",
+            correlation_id=None,
+            approval_run_id=None,
+        )
+        assert found is not None
+        await deployments.finish(self.store, found, "succeeded", None)
+
+    async def ask(self, app, action: str, sha: str) -> tuple[int, Any]:
+        return await self.call(
+            app,
+            "deployment-agent-staging",
+            "request_approval",
+            action=action,
+            target=f"commit:{sha}",
+            reason="item 10a",
+        )
+
+    async def test_deploy_requests_show_the_risk_against_the_deployed_commit(
+        self,
+    ) -> None:
+        later = "e" * 40
+        for sha in (HEAD, later):
+            self.github.commits[sha] = {"sha": sha}
+        self.github.compare[f"{HEAD}...{later}"] = [
+            {"filename": name, "additions": added, "deletions": removed}
+            for name, added, removed in PR_11_FILES
+        ]
+        async with running_app(self.server) as app:
+            code, first = await self.ask(app, "deploy", HEAD)
+            self.assertEqual(code, 0, first)
+            await self.deployed(HEAD)
+            code, second = await self.ask(app, "deploy", later)
+            self.assertEqual(code, 0, second)
+            bad_code, bad = await self.call(
+                app,
+                "deployment-agent-staging",
+                "request_approval",
+                action="deploy",
+                target="pr:11",
+                reason="wrong target",
+            )
+        first_inputs, second_inputs = (
+            body["inputs"] for body in self.dispatches("approval.yml")
+        )
+        self.assertEqual(first["risk"], None)
+        self.assertEqual(first_inputs["fingerprint"], HEAD)
+        self.assertIn("nothing yet: a first deploy", first_inputs["summary"])
+        self.assertEqual(
+            (second["risk"]["score"], second["risk"]["level"]), (7, "high")
+        )
+        self.assertIn(f"| Deployed now | `{HEAD}` |", second_inputs["summary"])
+        self.assertIn("**7 (high)**", second_inputs["summary"])
+        self.assertEqual(second_inputs["target"], f"commit:{later}")
+        self.assertEqual((bad_code, bad["error"]["code"]), (1, "INVALID_INPUT"))
+
+    async def test_rollback_requests_say_what_they_undo(self) -> None:
+        later = "e" * 40
+        for sha in (HEAD, later):
+            self.github.commits[sha] = {"sha": sha}
+        self.github.compare[f"{later}...{HEAD}"] = []
+        self.github.compare_status[f"{later}...{HEAD}"] = "behind"
+        self.github.compare[f"{HEAD}...{later}"] = [
+            {"filename": PR_11_FILES[0][0], "additions": 21, "deletions": 0}
+        ]
+        await self.deployed(later)
+        async with running_app(self.server) as app:
+            code, asked = await self.ask(app, "rollback", HEAD)
+        self.assertEqual(code, 0, asked)
+        [body] = self.dispatches("approval.yml")
+        self.assertEqual(body["inputs"]["action"], "rollback")
+        self.assertIn("back to an older commit", body["inputs"]["summary"])
+        self.assertIn("| migration | 4 |", body["inputs"]["summary"])
 
     async def test_only_roles_that_hold_it_may_ask(self) -> None:
         async with running_app(self.server) as app:

@@ -225,6 +225,43 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
                     gated, approval if identity == "operator-console" else set()
                 )
 
+    async def test_containers_grants_per_identity(self) -> None:
+        """Item 10a: who may read staging, deploy and roll back."""
+        policy = Policy.from_file(POLICY_FILE)
+        reads = {
+            "get_service_status",
+            "get_service_logs",
+            "check_health",
+            "plan_deploy",
+            "get_deployment_status",
+        }
+        writes = {"deploy_application", "rollback_application", "backup_database"}
+        expected = {
+            "operator-console": (
+                reads | {"deploy_application", "rollback_application"},
+                {"deploy_application", "rollback_application"},
+            ),
+            "monitoring-agent-staging": (reads, set()),
+            "deployment-agent-staging": (
+                reads - {"get_service_logs"} | writes,
+                {"rollback_application"},
+            ),
+            "incident-agent-staging": (reads - {"plan_deploy"}, set()),
+            "pr-review-agent": (set(), set()),
+        }
+        for identity, (tools, approval) in expected.items():
+            decisions = {
+                tool: await policy.decide(
+                    identity, "containers", "tools", tool, read_only=tool in reads
+                )
+                for tool in reads | writes
+            }
+            granted = {tool for tool, d in decisions.items() if d.allowed}
+            gated = {tool for tool, d in decisions.items() if d.needs_approval}
+            with self.subTest(identity):
+                self.assertEqual(granted, tools)
+                self.assertEqual(gated, approval)
+
     async def test_read_grants_never_reach_write_tools(self) -> None:
         """`@read` covers analyze_failure, but no write tool, even with a read-looking name."""
         policy = Policy.from_file(POLICY_FILE)

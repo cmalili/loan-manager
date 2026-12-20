@@ -37,6 +37,18 @@ The read tools `assess_change_risk` and `check_approval` (item 8) go to the depl
 
 On `git` (item 6): `pr-review-agent` gets the five read tools plus `post_review_comment` and `flag_pr`; the monitor, the incident agent and the operator get the read tools (`@read`); the deployer gets nothing yet. Details in [`pr-review.md`](pr-review.md). `event-poller` gets `list_pull_requests` only (item 7, [`events.md`](events.md)).
 
+On `containers` (item 10a, [`containers.md`](containers.md)):
+
+| Identity | Status, health, deployments | `get_service_logs` | `plan_deploy` | `deploy_application` | `rollback_application` | `backup_database` |
+|---|---|---|---|---|---|---|
+| `operator-console` | yes | yes | yes | with an approval | with an approval | no |
+| `monitoring-agent-staging` | yes | yes | yes | no | no | no |
+| `deployment-agent-staging` | yes | no | yes | yes; the server asks for an approval when the plan needs one | with an approval | yes |
+| `incident-agent-staging` | yes | yes | no | no | no | no |
+| `pr-review-agent`, `event-poller` | no | no | no | no | no | no |
+
+The deployer's `deploy_application` grant is plain: the server decides per commit whether Christopher must approve (first deploy, not on `master`, risk at the threshold, unrelated history). A call whose plan has blockers is refused before any approval is used.
+
 All roles inherit `ci-reader` (pipeline status, workflow definitions, release docs). The monitor and the operator get every read-only tool through the `@read` tag, which matches the tools the server marks read-only; write tools can never be granted that way, only by name.
 
 **Contextual rules.** A grant can require conditions, for example `{name: rerun_failed_jobs, when: [freeze_off]}`. Conditions come from a fixed list (`freeze_off`, `master_green`, `incident_open`), so a typo fails when the policy loads. A condition that is false, has no provider yet, or can't be checked denies (fail closed). `cicd` provides `master_green`, and both servers provide `freeze_off` (item 7). The freeze switch needs no condition, though: it refuses every write on every server (below). `master_green` gets its first use in item 10, `incident_open` in item 13.

@@ -20,7 +20,7 @@ from starlette.applications import Starlette
 from ops.common.cache import TTLCache
 from ops.common.github import GitHubClient, StaticTokenAuth
 from ops.common.keys import key_digest, new_key
-from ops.servers.cicd.registry import RegistryClient
+from ops.common.registry import RegistryClient
 from ops.servers.cicd.service import CicdService
 
 FIXTURES = Path(__file__).parent / "fixtures" / "github"
@@ -251,6 +251,7 @@ class ScenarioGitHub:
         self.comments: dict[int, list[dict[str, Any]]] = {}
         self.labels: set[str] = set()
         self.compare: dict[str, list[dict[str, Any]]] = {}
+        self.compare_status: dict[str, str] = {}  # "behind" etc.; default "ahead"
         self.branches: dict[str, str] = {}
         self.writes: list[tuple[str, str, Any]] = []
         self.dispatch_details = True
@@ -473,8 +474,12 @@ class ScenarioGitHub:
         if parts[0] == "commits" and len(parts) == 2 and parts[1] in self.commits:
             return ok(self.commits[parts[1]])
         if parts[0] == "compare":
-            files = self.compare.get("/".join(parts[1:]))
-            return ok({"files": files}) if files is not None else missing
+            key = "/".join(parts[1:])
+            files = self.compare.get(key)
+            status = self.compare_status.get(key, "ahead")
+            return (
+                ok({"status": status, "files": files}) if files is not None else missing
+            )
         if parts == ["actions", "workflows"]:
             return ok(fixture("workflows.json"))
         if parts[0] == "contents":
