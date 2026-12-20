@@ -1,0 +1,14 @@
+# Grafana's only data source (item 11a): Prometheus over lmops-monitoring.
+# Provisioned, so it can't be edited or deleted in the UI.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 30s

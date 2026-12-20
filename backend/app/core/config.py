@@ -25,6 +25,9 @@ class Settings:
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     )
+    # Port for Prometheus metrics, separate from the API's (app/core/metrics.py).
+    # None: no metrics endpoint.
+    metrics_port: int | None = None
 
     @property
     def is_production(self) -> bool:
@@ -80,6 +83,20 @@ def _validate_production_settings(
         )
 
 
+def _parse_metrics_port(value: str | None) -> int | None:
+    """METRICS_PORT: empty or unset means off; otherwise a port from 1024."""
+
+    if value is None or not value.strip():
+        return None
+    try:
+        port = int(value)
+    except ValueError:
+        port = 0
+    if not 1024 <= port <= 65535:
+        raise RuntimeError("METRICS_PORT must be a port number from 1024 to 65535")
+    return port
+
+
 def get_settings() -> Settings:
     """Build settings from environment variables."""
 
@@ -103,6 +120,7 @@ def get_settings() -> Settings:
         auth_secret_key=secret or DEVELOPMENT_AUTH_SECRET,
         access_token_expire_minutes=expires_in,
         cors_allowed_origins=cors_origins,
+        metrics_port=_parse_metrics_port(os.getenv("METRICS_PORT")),
     )
 
 

@@ -1,0 +1,154 @@
+# Unit tests for rules/staging.yml (item 11a). CI runs them:
+#   promtool test rules infra/monitoring/prometheus/tests/staging_test.yml
+# Each test feeds made-up series and checks which alerts fire, and when.
+
+rule_files:
+  - ../rules/staging.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: the backend down for 2 minutes fires; a one-scrape blip doesn't
+    interval: 30s
+    input_series:
+      - series: 'up{job="staging-backend", instance="backend:9100", service="backend"}'
+        values: "1 0 1 1 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: StagingBackendDown
+        exp_alerts: []
+      - eval_time: 3m30s
+        alertname: StagingBackendDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: StagingBackendDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: staging-backend
+              instance: backend:9100
+              service: backend
+            exp_annotations:
+              summary: Staging's backend doesn't answer Prometheus
+              description: "Every scrape of backend:9100 has failed for 2 minutes: the container is stopped, crashed or restarting."
+              runbook: staging-down
+
+  - name: the database goes away, so /ready fails; the frontend stays up
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="staging-probes", instance="http://backend:8000/ready"}'
+        values: "1 1 0 0 0 0 0 0"
+      - series: 'probe_success{job="staging-probes", instance="http://frontend:3000/login"}'
+        values: "1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: StagingNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: staging-probes
+              instance: http://backend:8000/ready
+            exp_annotations:
+              summary: Staging's backend isn't ready
+              description: /ready has failed for 2 minutes, which usually means the database.
+              runbook: database-down
+      - eval_time: 3m
+        alertname: StagingFrontendDown
+        exp_alerts: []
+
+  - name: the frontend stops serving its login page
+    interval: 30s
+    input_series:
+      - series: 'probe_success{job="staging-probes", instance="http://frontend:3000/login"}'
+        values: "1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: StagingFrontendDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: staging-probes
+              instance: http://frontend:3000/login
+            exp_annotations:
+              summary: Staging's frontend doesn't serve its login page
+              description: The login page has failed for 2 minutes.
+              runbook: staging-down
+
+  - name: server errors above 5% for 5 minutes fire; before that they don't
+    interval: 1m
+    input_series:
+      # 2 requests a second answered 200 throughout.
+      - series: 'loan_manager_http_requests_total{method="GET", route="/api/v1/borrowers/", status="200"}'
+        values: "0+120x20"
+      # From minute 6, 0.2 a second answered 500: about 9% of all requests.
+      - series: 'loan_manager_http_requests_total{method="GET", route="/api/v1/borrowers/", status="500"}'
+        values: "0x5 12+12x14"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: StagingHighErrorRate
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: StagingHighErrorRate
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: StagingHighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: More than 5% of staging's requests fail with a server error
+              description: Over the last 5 minutes, more than 1 in 20 requests answered 5xx.
+              runbook: high-error-rate
+
+  - name: no traffic at all is no error rate
+    interval: 1m
+    input_series:
+      - series: 'loan_manager_http_requests_total{method="GET", route="/health", status="200"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: StagingHighErrorRate
+        exp_alerts: []
+
+  - name: every request takes between 1 and 2.5 seconds for 10 minutes
+    interval: 1m
+    input_series:
+      - series: 'loan_manager_http_request_duration_seconds_bucket{method="GET", route="/api/v1/reports/dashboard-summary", le="0.5"}'
+        values: "0x20"
+      - series: 'loan_manager_http_request_duration_seconds_bucket{method="GET", route="/api/v1/reports/dashboard-summary", le="1.0"}'
+        values: "0x20"
+      - series: 'loan_manager_http_request_duration_seconds_bucket{method="GET", route="/api/v1/reports/dashboard-summary", le="2.5"}'
+        values: "0+60x20"
+      - series: 'loan_manager_http_request_duration_seconds_bucket{method="GET", route="/api/v1/reports/dashboard-summary", le="+Inf"}'
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: StagingSlowResponses
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: StagingSlowResponses
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Staging's slowest 5% of requests take more than a second
+              description: The 95th percentile of response times has been above 1 s for 10 minutes.
+
+  - name: grafana down for 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="grafana", instance="grafana:3000"}'
+        values: "1 0 0 0 0 0 0 0"
+      - series: 'up{job="blackbox", instance="blackbox:9115"}'
+        values: "1 1 1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: MonitoringTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: grafana
+              instance: grafana:3000
+            exp_annotations:
+              summary: grafana doesn't answer Prometheus
+              description: The monitoring stack itself is degraded; staging's probes or dashboards may be missing.

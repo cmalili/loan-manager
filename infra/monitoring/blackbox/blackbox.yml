@@ -1,0 +1,14 @@
+# Blackbox exporter modules (item 11a). Prometheus asks it to probe staging's
+# URLs (prometheus.yml, job staging-probes); it answers with probe_success and
+# timings. It runs on lmops-monitoring and lmops-staging, publishes no port.
+
+modules:
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      follow_redirects: false
+      # Any 2xx counts as up (the default when no codes are listed).
+      valid_status_codes: []
