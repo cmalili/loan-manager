@@ -188,22 +188,23 @@ rules="$(curl -fsS "$prom/api/v1/rules" |
   fail "Prometheus loaded these alert rules instead: $rules"
 ok "Prometheus is ready and loaded the 6 alert rules"
 
-# Scrapes run every 30 s: wait for the monitoring stack's own targets.
-for _ in $(seq 30); do
-  [[ "$(promql 'sum(up{job=~"prometheus|blackbox|grafana"})')" == *'"3"'* ]] && break
-  sleep 5
-done
-[[ "$(promql 'sum(up{job=~"prometheus|blackbox|grafana"})')" == *'"3"'* ]] ||
+# Scrapes run every 30 s, each target at its own offset within the interval,
+# so wait for each series rather than for any one target.
+wait_for() { # wait_for <query> <pattern its JSON result must match>
+  for _ in $(seq 30); do
+    # shellcheck disable=SC2053 # $2 is a pattern
+    [[ "$(promql "$1")" == $2 ]] && return 0
+    sleep 5
+  done
+  return 1
+}
+wait_for 'sum(up{job=~"prometheus|blackbox|grafana"})' '*"3"*' ||
   fail "Prometheus doesn't scrape itself, the blackbox exporter and Grafana: $(promql 'up')"
 # No backend runs in this rehearsal: its target exists and is down, and the
 # probes ran (through the blackbox exporter, over lmops-staging) and failed.
-[[ "$(promql 'up{job="staging-backend"}')" == *'"backend:9100"'*'"0"'* ]] ||
+wait_for 'up{job="staging-backend"}' '*"backend:9100"*"0"*' ||
   fail "The staging-backend target should exist and be down here: $(promql 'up{job="staging-backend"}')"
-for _ in $(seq 12); do
-  [[ "$(promql 'count(probe_success{job="staging-probes"})')" == *'"2"'* ]] && break
-  sleep 5
-done
-[[ "$(promql 'count(probe_success{job="staging-probes"})')" == *'"2"'* ]] ||
+wait_for 'count(probe_success{job="staging-probes"})' '*"2"*' ||
   fail "The blackbox exporter should have probed /ready and /login: $(promql 'probe_success')"
 ok "Prometheus scrapes its stack, finds staging's backend down and probes /ready and /login through the blackbox exporter"
 
