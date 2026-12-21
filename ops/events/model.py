@@ -22,6 +22,8 @@ from ops.common.approvals import parse_title
 WEBHOOK = "webhook"
 POLLER = "poller"
 TIMER = "timer"
+# The monitoring server, after it opened an incident (item 12).
+SERVER_MONITORING = "server:monitoring"
 
 
 @dataclass(frozen=True)
@@ -47,10 +49,19 @@ TYPES: dict[str, EventType] = {
         EventType("poll_github", 4, "poller", frozenset({TIMER})),
         # CI and delivery metrics for Prometheus (item 11b).
         EventType("export_metrics", 5, "metrics-exporter", frozenset({TIMER})),
+        # The monitoring server opened an incident for firing alerts (item 12);
+        # only it may publish this. The incident agent handles it from item 13.
+        EventType(
+            "incident_opened",
+            1,
+            None,
+            frozenset({SERVER_MONITORING}),
+            later="item 13 adds the incident agent's staging work",
+        ),
     )
 }
-# Later items add alert_changed and incident_opened/updated (12, 13) and
-# rollback_requested (13, published by the incident agent only).
+# Later items add alert_changed (12b), incident_updated and rollback_requested
+# (13, the latter published by the incident agent only).
 
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 DEFAULT_WORKFLOWS = (".github/workflows/ci.yml",)

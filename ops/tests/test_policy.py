@@ -265,6 +265,57 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(granted, tools)
                 self.assertEqual(gated, approval)
 
+    async def test_monitoring_grants_per_identity(self) -> None:
+        """Item 12a: only the monitor opens incidents; the incident agent resolves them."""
+        policy = Policy.from_file(POLICY_FILE)
+        reads = {
+            "check_alert_status",
+            "query_pipeline_metrics",
+            "get_delivery_metrics",
+            "get_incidents",
+        }
+        writes = {
+            "send_alert",
+            "create_incident",
+            "update_incident",
+            "resolve_incident",
+        }
+        expected = {
+            # The console reads only: it builds on `observer`, not on the monitor.
+            "operator-console": reads,
+            "monitoring-agent-staging": reads
+            | {"send_alert", "create_incident", "update_incident"},
+            "incident-agent-staging": reads | {"update_incident", "resolve_incident"},
+            "deployment-agent-staging": set(),
+            "pr-review-agent": set(),
+            "event-poller": set(),
+            "metrics-exporter": set(),
+        }
+        for identity, tools in expected.items():
+            decisions = {
+                tool: await policy.decide(
+                    identity, "monitoring", "tools", tool, read_only=tool in reads
+                )
+                for tool in reads | writes
+            }
+            granted = {tool for tool, d in decisions.items() if d.allowed}
+            with self.subTest(identity):
+                self.assertEqual(granted, tools)
+                self.assertFalse(any(d.needs_approval for d in decisions.values()))
+        self.assertTrue(
+            policy.visible(
+                "monitoring-agent-staging",
+                "monitoring",
+                "resources",
+                "monitoring://rules",
+            )
+        )
+        self.assertFalse(
+            policy.visible(
+                "pr-review-agent", "monitoring", "resources", "monitoring://rules"
+            )
+        )
+
     async def test_read_grants_never_reach_write_tools(self) -> None:
         """`@read` covers analyze_failure, but no write tool, even with a read-looking name."""
         policy = Policy.from_file(POLICY_FILE)

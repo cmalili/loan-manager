@@ -158,6 +158,28 @@ SCHEMA: list[tuple[int, str]] = [
             ON deployments (created_at DESC) WHERE status = 'succeeded';
         """,
     ),
+    (
+        4,
+        """
+        -- Item 12: notifications the monitoring server sent through ntfy. A
+        -- notification whose key was sent within the de-dupe window isn't
+        -- sent again, whichever server copy or agent asks (send_alert).
+        CREATE TABLE notifications (
+            id             bigserial   PRIMARY KEY,
+            key            text        NOT NULL,
+            kind           text        NOT NULL,
+            severity       text        NOT NULL,
+            title          text        NOT NULL,
+            priority       smallint    NOT NULL,
+            message_id     text,
+            sent_by        text        NOT NULL,
+            correlation_id text,
+            sent_at        timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX notifications_key ON notifications (key, sent_at DESC);
+        CREATE INDEX notifications_sent ON notifications (sent_at DESC);
+        """,
+    ),
 ]
 LATEST = SCHEMA[-1][0]
 
@@ -356,9 +378,13 @@ class Store:
     # ---- housekeeping ------------------------------------------------------
 
     async def housekeeping(
-        self, *, writes_days: int = 7, events_days: int = 90
+        self,
+        *,
+        writes_days: int = 7,
+        events_days: int = 90,
+        notifications_days: int = 90,
     ) -> dict[str, int]:
-        """Delete old write counters and finished events; returns what was removed."""
+        """Delete old write counters, finished events and old notification records."""
         async with self.transaction() as cur:
             await cur.execute(
                 "DELETE FROM writes WHERE at < now() - make_interval(days => %s)",
@@ -371,7 +397,21 @@ class Store:
                 (events_days,),
             )
             events = cur.rowcount
-        return {"writes": max(writes, 0), "events": max(events, 0)}
+            notifications = 0
+            # Until `python -m ops.events init` adds schema 4, there's no table.
+            await cur.execute("SELECT to_regclass('notifications') AS t")
+            row = await cur.fetchone()
+            if row and row["t"] is not None:
+                await cur.execute(
+                    "DELETE FROM notifications WHERE sent_at < now() - make_interval(days => %s)",
+                    (notifications_days,),
+                )
+                notifications = cur.rowcount
+        return {
+            "writes": max(writes, 0),
+            "events": max(events, 0),
+            "notifications": max(notifications, 0),
+        }
 
 
 async def status_line(store: Store) -> str:
