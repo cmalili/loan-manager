@@ -50,6 +50,17 @@ On `containers` (item 10a, [`containers.md`](containers.md)):
 
 The deployer's `deploy_application` grant is plain: the server decides per commit whether Christopher must approve (first deploy, not on `master`, risk at the threshold, unrelated history). A call whose plan has blockers is refused before any approval is used.
 
+On `monitoring` (item 12a, [`monitoring-server.md`](monitoring-server.md)):
+
+| Identity | `check_alert_status`, `query_pipeline_metrics`, `get_delivery_metrics`, `get_incidents` | `send_alert` | `create_incident` | `update_incident` | `resolve_incident` |
+|---|---|---|---|---|---|
+| `operator-console` | yes | no | no | no | no |
+| `monitoring-agent-staging` | yes | yes | yes; the server opens one only for alerts Prometheus reports firing, critical or high | yes | no |
+| `incident-agent-staging` | yes | no | no | yes | yes; the server closes it only once none of its alerts is active |
+| everyone else | no | no | no | no | no |
+
+The monitor and the operator both build on `observer`, which holds every read grant (`@read` on each server, the docs and rules, the `triage-alerts` prompt). The operator used to inherit the monitor; it doesn't anymore, because inheritance passes on writes too and a plain grant wins over `approval: required`, so the console would have gained `send_alert` and `create_incident` (design D60). Its `log_audit_event`, which came from the monitor, is now its own grant.
+
 All roles inherit `ci-reader` (pipeline status, workflow definitions, release docs). The monitor and the operator get every read-only tool through the `@read` tag, which matches the tools the server marks read-only; write tools can never be granted that way, only by name.
 
 **Contextual rules.** A grant can require conditions, for example `{name: rerun_failed_jobs, when: [freeze_off]}`. Conditions come from a fixed list (`freeze_off`, `master_green`, `incident_open`), so a typo fails when the policy loads. A condition that is false, has no provider yet, or can't be checked denies (fail closed). `cicd` provides `master_green`, and both servers provide `freeze_off` (item 7). The freeze switch needs no condition, though: it refuses every write on every server (below). `master_green` gets its first use in item 10, `incident_open` in item 13.
@@ -127,7 +138,7 @@ Then watch a policy change apply without a restart. In `ops/policy.yaml`, change
 | Resource-level permissions, tagging and metadata | Grants per tool, resource pattern and prompt; `@read` uses the server's read-only annotations |
 | Contextual authorization | `when:` conditions, fail closed; first live uses with the write tools (items 5, 7, 10, 13) |
 | Policy management, versioning, rollback | One `policy.yaml` in Git, reloaded live, last good version kept, version in every audit line, rollback by `git revert` |
-| Permission inheritance | `inherits:` (all roles build on `ci-reader`; the operator builds on the monitor) |
+| Permission inheritance | `inherits:` (all roles build on `ci-reader`; the monitor and the operator build on `observer`) |
 | Structured logging and event correlation | Same JSON fields on every server; correlation ID from the client; source address |
 | Performance of logging | Synchronous on purpose at this volume (see above) |
 | Retention and archival | Daily gzip archives, 90-day retention |
@@ -137,5 +148,5 @@ Then watch a policy change apply without a restart. In `ops/policy.yaml`, change
 ## Limits
 
 - Only `cicd` exists so far; each new server uses the same `ops/common` access and audit code.
-- Audit logs are local files. Forwarding them to a central system (the lesson's SIEM) is out of scope; item 12 reads the alerts.
+- Audit logs are local files. Forwarding them to a central system (the lesson's SIEM) is out of scope; the monitoring agent (item 12b) reads the alerts and notifies.
 - Redaction can miss a secret in a format it doesn't know.

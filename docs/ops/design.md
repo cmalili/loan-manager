@@ -1,6 +1,6 @@
 # Loan Manager Ops: system design
 
-Status: in use; each build item updates it. Owner: Christopher Malili. Last updated: 2026-12-13 (item 3).
+Status: in use; each build item updates it. Owner: Christopher Malili. Last updated: 2026-12-21 (item 12a).
 
 This document designs an AI-operable DevOps layer for Loan Manager: AI agents that run the delivery pipeline and a staging environment through Model Context Protocol (MCP) servers, under human approval. It closes several gaps listed in [`docs/deployment.md`](../deployment.md) (no automated deployment pipeline, no centralized metrics, backups and restore drills not codified) and applies the practices of an MCP-for-DevOps course in a small, real setting.
 
@@ -195,19 +195,20 @@ Resources: business rules, `AGENTS.md`, branch conventions. Prompt: `review-pull
 
 ### 4.4 `monitoring`
 
-Wraps Prometheus and Grafana; incidents go to the private repo `loan-manager-incidents`. Credential: GitHub App `lm-ops-monitoring`.
+Wraps Prometheus (and links to Grafana); incidents go to the private repo `loan-manager-incidents`; notifications go through ntfy. Credential: GitHub App `lm-ops-monitoring`. Built in item 12a ([`monitoring-server.md`](monitoring-server.md)).
 
 | Tool | What it does | Kind |
 |---|---|---|
-| `query_pipeline_metrics` | PromQL over pipeline and staging metrics, with bounded range and step | Read |
-| `check_alert_status` | Firing and pending alerts from Prometheus | Read |
-| `get_delivery_metrics` | Deployment frequency, lead time, change failure rate, time to restore | Read |
-| `send_alert` | Notification by severity through ntfy, de-duplicated | Write |
-| `create_incident` | Opens an incident, only for an alert Prometheus reports as firing | Write |
-| `update_incident` | Adds a timeline entry | Write |
-| `resolve_incident` | Closes an incident once its alert has cleared, with a summary | Write |
+| `check_alert_status` | Firing and pending alerts from Prometheus by severity, the incidents covering them, rules that can't be evaluated, and a key that changes with the set of firing alerts; the last good answer, marked stale, when Prometheus is down | Read |
+| `query_pipeline_metrics` | PromQL over pipeline, delivery and staging metrics, with bounded range, step, series and points (D59) | Read |
+| `get_delivery_metrics` | Deployment frequency, lead time, change failure rate, time to restore (reverted deploys and incidents) | Read |
+| `get_incidents` | Open or recent incidents, or one with its timeline | Read |
+| `send_alert` | Notification by severity and kind through ntfy, written and checked by the server, at most once per key per hour (D58) | Write |
+| `create_incident` | Opens an incident, only for alerts Prometheus reports as firing at critical or high; related alerts join an open incident (D57) | Write |
+| `update_incident` | Adds a timeline entry, signed with the caller's identity | Write |
+| `resolve_incident` | Closes an incident with a summary, once Prometheus reports none of its alerts active | Write |
 
-Resources: SLOs, alert rules. Prompt: `triage-alerts`.
+Resources: alert rules, routing by severity, SLOs, metrics with example queries. Prompt: `triage-alerts`.
 
 Metric sources: the backend's `/metrics` endpoint (requests, errors, latency), a small CI exporter (run duration, success, queue time, from the GitHub API), staging health probes, the ops servers' own metrics (item 17), and deploy history and incidents (delivery metrics).
 
@@ -229,7 +230,7 @@ As built so far: item 11a set up what this server will wrap. Prometheus, a black
 
 Item 11b added the pipeline and delivery metrics. The `cicd` server computes the CI numbers from GitHub's run history (`get_ci_metrics`, D52), and a metrics exporter with its own read-only identity writes them, with delivery metrics from the deploy history (D55), to files that node_exporter serves to Prometheus (D53). Rules: master red over an hour (high), under 95% of master's attempts passing in 7 days (medium), the 95th percentile run time 50% above the week before (low), jobs waiting over 5 minutes for a runner at the 95th percentile (low), the metrics going stale (medium), a deploy reverted or failed and a rollback (high). Grafana shows them on Pipeline and Delivery dashboards. Severity labels follow the four levels in the table above (D56). How to run it: [`pipeline-metrics.md`](pipeline-metrics.md).
 
-Until this server and the monitoring agent arrive (item 12), alerts show only in Prometheus and Grafana: nothing is sent and no incident is opened.
+Item 12a built this server ([`monitoring-server.md`](monitoring-server.md)). An incident is an issue that the server's own App opened in the private repository, with a marker naming its alerts; nothing else counts, so an incident can't exist without a real alert (D57). The server reads Prometheus itself before opening one, and before resolving one. Notifications go through ntfy at a priority set by severity; the server writes the title's prefix, removes secrets and unknown links, and sends each key once per hour, recorded in the ops store (D58). Opening an incident queues `incident_opened` for the incident agent (item 13). The monitoring agent that calls these tools every few minutes arrives in item 12b; until then they're called by hand. In item 13 the `containers` server checks an open incident with GitHub itself before an incident-only action, as it checks approvals (D29).
 
 ### 4.5 `containers` (container orchestration)
 
@@ -307,7 +308,7 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 
 \* plus writes, each only with an approval the console requested.
 
-"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. For `git` (item 6): the PR review agent gets the read tools, `post_review_comment` and `flag_pr`; the monitoring and incident agents and the operator get the read tools; the deployment agent gets nothing until item 14. For `containers` (item 10a): the monitoring agent and the operator get every read-only tool; the deployment agent gets status, health, plans, deployments, `deploy_application`, `rollback_application` (approval) and `backup_database`; the incident agent gets status, logs, health and deployments; the operator's deploys and rollbacks each need an approval. The table per tool is in [`access-control.md`](access-control.md).
+"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. For `git` (item 6): the PR review agent gets the read tools, `post_review_comment` and `flag_pr`; the monitoring and incident agents and the operator get the read tools; the deployment agent gets nothing until item 14. For `containers` (item 10a): the monitoring agent and the operator get every read-only tool; the deployment agent gets status, health, plans, deployments, `deploy_application`, `rollback_application` (approval) and `backup_database`; the incident agent gets status, logs, health and deployments; the operator's deploys and rollbacks each need an approval. For `monitoring` (item 12a): every read tool to the monitoring agent, the incident agent and the operator; `send_alert`, `create_incident` and `update_incident` to the monitoring agent only; `update_incident` and `resolve_incident` to the incident agent; nothing to the others. The monitor and the operator both build on an `observer` role that holds every read grant, so the console doesn't inherit the monitor's writes (D60). The table per tool is in [`access-control.md`](access-control.md).
 
 ### 5.3 Contextual rules
 
@@ -324,7 +325,7 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 How an approval works (built in item 8, [`approvals.md`](approvals.md)):
 
 1. An agent (or the console) calls `request_approval` with an action and a target. The server works out the fingerprint itself from GitHub's current state (D30).
-2. `lm-ops-cicd` dispatches `.github/workflows/approval.yml` on `master`. Its run title names the request, action, target and fingerprint; its first job's summary shows the risk score and reasons; its second job waits on the protected environment `staging-approval`, with Christopher as required reviewer. (The ntfy push arrives with the monitoring agent in item 12.)
+2. `lm-ops-cicd` dispatches `.github/workflows/approval.yml` on `master`. Its run title names the request, action, target and fingerprint; its first job's summary shows the risk score and reasons; its second job waits on the protected environment `staging-approval`, with Christopher as required reviewer. (The ntfy push arrives with the monitoring agent in item 12b.)
 3. Christopher approves or rejects in GitHub (**Review deployments**).
 4. The server that will do the work verifies the approval itself through GitHub: a run of `approval.yml` from `master`, dispatched by `lm-ops-cicd[bot]`, titled with the same action, target and fingerprint, less than 24 hours old, approved by Christopher in `staging-approval`. It never trusts an agent's or another server's claim (D29).
 5. The approval is used once, after the freeze switch and the budget let the call through (D31).
@@ -357,13 +358,13 @@ Levels: low 0 to 2, medium 3 to 5, high 6 or more.
 
 CI not green, or an open incident, blocks a deploy whatever the score. The target is a handful of approvals a week, so each one gets read.
 
-Escalation, adapted to one approver: re-notify after 4 hours (item 12); expire after 24 hours (fail closed). There's no emergency bypass for staging: Christopher acts by hand and logs it with `log_audit_event`.
+Escalation, adapted to one approver: re-notify after 4 hours (item 12b); expire after 24 hours (fail closed). There's no emergency bypass for staging: Christopher acts by hand and logs it with `log_audit_event`.
 
 The console's writes always need an approval for their exact target; agents' routine writes (reruns within budget, starting CI) don't (D33).
 
 ### 5.5 Audit trail
 
-Every server writes one JSON line per call: time, correlation ID, identity, role, policy version, source address, tool, parameters (masked and redacted), outcome (ok, refused or error), error code and duration. The current file rotates daily into a gzipped archive; archives are kept for 90 days. A burst of refusals or rejected keys writes a `security_alert` line (a confused or manipulated agent, or someone guessing keys); item 12 turns it into a notification. Built in item 4.
+Every server writes one JSON line per call: time, correlation ID, identity, role, policy version, source address, tool, parameters (masked and redacted), outcome (ok, refused or error), error code and duration. The current file rotates daily into a gzipped archive; archives are kept for 90 days. A burst of refusals or rejected keys writes a `security_alert` line (a confused or manipulated agent, or someone guessing keys); item 12b turns it into a notification. Built in item 4.
 
 ## 6. Credentials and secrets
 
@@ -371,11 +372,11 @@ Every server writes one JSON line per call: time, correlation ID, identity, role
 |---|---|---|---|
 | GitHub App `lm-ops-cicd` | `cicd` | Actions, contents and pull requests read (item 3); Actions write and issues write for reruns, cancels, dispatches and escalations (item 5) | Installation tokens last at most an hour and cover this repository only; reads use a read-only token, and only write tools get the token with write permissions; private key rotated quarterly |
 | GitHub App `lm-ops-git` | `git` | Pull requests read and write; contents and checks read (item 6). Contents write arrives with Git operations (item 14) | Same; reads use a read-only token |
-| GitHub App `lm-ops-monitoring` | `monitoring` | Actions read on the main repo; issues write on the incidents repo | Same |
+| GitHub App `lm-ops-monitoring` | `monitoring` | Issues read and write, on the private incidents repository only, where it is installed (item 12a) | Same; reads use a read-only token |
 | GitHub App `lm-ops-reader` | `containers`, `iac` | Actions, contents and metadata read: CI results and approval checks (item 10a) | Same |
 | Agent keys (5) | Each agent; the Claude app | Its own role | Rotated quarterly, or at once if exposed |
 | Model API key | Agent runtime (`~lmops/.config/lm-ops/openai.key`) | Model calls, within the weekly cap | A separate OpenAI project for lm-ops; rotated if exposed |
-| ntfy topic, Healthchecks ping URL | `monitoring` | Notifications, heartbeat | Rotated if exposed |
+| ntfy topic (`~lmops/.config/lm-ops/ntfy.topic`, item 12a), Healthchecks ping URL (item 12b) | `monitoring` | Posting (and reading) notifications on that topic; the heartbeat | The topic is a password: 20 or more random characters, sent only in request bodies; rotated if exposed |
 | Staging database password | A file under `lmops` (`~/.config/lm-ops/staging-db.password`), mounted read-only into the database container (item 9); the `containers` server passes it to the backend (item 10). Never in Terraform's state (D34) | The staging database only | Generated |
 | Staging signing key and smoke-test password | Files under `lmops` (`~/.config/lm-ops/staging-auth.secret`, `staging-smoke.password`); the `containers` server passes them to the backend containers it starts (item 10a) | Staging's login tokens; the smoke-test user, which sees fake data only | Generated |
 | Rootless Docker socket | `containers`, `iac` (as `lmops`) | `lmops`'s own daemon, not root | Not applicable |
@@ -399,7 +400,8 @@ The permissions listed are planned minimums. Exact permission names are confirme
 | `run_failed` | GitHub webhook (`workflow_run`, failed) | Incident agent |
 | `master_green` | GitHub webhook (`workflow_run`, succeeded on `master`) | Deployment agent (item 10b) |
 | `alert_changed` | Prometheus, polled by the event pollers | Monitoring agent (and the incident agent while an incident is open) |
-| `incident_opened`, `incident_updated` | `monitoring` server | Incident agent |
+| `incident_opened` | `monitoring` server, after it opened an incident (item 12a); no one else may publish it | Incident agent (item 13; skipped until then) |
+| `incident_updated` | `monitoring` server (item 13) | Incident agent |
 | `rollback_requested` | Incident agent | Deployment agent |
 | `approval_decided` | GitHub (an approval run finished: approved or rejected), webhook or poller | The deployment agent, for deploy approvals it asked for (item 10b); later the agents that ask for merges and applies |
 | Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min; item 11b: `export_metrics` every 5 min); systemd timers from item 17 | The poller and the metrics exporter; later the monitoring and deployment agents |
@@ -617,6 +619,10 @@ Item 19 adds a test for each mitigation that can be tested.
 | D54 | Every attempt counts toward the success ratio (a rerun that passes is one failure and one success); the objective (95% over 7 days) applies to master only; `test/` branches are left out; branch names never become labels (`master` or `branches`) | Flaky tests show instead of hiding behind a passing rerun; failures on pull requests are normal work; test branches fail on purpose; labels stay bounded | Counting only each run's final result (hides flakiness); one objective for every branch (always broken during development); a label per branch (unbounded series) |
 | D55 | Delivery metrics come from the ops store's deploy history joined with master's CI runs: lead time from the commit to running on staging; change failure rate = (reverted deploys + rollbacks) / deploys that reached staging; time to restore = how long a reverted deploy's version ran | The deploy history is the record of what ran on staging; the CI runs give the commit and CI times; with automatic reverts, a failed deploy's time to restore is measurable from its steps | Deploy events from GitHub (deploys don't happen there); waiting for incidents (item 13) before measuring any time to restore |
 | D56 | Alert severity labels use the design's four levels: critical, high, medium, low (item 11a's `warning` became high or medium) | Item 12 routes by these levels (urgent push and an incident, push, daily digest, dashboard); one vocabulary for every rule | Prometheus's usual critical and warning (two levels for four routes) |
+| D57 | Incidents are issues in the private repository `loan-manager-incidents`, opened only by the `monitoring` server's App after it reads Prometheus's alerts itself: every named alert must be firing (not pending) at critical or high severity. An issue counts as an incident only if the App's bot wrote it and it carries the incident marker; alerts that an open incident already covers make the others join it | GitHub keeps the record and notifies Christopher; another identity, or an issue written by hand, can't pass for an incident, so incident powers (item 13) need a real alert; one outage, one incident | Incidents as rows in the ops store (anything that can write the store could open one); taking the agent's word that an alert fires (threat T2); one incident per alert (two issues for one outage) |
+| D58 | Notifications go through ntfy (ntfy.sh unless set otherwise) to a topic kept as a secret file and sent only in request bodies. The server sets the priority and the title's prefix from the severity and kind, redacts the text, keeps only links to the two repositories and the laptop's Grafana and Prometheus, and sends each key at most once per de-dupe window (60 minutes), recorded in the ops store | Pushes reach the phone with no account and no new integration; a confused or manipulated agent can't send a phishing link or a secret, or repeat itself; the record is shared by server copies and survives restarts | Email (slow, no priorities); Slack (another workspace and credential); a self-hosted ntfy (the phone can't reach the laptop); Alertmanager (D11); free text and links from the agent |
+| D59 | `query_pipeline_metrics` takes PromQL with bounds: up to 30 days, 500 points per series (the step grows to fit), 30 series, 10 seconds of Prometheus's time | PromQL can't change anything and the metrics hold nothing secret (D49), so the risk is cost, which the bounds cap; agents and the console can ask whatever the dashboards answer | Named queries only (every new question needs a code change); unbounded queries (one careless range can stall Prometheus) |
+| D60 | An `observer` role (every read-only tool, doc and rule) is the building block of both the monitor and the operator; the operator no longer inherits the monitor | Inheritance passes on write grants too, and a plain grant wins over `approval: required` (item 8), so inheriting the monitor would let the console notify and open incidents without an approval | The monitoring writes on the operator with `approval: required` (the inherited plain grant would win); every read tool listed per role (each new read tool a policy change) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 

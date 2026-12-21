@@ -181,7 +181,7 @@ The alert rules can't be shown firing without breaking master. Their unit tests 
 | Objectives and alerting | 95% of master's runs over 7 days; queue time under 5 minutes; alerts with severities and minimum counts, unit-tested |
 | Monitoring the monitoring | `OpsMetricsStale`, `MonitoringTargetDown`; stale data never overwrites the files |
 | Dashboards | Pipeline and Delivery, provisioned from the repository |
-| MCP integration | The exporter is an MCP client of the cicd server with its own read-only identity; the console asks the same tool; item 12's monitoring server will read Prometheus |
+| MCP integration | The exporter is an MCP client of the cicd server with its own read-only identity; the console asks the same tool; item 12a's monitoring server reads Prometheus |
 
 ## Limits
 
@@ -190,4 +190,4 @@ The alert rules can't be shown firing without breaking master. Their unit tests 
 - **Queue and job times** use the latest attempt of the week's newest 100 runs.
 - **Lead time** covers deploys of master commits from the last 30 days of CI history; a deploy of a branch commit (an approved test) has none.
 - **Time to restore** covers reverted deploys only. Outages of staging itself get one when incidents arrive (item 13).
-- **No notifications yet:** item 12.
+- **Notifications:** the monitoring server sends them (item 12a, [`monitoring-server.md`](monitoring-server.md)); the monitoring agent does so on its own from item 12b.

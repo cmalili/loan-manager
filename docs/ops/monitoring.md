@@ -64,7 +64,7 @@ flowchart LR
 | `StagingSlowResponses` | the 95th percentile of response times is above 1 s | 10 min | medium | |
 | `MonitoringTargetDown` | the blackbox exporter, Grafana or node_exporter (`ops-metrics`) doesn't answer | 5 min | medium | |
 
-The `for` durations keep a single failed scrape or a deploy's few seconds of downtime from raising an alert. Severities are the design's four levels (D56): critical, high, medium and low; item 11a's first version said `warning` for the last three rules. Prometheus only evaluates the rules; notifications (ntfy) and incidents arrive with the monitoring agent in item 12. The pipeline and delivery rules are in [`pipeline-metrics.md`](pipeline-metrics.md).
+The `for` durations keep a single failed scrape or a deploy's few seconds of downtime from raising an alert. Severities are the design's four levels (D56): critical, high, medium and low; item 11a's first version said `warning` for the last three rules. Prometheus only evaluates the rules. The monitoring server sends notifications (ntfy) and opens incidents (item 12a, [`monitoring-server.md`](monitoring-server.md)); the monitoring agent calls it on its own from item 12b. The pipeline and delivery rules are in [`pipeline-metrics.md`](pipeline-metrics.md).
 
 ### The Staging dashboard
 
@@ -154,6 +154,6 @@ If the backend was deployed before step 1, `staging-backend` stays DOWN (and `St
 
 ## Limits
 
-- **One laptop:** when it sleeps, Prometheus stops too, so it can't report its own outage. The external heartbeat arrives in item 12.
-- **No notifications yet:** firing alerts show on the Prometheus alerts page and the dashboard. The monitoring agent and ntfy arrive in item 12.
+- **One laptop:** when it sleeps, Prometheus stops too, so it can't report its own outage. The external heartbeat arrives in item 12b.
+- **Notifications:** the monitoring server sends them through ntfy and opens incidents (item 12a, [`monitoring-server.md`](monitoring-server.md)); until the monitoring agent arrives (item 12b), only when called.
 - **Local metrics only:** 30 days, no remote storage or high availability.
