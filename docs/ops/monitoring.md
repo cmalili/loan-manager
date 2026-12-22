@@ -154,6 +154,6 @@ If the backend was deployed before step 1, `staging-backend` stays DOWN (and `St
 
 ## Limits
 
-- **One laptop:** when it sleeps, Prometheus stops too, so it can't report its own outage. The external heartbeat arrives in item 12b.
-- **Notifications:** the monitoring server sends them through ntfy and opens incidents (item 12a, [`monitoring-server.md`](monitoring-server.md)); until the monitoring agent arrives (item 12b), only when called.
+- **One laptop:** when it sleeps, Prometheus stops too, so it can't report its own outage. The external heartbeat does (item 12b, [`monitoring-agent.md`](monitoring-agent.md)).
+- **Notifications:** the monitoring server sends them through ntfy and opens incidents (item 12a, [`monitoring-server.md`](monitoring-server.md)); the monitoring agent decides when, every 5 minutes (item 12b, [`monitoring-agent.md`](monitoring-agent.md)).
 - **Local metrics only:** 30 days, no remote storage or high availability.

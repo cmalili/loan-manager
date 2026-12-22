@@ -14,6 +14,7 @@ import httpx2
 
 from ops.agents.mcp import SessionError
 from ops.common.audit import AuditLog
+from ops.common.settings import ConfigError
 from ops.common.store import Store, StoreSettings
 from ops.events import queue
 from ops.events.config import load_events_settings
@@ -64,6 +65,9 @@ def run_payload(
             "head_repository": {"full_name": "someone/fork" if fork else REPO},
         },
     }
+
+
+PING_URL = "https://hc-ping.com/0f3a5f3e-1111-4222-8333-444455556666"
 
 
 class ModelTests(unittest.TestCase):
@@ -678,6 +682,154 @@ class DispatcherTests(StoreTestCase):
         self.assertEqual([e.outcome for e in shown], ["failed: CI: down"])
         self.assertEqual(len(await queue.recent(self.store)), 2)
 
+    def monitoring_dispatcher(self, pings: list, **env: str) -> FakeDispatcher:
+        """Item 12b: the monitoring agent's timer, with a Healthchecks check."""
+        (self.dir / "monitoring.env").write_text("LM_OPS_AGENT_IDENTITY=x\n")
+        ping = self.dir / "healthchecks.url"
+        ping.write_text(f"{PING_URL}\n")
+        ping.chmod(0o600)
+
+        def healthchecks(request: httpx2.Request) -> httpx2.Response:
+            pings.append((request.method, str(request.url), request.content.decode()))
+            return httpx2.Response(200, text="OK")
+
+        dispatcher = FakeDispatcher(
+            settings(
+                self.dir,
+                LM_OPS_EVENTS_MONITORING_AGENT_ENV=str(self.dir / "monitoring.env"),
+                LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE=str(ping),
+                **env,
+            ),
+            self.store,
+            self.audit,
+            clock=lambda: self.now,
+            heartbeat_transport=httpx2.MockTransport(healthchecks),
+        )
+        dispatcher.commands = []
+        return dispatcher
+
+    async def test_monitoring_runs_every_5_minutes_and_reports_each_run(
+        self,
+    ) -> None:
+        pings: list = []
+        dispatcher = self.monitoring_dispatcher(pings)
+        self.assertEqual(dispatcher.settings.monitor_every_s, 300)
+        dispatcher.script = 'print(\'{"summary": "nothing new (nothing firing)"}\')'
+        while await dispatcher.step():
+            pass
+        self.now += 120  # same slot: no second run
+        while await dispatcher.step():
+            pass
+        self.now += 300
+        dispatcher.script = (
+            'import sys; print(\'{"summary": "error: send_alert: UPSTREAM_UNAVAILABLE"}\')'
+            "; sys.exit(1)"
+        )
+        while await dispatcher.step():
+            pass
+        runs = [
+            e for e in await queue.recent(self.store) if e.type == "monitor_staging"
+        ]
+        self.assertEqual(
+            [(e.status, e.outcome) for e in runs],
+            [
+                ("done", "failed: error: send_alert: UPSTREAM_UNAVAILABLE"),  # no retry
+                ("done", "nothing new (nothing firing)"),
+            ],
+        )
+        command = dispatcher.commands[0]
+        self.assertEqual(command[1:3], ["-m", "ops.agents.monitoring"])
+        self.assertEqual(
+            command[command.index("--env-file") + 1], str(self.dir / "monitoring.env")
+        )
+        # Healthchecks gets each run's exit status, and its summary as the body.
+        self.assertEqual(
+            pings,
+            [
+                ("POST", f"{PING_URL}/0", "nothing new (nothing firing)"),
+                ("POST", f"{PING_URL}/1", "error: send_alert: UPSTREAM_UNAVAILABLE"),
+            ],
+        )
+        beats = [
+            line
+            for line in map(json.loads, self.audit.path.read_text().splitlines())
+            if line["event"] == "heartbeat"
+        ]
+        self.assertEqual(
+            [(b["exit_code"], b["ok"]) for b in beats], [(0, True), (1, True)]
+        )
+        self.assertNotIn("hc-ping.com", self.audit.path.read_text())  # a secret
+        # The log hides quiet runs, not failed ones.
+        shown = await queue.recent(self.store, hide_quiet_polls=True)
+        self.assertEqual(
+            [e.outcome for e in shown if e.type == "monitor_staging"],
+            ["failed: error: send_alert: UPSTREAM_UNAVAILABLE"],
+        )
+
+    async def test_while_frozen_monitoring_pauses_and_healthchecks_hears_why(
+        self,
+    ) -> None:
+        pings: list = []
+        dispatcher = self.monitoring_dispatcher(pings)
+        await self.store.set_freeze(True, "demo", "christopher")
+        for _ in range(3):  # three slots: nothing piles up in the queue
+            while await dispatcher.step():
+                pass
+            self.now += 300
+        await self.store.set_freeze(False, "over", "christopher")
+        self.assertFalse(
+            [e for e in await queue.recent(self.store) if e.type == "monitor_staging"]
+        )
+        self.assertEqual(
+            pings,
+            [
+                (
+                    "POST",
+                    f"{PING_URL}/1",
+                    "paused: the freeze switch is on, so nothing is sent",
+                )
+            ]
+            * 3,
+        )
+        dispatcher.script = 'print(\'{"summary": "nothing new (nothing firing)"}\')'
+        while await dispatcher.step():
+            pass
+        self.assertEqual(pings[-1][1], f"{PING_URL}/0")
+
+    async def test_a_failing_heartbeat_never_stops_the_dispatcher(self) -> None:
+        def refuse(request: httpx2.Request) -> httpx2.Response:
+            raise httpx2.ConnectError("no network", request=request)
+
+        dispatcher = self.monitoring_dispatcher([])
+        dispatcher._heartbeat_transport = httpx2.MockTransport(refuse)
+        dispatcher.script = 'print(\'{"summary": "nothing new (nothing firing)"}\')'
+        with self.assertLogs("ops.events.dispatcher", "WARNING") as logs:
+            while await dispatcher.step():
+                pass
+        (run,) = [
+            e for e in await queue.recent(self.store) if e.type == "monitor_staging"
+        ]
+        self.assertEqual(run.status, "done")
+        self.assertIn("Healthchecks ping failed (ConnectError)", logs.output[0])
+        self.assertNotIn("hc-ping.com", "\n".join(logs.output))
+
+    async def test_without_a_ping_url_there_is_no_heartbeat(self) -> None:
+        (self.dir / "monitoring.env").write_text("LM_OPS_AGENT_IDENTITY=x\n")
+        dispatcher = FakeDispatcher(
+            settings(
+                self.dir,
+                LM_OPS_EVENTS_MONITORING_AGENT_ENV=str(self.dir / "monitoring.env"),
+            ),
+            self.store,
+            self.audit,
+            heartbeat_transport=httpx2.MockTransport(lambda r: 1 / 0),
+        )
+        dispatcher.commands = []
+        dispatcher.script = 'print(\'{"summary": "nothing new (nothing firing)"}\')'
+        while await dispatcher.step():
+            pass
+        self.assertEqual(len(dispatcher.commands), 1)
+
     async def test_deployment_agent_commands(self) -> None:
         (self.dir / "deployment.env").write_text("LM_OPS_AGENT_IDENTITY=x\n")
         dispatcher = FakeDispatcher(
@@ -787,6 +939,35 @@ class DispatcherTests(StoreTestCase):
         self.assertFalse(
             [c for c in self.dispatcher.commands if "ops.agents.review" in c]
         )
+
+
+class HeartbeatSettingsTests(unittest.TestCase):
+    def test_the_ping_url_file_is_private_and_holds_one_url(self) -> None:
+        directory = Path(tempfile.mkdtemp())
+        ping = directory / "healthchecks.url"
+        ping.write_text(f"{PING_URL}\n")
+        ping.chmod(0o600)
+        found = settings(directory, LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE=str(ping))
+        self.assertEqual(found.healthchecks_url_file, ping)
+        self.assertIsNone(settings(directory).healthchecks_url_file)
+        for text, mode, problem in (
+            (PING_URL, 0o644, "readable by other users"),
+            ("http://hc-ping.com/abc", 0o600, "should hold the check's ping URL"),
+            (f"{PING_URL} extra", 0o600, "should hold the check's ping URL"),
+        ):
+            ping.write_text(text)
+            ping.chmod(mode)
+            with self.assertRaises(ConfigError) as caught:
+                settings(directory, LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE=str(ping))
+            self.assertIn(problem, str(caught.exception))
+        with self.assertRaises(ConfigError) as caught:
+            settings(
+                directory,
+                LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE=str(directory / "missing"),
+            )
+        self.assertIn("doesn't exist", str(caught.exception))
+        with self.assertRaises(ConfigError):
+            settings(directory, LM_OPS_EVENTS_MONITOR_EVERY_S="30")
 
 
 class DispatcherHelperTests(unittest.TestCase):

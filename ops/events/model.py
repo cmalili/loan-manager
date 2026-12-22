@@ -49,7 +49,10 @@ TYPES: dict[str, EventType] = {
         EventType("poll_github", 4, "poller", frozenset({TIMER})),
         # CI and delivery metrics for Prometheus (item 11b).
         EventType("export_metrics", 5, "metrics-exporter", frozenset({TIMER})),
-        # The monitoring server opened an incident for firing alerts (item 12);
+        # The monitoring agent's run (item 12b): alerts, approvals, security,
+        # the digest. It sends notifications, so it doesn't run while frozen.
+        EventType("monitor_staging", 2, "monitoring-agent", frozenset({TIMER})),
+        # The monitoring server opened an incident for firing alerts (item 12a);
         # only it may publish this. The incident agent handles it from item 13.
         EventType(
             "incident_opened",
@@ -60,8 +63,9 @@ TYPES: dict[str, EventType] = {
         ),
     )
 }
-# Later items add alert_changed (12b), incident_updated and rollback_requested
-# (13, the latter published by the incident agent only).
+# Later items add incident_updated and rollback_requested (13, the latter
+# published by the incident agent only). Item 12b's monitoring agent runs on a
+# timer and works out what changed itself, so there is no alert_changed (D61).
 
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 DEFAULT_WORKFLOWS = (".github/workflows/ci.yml",)

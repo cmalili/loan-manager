@@ -35,6 +35,7 @@ flowchart LR
 | `pr_opened`, `pr_updated` | webhook (`pull_request` opened, reopened, ready for review, new commits) or poller | 3 | `pr-review-agent` (`--pr`) |
 | `poll_github` | the dispatcher's timer | 4 | the poller |
 | `export_metrics` | the dispatcher's timer, every 5 minutes (`LM_OPS_EVENTS_EXPORT_EVERY_S`) | 5 | the metrics exporter (item 11b, [guide](pipeline-metrics.md)); read-only, so it runs during a freeze too |
+| `monitor_staging` | the dispatcher's timer, every 5 minutes (`LM_OPS_EVENTS_MONITOR_EVERY_S`); none while frozen | 2 | `monitoring-agent-staging` (item 12b, [guide](monitoring-agent.md)); no retry, since the next run covers what this one missed. The dispatcher reports each run to Healthchecks.io (below) |
 | `incident_opened` | the `monitoring` server, after it opened an incident for firing alerts (item 12a, [guide](monitoring-server.md)); nothing else may publish it | 1 | nobody yet: skipped as `nothing handles incident_opened yet`; the incident agent takes it in item 13 |
 
 - Only `ci.yml` runs become `run_failed` and `master_green` events (`LM_OPS_EVENTS_WORKFLOWS`). Runs of `approval.yml` become `approval_decided`, never `run_failed`, even when a rejection ends them as failed. The `PR flags` workflow fails on purpose while a PR is flagged, and the incident agent shouldn't handle that. Runs from forks are left out too; forks' pull requests still get the review agent.
@@ -58,7 +59,9 @@ flowchart LR
 - The handler's environment drops every `LM_OPS_*` variable, so the agent's own env file decides its settings.
 - A handler whose env file isn't set is off. Its events are logged and skipped, so the log still shows the routing.
 
-**The freeze switch.** `python -m ops.events freeze on --reason "..."` refuses every write tool on every server, for every identity, with `FROZEN`. The check runs before the policy's budgets and needs no `when:` in the policy. Reads go on. While frozen, the dispatcher still runs the poller, but agent events wait in the queue. An agent whose write was refused mid-run goes back to the queue without losing an attempt. `freeze off` lets them run.
+**The freeze switch.** `python -m ops.events freeze on --reason "..."` refuses every write tool on every server, for every identity, with `FROZEN`. The check runs before the policy's budgets and needs no `when:` in the policy. Reads go on. While frozen, the dispatcher still runs the poller, but agent events wait in the queue. An agent whose write was refused mid-run goes back to the queue without losing an attempt. `freeze off` lets them run. The monitoring agent's timer queues nothing while frozen (its pushes would be refused, and the runs would pile up): the heartbeat says it's paused instead (design D65).
+
+**The heartbeat** (item 12b). With `LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE` set, the dispatcher posts each `monitor_staging` run's exit status to that Healthchecks.io check, with the run's summary as the body: `0` is up, anything else marks the check down at once, and so does `paused: the freeze switch is on, so nothing is sent`. No ping for 15 minutes (the check's period and grace) also marks it down, as when the laptop sleeps. The URL is a secret: the file must be owner-only, it never reaches a log or the agent, and the audit line (`events-dispatcher.jsonl`, `"event": "heartbeat"`) records only the exit status and whether Healthchecks answered (design D64). Setup: [`monitoring-agent.md`](monitoring-agent.md), steps 6 and 7.
 
 **Write budgets** are `limits` in `ops/policy.yaml` (design section 8), counted by the servers in the store, per hour:
 
@@ -203,8 +206,8 @@ For the report: the `log` table, and the frozen refusal with its audit line.
 | Command | What it does |
 |---|---|
 | `python -m ops.events status` | Store, freeze switch, events by status, writes in the last hour per identity |
-| `python -m ops.events log [--status parked] [--limit N]` | Recent events and where each went; polls that queued nothing (item 8) and metric exports that worked (item 11b) are hidden |
-| `python -m ops.events log --all` | The same, with every poll and export |
+| `python -m ops.events log [--status parked] [--limit N]` | Recent events and where each went; polls that queued nothing (item 8), metric exports that worked (item 11b) and monitoring runs with nothing new (item 12b) are hidden |
+| `python -m ops.events log --all` | The same, with every poll, export and monitoring run |
 | `python -m ops.events log --ids` | Their correlation IDs |
 | `python -m ops.events freeze on --reason "..."` / `off` / `status` | The freeze switch and its history |
 | `python -m ops.events requeue ID` | A parked event gets three more tries |

@@ -38,7 +38,9 @@ from ops.servers.monitoring.models import (
     IncidentList,
     IncidentResult,
     MetricsResult,
+    NotificationList,
     NotificationResult,
+    SecurityAlertList,
 )
 from ops.servers.monitoring.service import (
     MAX_ALERTS,
@@ -106,7 +108,7 @@ Other notifications (the `kind` of send_alert):
 | digest | Once a day: medium alerts, open incidents, numbers | 3 |
 | approval | An approval waits for Christopher (and the 4-hour reminder) | at least 4 |
 | security | A burst of refused calls or rejected keys in an audit log | by severity |
-| test | Setting up the phone | 2 |
+| test | Setting up the phone | 3 |
 
 - A notification goes out at most once per key within the de-dupe window (60
   minutes by default). Use a key per alert activation, such as
@@ -386,6 +388,48 @@ def build_server(
         return await service.incidents(number=number, state=state, limit=limit)
 
     @server.tool(
+        title="Notifications sent",
+        annotations=ToolAnnotations(title="Notifications sent", **_READ_ONLY),
+    )
+    async def get_notifications(
+        since_hours: Annotated[int, Field(ge=1, le=720)] = 24,
+        kind: Annotated[
+            Literal["alert", "resolved", "digest", "approval", "security", "test"]
+            | None,
+            Field(description="Only this kind"),
+        ] = None,
+        key_prefix: Annotated[
+            str | None,
+            Field(
+                pattern=r"^[A-Za-z0-9][A-Za-z0-9:._/@-]{0,99}$",
+                description="Only keys that start with this, e.g. alert:",
+            ),
+        ] = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    ) -> NotificationList:
+        """What send_alert has sent, newest first: key, kind, severity, title, who and when.
+
+        The monitoring agent's memory of what it already told Christopher (item 12b).
+        """
+        return await service.notifications(
+            since_hours=since_hours, kind=kind, key_prefix=key_prefix, limit=limit
+        )
+
+    @server.tool(
+        title="Security alerts",
+        annotations=ToolAnnotations(title="Security alerts", **_READ_ONLY),
+    )
+    async def get_security_alerts(
+        since_minutes: Annotated[int, Field(ge=5, le=1440)] = 60,
+    ) -> SecurityAlertList:
+        """Bursts of refused calls or rejected keys that any server's audit log recorded.
+
+        A server writes one security_alert line when 5 or more refusals (or
+        rejected keys) by one identity happen within 5 minutes (item 4).
+        """
+        return await service.security_alerts(since_minutes=since_minutes)
+
+    @server.tool(
         title="Send a notification",
         annotations=ToolAnnotations(title="Send a notification", **_write(True)),
     )
@@ -410,9 +454,10 @@ def build_server(
         key: Annotated[
             str | None,
             Field(
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9:._/@-]{0,159}$",
-                description="De-dupe key: sent at most once per key per hour, e.g. "
-                "firing:<fingerprint> (default: from the kind, severity and title)",
+                pattern=r"^[A-Za-z0-9][A-Za-z0-9:._/@-]{0,199}$",
+                description="De-dupe key: sent at most once per key per window, e.g. "
+                "alert:StagingBackendDown@1766379754 (default: from the kind, severity "
+                "and title)",
             ),
         ] = None,
         incident: Annotated[
@@ -431,12 +476,21 @@ def build_server(
                 "on GitHub, or Grafana or Prometheus on the laptop",
             ),
         ] = None,
+        dedupe_minutes: Annotated[
+            int | None,
+            Field(
+                ge=1,
+                le=10080,
+                description="How long this key isn't sent again (default 60 minutes; "
+                "up to 7 days, e.g. once per alert activation)",
+            ),
+        ] = None,
     ) -> NotificationResult:
         """Push a notification to Christopher's phone through ntfy.
 
         The server writes the title's prefix and the priority from the severity
         and kind, removes secrets and links to other places, and sends a key at
-        most once per de-dupe window (60 minutes by default).
+        most once per de-dupe window (60 minutes unless dedupe_minutes says).
         """
         return await service.send_alert(
             severity=severity,
@@ -448,6 +502,7 @@ def build_server(
             link=link,
             actor=actor(),
             cid=errors.correlation_id.get(),
+            dedupe_minutes=dedupe_minutes,
         )
 
     @server.tool(

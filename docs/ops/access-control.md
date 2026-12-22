@@ -34,7 +34,7 @@ flowchart LR
 | `event-poller` | poller | no | no | no | no | none (it reads `list_workflow_runs` only, item 7) | no |
 | `metrics-exporter` | exporter | no | no | no | no | none (it reads `get_ci_metrics` only, item 11b) | no |
 
-The read tools `assess_change_risk` and `check_approval` (item 8) go to the deployer by name and to the monitor and the operator through `@read`. So does `get_ci_metrics` (item 11b, [`pipeline-metrics.md`](pipeline-metrics.md)) to the monitor and the operator; the metrics exporter gets it by name.
+The read tools `assess_change_risk` and `check_approval` (item 8) go to the deployer by name and to the monitor and the operator through `@read`; `list_approvals` (item 12b) goes to the monitor and the operator through `@read` only. So does `get_ci_metrics` (item 11b, [`pipeline-metrics.md`](pipeline-metrics.md)) to the monitor and the operator; the metrics exporter gets it by name.
 
 On `git` (item 6): `pr-review-agent` gets the five read tools plus `post_review_comment` and `flag_pr`; the monitor, the incident agent and the operator get the read tools (`@read`); the deployer gets nothing yet. Details in [`pr-review.md`](pr-review.md). `event-poller` gets `list_pull_requests` only (item 7, [`events.md`](events.md)).
 
@@ -52,7 +52,7 @@ The deployer's `deploy_application` grant is plain: the server decides per commi
 
 On `monitoring` (item 12a, [`monitoring-server.md`](monitoring-server.md)):
 
-| Identity | `check_alert_status`, `query_pipeline_metrics`, `get_delivery_metrics`, `get_incidents` | `send_alert` | `create_incident` | `update_incident` | `resolve_incident` |
+| Identity | `check_alert_status`, `query_pipeline_metrics`, `get_delivery_metrics`, `get_incidents`, `get_notifications`, `get_security_alerts` (item 12b) | `send_alert` | `create_incident` | `update_incident` | `resolve_incident` |
 |---|---|---|---|---|---|
 | `operator-console` | yes | no | no | no | no |
 | `monitoring-agent-staging` | yes | yes | yes; the server opens one only for alerts Prometheus reports firing, critical or high | yes | no |
@@ -143,10 +143,10 @@ Then watch a policy change apply without a restart. In `ops/policy.yaml`, change
 | Performance of logging | Synchronous on purpose at this volume (see above) |
 | Retention and archival | Daily gzip archives, 90-day retention |
 | Privacy and sensitive data | Masking by parameter name, redaction by content |
-| Real-time monitoring | Refusal and rejected-key bursts become `security_alert` lines |
+| Real-time monitoring | Refusal and rejected-key bursts become `security_alert` lines, which the monitoring agent pushes to Christopher's phone (item 12b) |
 
 ## Limits
 
 - Only `cicd` exists so far; each new server uses the same `ops/common` access and audit code.
-- Audit logs are local files. Forwarding them to a central system (the lesson's SIEM) is out of scope; the monitoring agent (item 12b) reads the alerts and notifies.
+- Audit logs are local files. Forwarding them to a central system (the lesson's SIEM) is out of scope; the monitoring agent reads their security alerts and notifies (item 12b, [`monitoring-agent.md`](monitoring-agent.md)).
 - Redaction can miss a secret in a format it doesn't know.

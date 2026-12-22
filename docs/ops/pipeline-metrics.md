@@ -190,4 +190,4 @@ The alert rules can't be shown firing without breaking master. Their unit tests 
 - **Queue and job times** use the latest attempt of the week's newest 100 runs.
 - **Lead time** covers deploys of master commits from the last 30 days of CI history; a deploy of a branch commit (an approved test) has none.
 - **Time to restore** covers reverted deploys only. Outages of staging itself get one when incidents arrive (item 13).
-- **Notifications:** the monitoring server sends them (item 12a, [`monitoring-server.md`](monitoring-server.md)); the monitoring agent does so on its own from item 12b.
+- **Notifications:** the monitoring server sends them (item 12a, [`monitoring-server.md`](monitoring-server.md)), when the monitoring agent decides (item 12b, [`monitoring-agent.md`](monitoring-agent.md)): master red, failed deploys and rollbacks as pushes, the medium ones in the daily digest.

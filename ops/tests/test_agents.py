@@ -94,6 +94,40 @@ class SettingsTests(unittest.TestCase):
             "LM_OPS_DEPLOY_WAIT_S must be a whole number from 30", str(caught.exception)
         )
 
+    def test_the_monitoring_agents_settings(self) -> None:
+        settings = load_agent_settings(self.env, home=self.tmp)
+        self.assertEqual(settings.monitoring_url, "http://127.0.0.1:18103/mcp")
+        self.assertEqual((settings.digest_hour, settings.remind_after_h), (8, 4))
+        tuned = load_agent_settings(
+            {
+                **self.env,
+                "LM_OPS_MONITOR_DIGEST_HOUR": "0",
+                "LM_OPS_MONITOR_REMIND_AFTER_H": "2",
+                "LM_OPS_MONITORING_TIMEOUT_S": "30",
+            },
+            home=self.tmp,
+        )
+        self.assertEqual(
+            (tuned.digest_hour, tuned.remind_after_h, tuned.monitoring_timeout_s),
+            (0, 2, 30),
+        )
+        env = {
+            **self.env,
+            "LM_OPS_MONITORING_URL": "http://monitor.example.com/mcp",
+            "LM_OPS_MONITOR_DIGEST_HOUR": "24",
+            "LM_OPS_MONITOR_REMIND_AFTER_H": "0",
+        }
+        with self.assertRaises(ConfigError) as caught:
+            load_agent_settings(env, home=self.tmp)
+        message = str(caught.exception)
+        self.assertIn("LM_OPS_MONITORING_URL may use http only", message)
+        self.assertIn(
+            "LM_OPS_MONITOR_DIGEST_HOUR must be a whole number from 0", message
+        )
+        self.assertIn(
+            "LM_OPS_MONITOR_REMIND_AFTER_H must be a whole number from 1", message
+        )
+
     def test_unknown_model_works_with_explicit_prices(self) -> None:
         env = {
             **self.env,

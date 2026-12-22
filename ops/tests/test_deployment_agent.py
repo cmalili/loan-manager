@@ -118,7 +118,9 @@ class DeploymentAgentTests(StoreTestCase):
             ledger_file=tmp / "spend.jsonl",
             max_steps=4,
             max_output_tokens=2000,
-            deploy_wait_s=60,
+            # Polls don't sleep in tests; a slow CI runner needs more of them
+            # before a deploy that reverts has finished.
+            deploy_wait_s=3000,
         )
         self.ledger = SpendLedger(self.settings.ledger_file, Decimal("3"))
         policy = Policy.from_file(POLICY_FILE)

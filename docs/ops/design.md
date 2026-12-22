@@ -103,6 +103,8 @@ The course names four agent roles: monitoring, deployment and incident response 
 
 Christopher is not an agent. He is the only approver (in GitHub) and the only one who changes governance settings.
 
+As built so far: the monitoring agent (item 12b, [`monitoring-agent.md`](monitoring-agent.md)) runs every 5 minutes on the dispatcher's timer. It pushes new critical and high alerts (critical ones with an incident), resolved notices, approvals waiting for Christopher with one reminder after 4 hours, and security alerts from the audit logs, and sends a daily digest; the dispatcher reports each run to an external heartbeat (D61 to D65). Its drift and repository-health checks come with the items that build them.
+
 Collaboration patterns:
 
 - **AI-first with human oversight:** the deployment and incident agents handle routine work; risky actions wait for Christopher.
@@ -203,7 +205,9 @@ Wraps Prometheus (and links to Grafana); incidents go to the private repo `loan-
 | `query_pipeline_metrics` | PromQL over pipeline, delivery and staging metrics, with bounded range, step, series and points (D59) | Read |
 | `get_delivery_metrics` | Deployment frequency, lead time, change failure rate, time to restore (reverted deploys and incidents) | Read |
 | `get_incidents` | Open or recent incidents, or one with its timeline | Read |
-| `send_alert` | Notification by severity and kind through ntfy, written and checked by the server, at most once per key per hour (D58) | Write |
+| `get_notifications` | What was sent, newest first: key, kind, severity, title, sender, time; the monitoring agent's memory (D62) | Read |
+| `get_security_alerts` | Bursts of refused calls or rejected keys recorded in any server's audit log | Read |
+| `send_alert` | Notification by severity and kind through ntfy, written and checked by the server, at most once per key per de-dupe window: an hour, or up to a week when the caller asks (D58) | Write |
 | `create_incident` | Opens an incident, only for alerts Prometheus reports as firing at critical or high; related alerts join an open incident (D57) | Write |
 | `update_incident` | Adds a timeline entry, signed with the caller's identity | Write |
 | `resolve_incident` | Closes an incident with a summary, once Prometheus reports none of its alerts active | Write |
@@ -230,7 +234,9 @@ As built so far: item 11a set up what this server will wrap. Prometheus, a black
 
 Item 11b added the pipeline and delivery metrics. The `cicd` server computes the CI numbers from GitHub's run history (`get_ci_metrics`, D52), and a metrics exporter with its own read-only identity writes them, with delivery metrics from the deploy history (D55), to files that node_exporter serves to Prometheus (D53). Rules: master red over an hour (high), under 95% of master's attempts passing in 7 days (medium), the 95th percentile run time 50% above the week before (low), jobs waiting over 5 minutes for a runner at the 95th percentile (low), the metrics going stale (medium), a deploy reverted or failed and a rollback (high). Grafana shows them on Pipeline and Delivery dashboards. Severity labels follow the four levels in the table above (D56). How to run it: [`pipeline-metrics.md`](pipeline-metrics.md).
 
-Item 12a built this server ([`monitoring-server.md`](monitoring-server.md)). An incident is an issue that the server's own App opened in the private repository, with a marker naming its alerts; nothing else counts, so an incident can't exist without a real alert (D57). The server reads Prometheus itself before opening one, and before resolving one. Notifications go through ntfy at a priority set by severity; the server writes the title's prefix, removes secrets and unknown links, and sends each key once per hour, recorded in the ops store (D58). Opening an incident queues `incident_opened` for the incident agent (item 13). The monitoring agent that calls these tools every few minutes arrives in item 12b; until then they're called by hand. In item 13 the `containers` server checks an open incident with GitHub itself before an incident-only action, as it checks approvals (D29).
+Item 12a built this server ([`monitoring-server.md`](monitoring-server.md)). An incident is an issue that the server's own App opened in the private repository, with a marker naming its alerts; nothing else counts, so an incident can't exist without a real alert (D57). The server reads Prometheus itself before opening one, and before resolving one. Notifications go through ntfy at a priority set by severity; the server writes the title's prefix, removes secrets and unknown links, and sends each key once per hour, recorded in the ops store (D58). Opening an incident queues `incident_opened` for the incident agent (item 13).
+
+Item 12b added the monitoring agent ([`monitoring-agent.md`](monitoring-agent.md)) and the two reads it needs: the record of notifications, which is its only memory (D62), and the security alerts in the audit logs. The `cicd` server gained `list_approvals` for the approval pushes. In item 13 the `containers` server checks an open incident with GitHub itself before an incident-only action, as it checks approvals (D29).
 
 ### 4.5 `containers` (container orchestration)
 
@@ -358,7 +364,7 @@ Levels: low 0 to 2, medium 3 to 5, high 6 or more.
 
 CI not green, or an open incident, blocks a deploy whatever the score. The target is a handful of approvals a week, so each one gets read.
 
-Escalation, adapted to one approver: re-notify after 4 hours (item 12b); expire after 24 hours (fail closed). There's no emergency bypass for staging: Christopher acts by hand and logs it with `log_audit_event`.
+Escalation, adapted to one approver: a push when an agent's request appears and one reminder after 4 hours (item 12b, from `list_approvals`; his own console's requests get none); expire after 24 hours (fail closed). There's no emergency bypass for staging: Christopher acts by hand and logs it with `log_audit_event`.
 
 The console's writes always need an approval for their exact target; agents' routine writes (reruns within budget, starting CI) don't (D33).
 
@@ -376,7 +382,8 @@ Every server writes one JSON line per call: time, correlation ID, identity, role
 | GitHub App `lm-ops-reader` | `containers`, `iac` | Actions, contents and metadata read: CI results and approval checks (item 10a) | Same |
 | Agent keys (5) | Each agent; the Claude app | Its own role | Rotated quarterly, or at once if exposed |
 | Model API key | Agent runtime (`~lmops/.config/lm-ops/openai.key`) | Model calls, within the weekly cap | A separate OpenAI project for lm-ops; rotated if exposed |
-| ntfy topic (`~lmops/.config/lm-ops/ntfy.topic`, item 12a), Healthchecks ping URL (item 12b) | `monitoring` | Posting (and reading) notifications on that topic; the heartbeat | The topic is a password: 20 or more random characters, sent only in request bodies; rotated if exposed |
+| ntfy topic (`~lmops/.config/lm-ops/ntfy.topic`, item 12a) | `monitoring` | Posting (and reading) notifications on that topic | The topic is a password: 20 or more random characters, sent only in request bodies; rotated if exposed |
+| Healthchecks ping URL (`~lmops/.config/lm-ops/healthchecks.url`, item 12b) | Event dispatcher | Reporting each monitoring run's exit status (the heartbeat, D64) | Anyone with it could fake pings: owner-only file, never logged, never given to the agent; replaced (a new check) if exposed |
 | Staging database password | A file under `lmops` (`~/.config/lm-ops/staging-db.password`), mounted read-only into the database container (item 9); the `containers` server passes it to the backend (item 10). Never in Terraform's state (D34) | The staging database only | Generated |
 | Staging signing key and smoke-test password | Files under `lmops` (`~/.config/lm-ops/staging-auth.secret`, `staging-smoke.password`); the `containers` server passes them to the backend containers it starts (item 10a) | Staging's login tokens; the smoke-test user, which sees fake data only | Generated |
 | Rootless Docker socket | `containers`, `iac` (as `lmops`) | `lmops`'s own daemon, not root | Not applicable |
@@ -399,12 +406,12 @@ The permissions listed are planned minimums. Exact permission names are confirme
 | `pr_opened`, `pr_updated` | GitHub webhook (`pull_request`) | PR review agent |
 | `run_failed` | GitHub webhook (`workflow_run`, failed) | Incident agent |
 | `master_green` | GitHub webhook (`workflow_run`, succeeded on `master`) | Deployment agent (item 10b) |
-| `alert_changed` | Prometheus, polled by the event pollers | Monitoring agent (and the incident agent while an incident is open) |
+| `monitor_staging` | The dispatcher's timer, every 5 minutes (item 12b); none while frozen (D65) | Monitoring agent, which works out what changed itself (D61); the dispatcher reports each run to Healthchecks.io (D64) |
 | `incident_opened` | `monitoring` server, after it opened an incident (item 12a); no one else may publish it | Incident agent (item 13; skipped until then) |
 | `incident_updated` | `monitoring` server (item 13) | Incident agent |
 | `rollback_requested` | Incident agent | Deployment agent |
 | `approval_decided` | GitHub (an approval run finished: approved or rejected), webhook or poller | The deployment agent, for deploy approvals it asked for (item 10b); later the agents that ask for merges and applies |
-| Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min; item 11b: `export_metrics` every 5 min); systemd timers from item 17 | The poller and the metrics exporter; later the monitoring and deployment agents |
+| Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min; item 11b: `export_metrics` every 5 min; item 12b: `monitor_staging` every 5 min); systemd timers from item 17 | The poller, the metrics exporter and the monitoring agent; later the deployment agent's maintenance |
 
 - **One queue.** Events go into one queue in the ops store, a small Postgres database.
 - **Webhooks:** they arrive through a relay (`gh webhook forward`, D25) and are verified by signature. Polling the GitHub API through the servers is the fallback channel when the relay is down. Only `ci.yml` runs and this repository's branches count; the review agent also takes forks' pull requests. Runs of `approval.yml` become `approval_decided`, never `run_failed`.
@@ -472,11 +479,13 @@ sequenceDiagram
     participant IA as incident-agent-staging
     participant CO as containers server
     participant DA as deployment-agent-staging
-    P-->>Q: StagingDown is firing (seen by the poller)
-    Q->>MA: alert_changed
+    Q->>MA: monitor_staging (the timer, every 5 minutes)
+    MA->>MO: check_alert_status, get_notifications
+    MO-->>MA: StagingDown firing, not notified yet
     MA->>MO: create_incident(StagingDown)
     MO->>P: confirm the alert is firing
     MO->>Q: incident_opened
+    MA->>MO: send_alert(critical, the incident linked)
     Q->>IA: incident_opened
     IA->>CO: restart_service(backend)
     CO->>MO: confirm an alert-opened incident is open
@@ -484,8 +493,10 @@ sequenceDiagram
     IA->>Q: rollback_requested
     Q->>DA: rollback_requested
     DA->>CO: rollback_application(previous commit), after approval
-    P-->>Q: StagingDown resolved (seen by the poller)
-    Q->>IA: alert_changed
+    Q->>MA: monitor_staging, after StagingDown clears
+    MA->>MO: update_incident(status: cleared), send_alert(resolved)
+    MO->>Q: incident_updated (item 13)
+    Q->>IA: incident_updated
     IA->>MO: resolve_incident with a summary
 ```
 
@@ -623,6 +634,11 @@ Item 19 adds a test for each mitigation that can be tested.
 | D58 | Notifications go through ntfy (ntfy.sh unless set otherwise) to a topic kept as a secret file and sent only in request bodies. The server sets the priority and the title's prefix from the severity and kind, redacts the text, keeps only links to the two repositories and the laptop's Grafana and Prometheus, and sends each key at most once per de-dupe window (60 minutes), recorded in the ops store | Pushes reach the phone with no account and no new integration; a confused or manipulated agent can't send a phishing link or a secret, or repeat itself; the record is shared by server copies and survives restarts | Email (slow, no priorities); Slack (another workspace and credential); a self-hosted ntfy (the phone can't reach the laptop); Alertmanager (D11); free text and links from the agent |
 | D59 | `query_pipeline_metrics` takes PromQL with bounds: up to 30 days, 500 points per series (the step grows to fit), 30 series, 10 seconds of Prometheus's time | PromQL can't change anything and the metrics hold nothing secret (D49), so the risk is cost, which the bounds cap; agents and the console can ask whatever the dashboards answer | Named queries only (every new question needs a code change); unbounded queries (one careless range can stall Prometheus) |
 | D60 | An `observer` role (every read-only tool, doc and rule) is the building block of both the monitor and the operator; the operator no longer inherits the monitor | Inheritance passes on write grants too, and a plain grant wins over `approval: required` (item 8), so inheriting the monitor would let the console notify and open incidents without an approval | The monitoring writes on the operator with `approval: required` (the inherited plain grant would win); every read tool listed per role (each new read tool a policy change) |
+| D61 | The monitoring agent runs on the dispatcher's timer every 5 minutes (`monitor_staging`) and works out what changed itself; there's no `alert_changed` event | It must read the alerts anyway, so one place decides what's new; a 5-minute step is fine for one operator (the rules' `for` already waits 2 minutes); item 13's incident agent hears of cleared alerts through the incident (`incident_updated`) | A poller publishing `alert_changed` (planned here first: two places tracking alert state); Alertmanager webhooks (another component and receiver) |
+| D62 | The agent keeps no state: the monitoring server's record of notifications is its memory, and each push's key names what it covers (alerts by name and start time, approvals by request ID, security alerts by audit line, the digest by day) | Nothing to get out of step; restarts and two copies behave alike; the server de-dupes on the same keys, so a misjudged run can't repeat a push | A state file per agent; a table of alert episodes |
+| D63 | The model only groups new critical and high alerts and words their pushes; rules decide the rest: a critical group always opens an incident, a high group only when the model asks, and the rules group by rule group when there's no answer | Grouping and wording is where judgment helps (one push per cause); what matters stays a rule; quiet runs make no model call | The model choosing severity or routing (it could hide a critical alert); no model (pushes worded from rule annotations only) |
+| D64 | The heartbeat comes from the dispatcher: after each monitoring run it posts the run's exit status and summary to a Healthchecks.io check whose ping URL only the dispatcher holds | A monitor can't vouch for itself; the dispatcher reports what the run did, and silence (the laptop asleep, the dispatcher stopped) fails the check from outside | The agent pinging (it could report success while broken, and would hold another secret); a Prometheus watchdog alert (it stops with the laptop) |
+| D65 | While frozen, the dispatcher queues no writing timer events, and it pings Healthchecks with a failure saying monitoring is paused | Pushes are writes and would be refused; queued runs would pile up one per slot and all run afterwards; the check going down tells Christopher monitoring is off | Running frozen (every push refused: the same signal, without the reason); exempting notifications from the freeze (a runaway agent could go on notifying) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -639,7 +655,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 9. Staging platform as code
 10. `containers` server and deployment agent (reported as 10a, the server and deploys, and 10b, the agent)
 11. Observability stack (reported as 11a, Prometheus, Grafana and staging alerts, and 11b, CI and delivery metrics)
-12. `monitoring` server and monitoring agent
+12. `monitoring` server and monitoring agent (reported as 12a, the server, and 12b, the agent)
 13. Incident agent for staging incidents
 14. Git operations
 15. `iac` server: plan, apply, drift

@@ -81,6 +81,7 @@ Low is 0 to 2, medium 3 to 5, high 6 or more. Merges and deploys scoring `approv
 | `assess_change_risk` | Score and reasons for a pull request (`pr`) or a commit (`commit`), with its CI result | Read |
 | `request_approval` | Asks for one action on one target; returns the request ID and the link | Write |
 | `check_approval` | `pending`, `approved`, `used`, `rejected`, `expired` or `invalid`, checked with GitHub now | Read |
+| `list_approvals` | The requests of the last 1 to 72 hours (24 by default, at most 20), newest first, each checked with GitHub now, with counts and who is waiting for Christopher (item 12b) | Read |
 | `log_audit_event` | Records a decision (`decision`, `handoff`, `approval`, `note`) in the audit log with the call's correlation ID | Write (audit only) |
 
 A call that needs an approval and has none is refused with `APPROVAL_REQUIRED`; the error names the target and fingerprint, and the request and its link when there is one. The audit line says `"outcome":"refused"`.
@@ -170,13 +171,13 @@ The same works from the desktop app: "Using lm-ops-cicd, assess the risk of PR 1
 | Human-first with AI assistance | The console investigates and asks; its writes run only with an approval |
 | AI-first with human oversight | Agents' routine writes run on their own; risky ones wait (deploys and merges, items 10 and 14) |
 | Approving the exact change | Fingerprints worked out by the server, checked again at the moment of acting |
-| Escalation and timeouts | Expiry after 24 hours (fail closed); re-notification after 4 hours with the push alerts of item 12b |
+| Escalation and timeouts | Expiry after 24 hours (fail closed); a push when an agent asks, and one reminder after 4 hours (item 12b) |
 | Audit trail | A line for every request, use and refusal, with correlation IDs; `log_audit_event` for decisions |
 | Separation of duties | Agents ask; only Christopher's review in GitHub approves; the environment is set by hand |
 
 ## Limits
 
-- No push notification yet: the monitoring server can send one (item 12a, [`monitoring-server.md`](monitoring-server.md)), and the monitoring agent sends the ntfy alert and the 4-hour reminder on its own from item 12b. Until then, `check_approval` and the Actions tab show what's waiting.
+- Pushes come from the monitoring agent (item 12b, [`monitoring-agent.md`](monitoring-agent.md)): one when an agent's request appears, one reminder after 4 hours, none for requests from your own console. With the agent off, `list_approvals` and the Actions tab show what's waiting.
 - `trigger_pipeline` takes a branch, not a commit (GitHub's `workflow_dispatch`), so a push in the instant between the check and the dispatch would run CI on the newer commit. Merges (item 14) pass the approved SHA to GitHub, which refuses if the head moved.
 - A request that expires keeps waiting in GitHub until you reject it, a newer request for the same target replaces it, or GitHub's 30-day limit. It can never be used.
 - One approver. When Christopher is away, nothing that needs an approval happens.
