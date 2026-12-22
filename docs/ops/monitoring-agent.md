@@ -163,10 +163,11 @@ As `lmops`, with the servers, the dispatcher and the agent running (steps 1 to 7
    $PY -m ops.console.call --url http://127.0.0.1:18101/mcp --key-file ~/.config/lm-ops/keys/deployment-agent-staging.key call request_approval "{\"action\": \"deploy\", \"target\": \"commit:$SHA\", \"reason\": \"item 12b demo: an approval push\"}"
    ```
    The next run sends `Approval needed: Deploy of commit ... waits for you`; tapping it opens the approval run. Then **reject** it in GitHub: the deployment agent sees the rejection and deploys nothing.
-5. **A security alert:** six calls with a wrong key:
+5. **A security alert:** six calls with a random key the server doesn't know:
    ```bash
+   WRONG="lmops_$(python3 -c 'import secrets; print(secrets.token_hex(20))')"
    for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w "%{http_code} " -X POST http://127.0.0.1:18103/mcp \
-     -H "Authorization: Bearer lmops_wrongkeywrongkeywrongkeywrongkeywrongkey" \
+     -H "Authorization: Bearer $WRONG" \
      -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
      -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}'; done; echo
    ```

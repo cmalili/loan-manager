@@ -4,3 +4,8 @@
 # Item 11a: a made-up wrong password in the platform rehearsal's Grafana
 # login check (rehearse.sh), replaced by a random one in the next commit.
 e047a158637070028eefeb6ea4194f647cf591a4:infra/terraform/platform/tests/rehearse.sh:curl-auth-user:210
+
+# Item 12b: a made-up wrong key in the monitoring agent guide's demo
+# (docs/ops/monitoring-agent.md, step 5), replaced by a random one in the
+# next commit.
+fabe27e2ebdf293c802438e78a1f18f5eef9605d:docs/ops/monitoring-agent.md:curl-auth-header:169
