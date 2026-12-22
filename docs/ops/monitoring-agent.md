@@ -141,28 +141,36 @@ $M --json        # the report as JSON (the dispatcher reads its summary)
 
 Exit codes: 0 the run did its job; 1 something failed (Prometheus or a server unreachable, a push or an incident refused); 2 the settings, or the monitoring server unreachable. A run by hand doesn't ping Healthchecks.
 
-## Demo (screenshots for item 12b)
+## Demo (screenshot 2 for item 12b)
 
-As `lmops`, with the servers, the dispatcher and the agent running (steps 1 to 7). Each step waits for the next run, up to 5 minutes; `$M` (above) runs one at once.
+As `lmops`, with the servers, the dispatcher and the agent running (steps 1 to 7), and the dispatcher's terminal in view: each run prints one line there. A step waits for the next run, at the next 5-minute mark (:00, :05, :10, ...). Set these once:
+
+```bash
+PY=~/.local/share/lm-ops/venv/bin/python
+INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incident-agent-staging.key"
+```
 
 1. **An outage:** take staging's backend down:
    ```bash
    docker stop lmops-staging-backend
    ```
-   About 2 minutes later `StagingBackendDown` and `StagingNotReady` fire, and the next run sends one urgent push for both, `Critical: Staging's backend is down` or similar (the model's wording), and opens the incident. The dispatcher's line: `-> monitoring-agent: done (opened incident #2; 1 alert push(es) (2 firing; 1 sent))`.
-2. **No repeats:** the runs after it say `nothing new (2 firing)`. The event log hides them (`python -m ops.events log`; add `--all` to see them).
+   About 2 minutes later `StagingBackendDown` and `StagingNotReady` fire. Nothing to type: the next run sends one urgent push for both (`Critical: ...`, worded by the model) and opens incident #2; tapping the push opens it. The dispatcher's line ends like `-> monitoring-agent: done (opened incident #2; 1 alert push(es) (2 firing; 1 sent))`.
+2. **No repeats:** the runs after it print `nothing new (2 firing)`, and nothing reaches the phone. After 5 minutes the medium `MonitoringTargetDown` (the backend's scrape target) joins: `nothing new (3 firing)`, still no push; it waits for the digest. `$PY -m ops.events log` hides these quiet runs (`--all` shows them).
 3. **Recovery:**
    ```bash
    docker start lmops-staging-backend
    ```
-   The next run after the alerts clear sends `Resolved: ...`, and the incident's timeline gets "Cleared by ...". Resolve it with the incident agent's key, as in item 12a's demo (step 7), or close the issue in GitHub.
-4. **An approval waiting** (as the deployment agent, which asks for deploy approvals): ask for one by hand for `master`'s commit:
+   The next run after the alerts clear sends `Resolved: ...`, and the incident's timeline gets "Cleared by ...". Then resolve the incident, as the incident agent will from item 13 (`get_delivery_metrics` then counts its time to restore):
    ```bash
-   PY=~/.local/share/lm-ops/venv/bin/python
+   $PY -m ops.console.call $INC call resolve_incident '{"number": 2, "summary": "The backend container was stopped for the item 12b demo and started again; /ready passes.", "reason": "alerts cleared"}'
+   ```
+   `"state": "resolved"`. If it says `CONFLICT` (`active`), an alert hasn't cleared yet: wait a minute and run it again.
+4. **An approval waiting:** ask for one by hand as the deployment agent (the agent that asks for deploy approvals), for `master`'s commit:
+   ```bash
    SHA=$(git -C ~/loan-manager rev-parse origin/master)
    $PY -m ops.console.call --url http://127.0.0.1:18101/mcp --key-file ~/.config/lm-ops/keys/deployment-agent-staging.key call request_approval "{\"action\": \"deploy\", \"target\": \"commit:$SHA\", \"reason\": \"item 12b demo: an approval push\"}"
    ```
-   The next run sends `Approval needed: Deploy of commit ... waits for you`; tapping it opens the approval run. Then **reject** it in GitHub: the deployment agent sees the rejection and deploys nothing.
+   The next run sends `Approval needed: Deploy of commit ... waits for you`; tapping it opens the approval run. Then **reject** it there (**Review deployments** > Reject): the deployment agent sees the rejection and deploys nothing.
 5. **A security alert:** six calls with a random key the server doesn't know:
    ```bash
    WRONG="lmops_$(python3 -c 'import secrets; print(secrets.token_hex(20))')"
@@ -172,12 +180,16 @@ As `lmops`, with the servers, the dispatcher and the agent running (steps 1 to 7
      -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}'; done; echo
    ```
    `401` six times; the next run sends `Security: Rejected keys: unknown on monitoring`.
-6. **The heartbeat:** freeze, wait for the next 5-minute slot, unfreeze:
+6. **The heartbeat:** turn the freeze on, wait past the next 5-minute mark, then turn it off:
    ```bash
    $PY -m ops.events --env-file ~/.config/lm-ops/events.env freeze on --reason "item 12b demo: heartbeat"
    ```
-   The check goes down with `paused: the freeze switch is on, so nothing is sent`, and you get Healthchecks' email. Then `freeze off` (same command); the next run brings it back up.
-7. **Screenshots:** (1) your phone's notifications from steps 1 to 5 beside the dispatcher's terminal lines for them; (2) the check's page on healthchecks.io, with the pings and their bodies, the paused one included.
+   At the mark the dispatcher queues no run and pings Healthchecks with a failure: the check turns red with `paused: the freeze switch is on, so nothing is sent`, and Healthchecks emails you. Then:
+   ```bash
+   $PY -m ops.events --env-file ~/.config/lm-ops/events.env freeze off
+   ```
+   The next run turns the check green again (and Healthchecks emails that it's back).
+7. **Screenshot 2, one image:** your phone's notification list (the pushes from steps 1, 3, 4 and 5) beside the check's page on healthchecks.io, whose event log shows each run, the paused failure included (click an event to see the run's summary).
 
 ## Day to day
 
