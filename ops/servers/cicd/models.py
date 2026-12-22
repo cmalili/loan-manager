@@ -295,6 +295,12 @@ class ApprovalStatus(BaseModel):
     expires_at: str | None
 
 
+class ApprovalList(BaseModel):
+    requests: list[ApprovalStatus] = Field(description="Newest first")
+    counts: dict[str, int] = Field(description="Requests by status")
+    summary: str
+
+
 class AuditNote(BaseModel):
     recorded: bool
     correlation_id: str | None

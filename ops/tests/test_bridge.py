@@ -56,6 +56,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 "get_ci_metrics",
                 "get_pipeline_status",
                 "get_run_logs",
+                "list_approvals",
                 "list_artifacts",
                 "list_workflow_runs",
                 "log_audit_event",
@@ -85,7 +86,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         ) as client:
             tools = (await client.list_tools()).tools
             result = await client.call_tool("get_pipeline_status", {})
-        self.assertEqual(len(tools), 14)
+        self.assertEqual(len(tools), 15)
         error = json.loads(result.content[0].text)["error"]
         self.assertTrue(result.is_error)
         self.assertEqual(error["code"], "CONSOLE_SERVER_DOWN")

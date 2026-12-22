@@ -51,6 +51,7 @@ from ops.common.server import OpsMCPServer, resource_errors
 from ops.servers.cicd.approvals import ApprovalService
 from ops.servers.cicd.models import (
     ActionResult,
+    ApprovalList,
     ApprovalRequestResult,
     ApprovalStatus,
     Artifacts,
@@ -419,6 +420,24 @@ def build_server(
         invalid (not a genuine approval run, or it ended without one), or used.
         """
         return await approval_service().check(request_id=request_id)
+
+    @server.tool(
+        title="List approval requests",
+        annotations=ToolAnnotations(title="List approval requests", **_READ_ONLY),
+    )
+    async def list_approvals(
+        hours: Annotated[
+            int,
+            Field(ge=1, le=72, description="Requests made in the last N hours"),
+        ] = 24,
+    ) -> ApprovalList:
+        """Recent approval requests, newest first, each checked with GitHub now.
+
+        Shows what waits for Christopher (pending), and what was approved,
+        used, rejected or expired. The monitoring agent pushes pending ones to
+        his phone and reminds him after 4 hours (item 12b).
+        """
+        return await approval_service().recent(hours=hours)
 
     @server.tool(
         title="Record a decision",

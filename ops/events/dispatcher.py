@@ -18,9 +18,15 @@ dispatcher only knows which configuration to start each agent with:
   writes anyway. A handler that fails because of a freeze is put back without
   counting the attempt.
 - Timers: it queues a `poll_github` event every LM_OPS_EVENTS_POLL_EVERY_S
-  seconds and an `export_metrics` event every LM_OPS_EVENTS_EXPORT_EVERY_S
-  (one per time slot, so two dispatchers don't double them), and tidies the
-  store once an hour. systemd timers take this over in item 17.
+  seconds, an `export_metrics` event every LM_OPS_EVENTS_EXPORT_EVERY_S and a
+  `monitor_staging` event every LM_OPS_EVENTS_MONITOR_EVERY_S (one per time
+  slot, so two dispatchers don't double them), and tidies the store once an
+  hour. systemd timers take this over in item 17. A writing timer queues
+  nothing while frozen, so refused runs don't pile up.
+- Heartbeat (item 12b): each monitoring run's exit status goes to the
+  Healthchecks.io check in LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE, and so does a
+  failure while frozen: Healthchecks tells Christopher when monitoring fails,
+  pauses or stops (missing pings, as when the laptop sleeps).
 """
 
 from __future__ import annotations
@@ -38,10 +44,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx2
+
 import ops
 from ops.common.audit import AuditLog
 from ops.common.store import Store, StoreError
-from ops.events.config import HANDLER_SETTINGS, EventsSettings
+from ops.events.config import HANDLER_SETTINGS, EventsSettings, read_ping_url
 from ops.events.model import TIMER, TYPES, NewEvent
 from ops.events.queue import Event, claim, enqueue, fail, finish, recover, release
 
@@ -103,6 +111,11 @@ HANDLERS: dict[str, Handler] = {
     "metrics-exporter": Handler(
         "ops.metrics.exporter", lambda p: [], writes=False, retry=False
     ),
+    # Sends notifications, so it stops with the freeze; no retry: the next
+    # run, 5 minutes later, covers what this one missed (item 12b).
+    "monitoring-agent": Handler(
+        "ops.agents.monitoring", lambda p: [], writes=True, retry=False
+    ),
 }
 # Handlers that may run while the freeze switch is on.
 READ_ONLY_TYPES = sorted(
@@ -145,6 +158,7 @@ class Dispatcher:
         *,
         python: str = sys.executable,
         clock: Callable[[], float] = time.time,
+        heartbeat_transport: Any = None,
     ) -> None:
         self.settings = settings
         self.store = store
@@ -155,6 +169,7 @@ class Dispatcher:
         self._last_slots: dict[str, int] = {}
         self._last_housekeeping = 0.0
         self._current: asyncio.subprocess.Process | None = None
+        self._heartbeat_transport = heartbeat_transport
 
     # ---- timers --------------------------------------------------------------
 
@@ -164,16 +179,26 @@ class Dispatcher:
         for event_type, handler, every in (
             ("poll_github", "poller", self.settings.poll_every_s),
             ("export_metrics", "metrics-exporter", self.settings.export_every_s),
+            ("monitor_staging", "monitoring-agent", self.settings.monitor_every_s),
         ):
             if self.settings.handler_envs.get(handler) is None:
                 continue
             slot = int(self.clock() // every)
-            if slot != self._last_slots.get(event_type):
-                self._last_slots[event_type] = slot
-                await enqueue(
-                    self.store,
-                    NewEvent(event_type, f"timer:{event_type}:{slot}", TIMER),
-                )
+            if slot == self._last_slots.get(event_type):
+                continue
+            self._last_slots[event_type] = slot
+            if HANDLERS[handler].writes and await self._frozen():
+                # It would wait in the queue, one more each slot, and its
+                # writes would be refused: queue nothing, say why.
+                if event_type == "monitor_staging":
+                    await self.heartbeat(
+                        1, "paused: the freeze switch is on, so nothing is sent"
+                    )
+                continue
+            await enqueue(
+                self.store,
+                NewEvent(event_type, f"timer:{event_type}:{slot}", TIMER),
+            )
         if self.clock() - self._last_housekeeping >= HOUSEKEEPING_S:
             self._last_housekeeping = self.clock()
             removed = await self.store.housekeeping()
@@ -266,6 +291,8 @@ class Dispatcher:
         code, out, err = await self.run_handler(argv)
         outcome = summarize(out, err, code)
         took = round(time.monotonic() - started, 1)
+        if event.type == "monitor_staging":
+            await self.heartbeat(code, outcome)
         if code == 0:
             await finish(self.store, event.id, "done", outcome)
             status = "done"
@@ -308,6 +335,33 @@ class Dispatcher:
                 **extra,
             }
         )
+
+    async def heartbeat(self, code: int, outcome: str) -> None:
+        """Report a monitoring run to Healthchecks.io (threat T14, silent
+        failure): its exit status (0 is up, anything else fails the check at
+        once) and its summary, which Healthchecks keeps as the ping's body.
+        Missing runs, as when the laptop sleeps, fail the check after its
+        grace time. Never raises."""
+        url_file = self.settings.healthchecks_url_file
+        if url_file is None:
+            return
+        status = code if 0 <= code <= 255 else 1
+        ok = False
+        try:
+            url = read_ping_url(url_file)
+            async with httpx2.AsyncClient(
+                timeout=10, transport=self._heartbeat_transport
+            ) as http:
+                response = await http.post(
+                    f"{url}/{status}", content=outcome.encode("utf-8")[:10_000]
+                )
+            ok = response.status_code == 200
+            if not ok:
+                logger.warning("Healthchecks answered HTTP %s", response.status_code)
+        except (OSError, httpx2.HTTPError) as err:
+            # The URL is a secret: the error's type only.
+            logger.warning("Healthchecks ping failed (%s)", type(err).__name__)
+        self.audit.write({"event": "heartbeat", "exit_code": status, "ok": ok})
 
     async def _frozen(self) -> bool:
         try:

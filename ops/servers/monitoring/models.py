@@ -212,3 +212,37 @@ class NotificationResult(BaseModel):
         description="When this key was sent before, if held back"
     )
     message: str
+
+
+class NotificationRecord(BaseModel):
+    key: str
+    kind: str
+    severity: str
+    title: str
+    priority: int
+    sent_by: str
+    sent_at: str
+
+
+class NotificationList(BaseModel):
+    notifications: list[NotificationRecord] = Field(description="Newest first")
+    summary: str
+
+
+# ---- security alerts (the audit logs) ----------------------------------------------
+
+
+class SecurityAlert(BaseModel):
+    at: str
+    server: str = Field(description="The server whose audit log recorded it")
+    alert: str = Field(description="refused_burst or rejected_key_burst")
+    identity: str = Field(description="Who was refused, or unknown for a rejected key")
+    count: int
+    window_s: int
+    key: str = Field(description="Stable ID for this alert, e.g. for send_alert's key")
+
+
+class SecurityAlertList(BaseModel):
+    alerts: list[SecurityAlert] = Field(description="Newest first")
+    files_read: int
+    summary: str

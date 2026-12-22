@@ -171,6 +171,7 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
             "assess_change_risk",
             "check_approval",
             "get_ci_metrics",
+            "list_approvals",
         }
         writes = {
             "rerun_failed_jobs",
@@ -273,6 +274,8 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
             "query_pipeline_metrics",
             "get_delivery_metrics",
             "get_incidents",
+            "get_notifications",
+            "get_security_alerts",
         }
         writes = {
             "send_alert",

@@ -25,10 +25,12 @@ from ops.common.approvals import (
     WORKFLOW_FILE,
     ApprovalGate,
     ApprovalVerifier,
+    Request,
     Subject,
     get_request,
     latest_request,
     new_request_id,
+    recent_requests,
     save_request,
     superseded_requests,
     used,
@@ -41,6 +43,7 @@ from ops.common.policy import Policy
 from ops.common.risk import ChangedFile, assess
 from ops.common.store import Store, StoreError
 from ops.servers.cicd.models import (
+    ApprovalList,
     ApprovalRequestResult,
     ApprovalStatus,
     RiskAssessment,
@@ -500,36 +503,68 @@ class ApprovalService:
                 raise OpsError(
                     ErrorCode.NOT_FOUND, f"No approval request {request_id}."
                 )
-            if request.run_id is None:
-                status, detail, approver, url, requested, expires = (
-                    "invalid",
-                    "GitHub didn't return a run for this request.",
-                    None,
-                    request.url,
-                    None,
-                    None,
-                )
-            else:
-                verdict = await self.verifier().verify(request.run_id, request.subject)
-                status, detail, approver = (
-                    verdict.status,
-                    verdict.detail,
-                    verdict.approver,
-                )
-                url, requested, expires = (
-                    verdict.url,
-                    verdict.requested_at,
-                    verdict.expires_at,
-                )
-                if status == "approved":
-                    spent = await used(store, request.run_id)
-                    if spent:
-                        status = "used"
-                        detail = (
-                            f"{detail} Used by {spent['identity']} for {spent['tool']}."
-                        )
+            return await self._status(store, request)
         except StoreError as err:
             raise OpsError(ErrorCode.UPSTREAM_UNAVAILABLE, f"Ops store: {err}") from err
+
+    async def recent(self, *, hours: int) -> ApprovalList:
+        """Requests made in the last `hours`, each checked with GitHub now."""
+        store = self._need_store()
+        try:
+            await store.require_schema()
+            requests = await recent_requests(store, hours=hours)
+            statuses = [await self._status(store, request) for request in requests]
+        except StoreError as err:
+            raise OpsError(ErrorCode.UPSTREAM_UNAVAILABLE, f"Ops store: {err}") from err
+        counts: dict[str, int] = {}
+        for status in statuses:
+            counts[status.status] = counts.get(status.status, 0) + 1
+        pending = [s for s in statuses if s.status == "pending"]
+        summary = (
+            f"{len(statuses)} request(s) in the last {hours} h: "
+            + ", ".join(f"{n} {name}" for name, n in sorted(counts.items()))
+            + "."
+            if statuses
+            else f"No approval requests in the last {hours} h."
+        )
+        if pending:
+            summary += (
+                " Waiting for Christopher: "
+                + ", ".join(
+                    f"{s.request_id} ({s.action} {s.target}, asked by {s.requested_by})"
+                    for s in pending
+                )
+                + "."
+            )
+        return ApprovalList(requests=statuses, counts=counts, summary=summary)
+
+    async def _status(self, store: Store, request: Request) -> ApprovalStatus:
+        """Where one request stands, checked with GitHub now (never from a cache)."""
+        request_id = request.request_id
+        if request.run_id is None:
+            status, detail, approver, url, requested, expires = (
+                "invalid",
+                "GitHub didn't return a run for this request.",
+                None,
+                request.url,
+                None,
+                None,
+            )
+        else:
+            verdict = await self.verifier().verify(request.run_id, request.subject)
+            status, detail, approver = verdict.status, verdict.detail, verdict.approver
+            url, requested, expires = (
+                verdict.url,
+                verdict.requested_at,
+                verdict.expires_at,
+            )
+            if status == "approved":
+                spent = await used(store, request.run_id)
+                if spent:
+                    status = "used"
+                    detail = (
+                        f"{detail} Used by {spent['identity']} for {spent['tool']}."
+                    )
         return ApprovalStatus(
             request_id=request_id,
             status=status,

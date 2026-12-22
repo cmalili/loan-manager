@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import json
 import logging
@@ -54,8 +55,12 @@ from ops.servers.monitoring.models import (
     IncidentResult,
     LeadTime,
     MetricsResult,
+    NotificationList,
+    NotificationRecord,
     NotificationResult,
     RuleProblem,
+    SecurityAlert,
+    SecurityAlertList,
     Series,
 )
 
@@ -1126,6 +1131,7 @@ class MonitoringService:
         link: str | None,
         actor: str,
         cid: str | None,
+        dedupe_minutes: int | None = None,
     ) -> NotificationResult:
         if self.store is None:
             raise OpsError(
@@ -1153,7 +1159,7 @@ class MonitoringService:
         if kind == "resolved":
             priority = min(priority, 3)
         elif kind == "test":
-            priority = 2
+            priority = 3  # a setup test should be heard (priority 2 shows no pop-up)
         elif kind == "digest":
             priority = 3
         elif kind == "approval":
@@ -1163,7 +1169,7 @@ class MonitoringService:
             f"{kind}:{severity}:"
             + hashlib.sha256(full_title.lower().encode()).hexdigest()[:16]
         )
-        minutes = self.settings.dedupe_minutes
+        minutes = dedupe_minutes or self.settings.dedupe_minutes
         try:
             async with self.store.transaction() as cur:
                 await cur.execute(
@@ -1190,7 +1196,7 @@ class MonitoringService:
                         sent_at=None,
                         previous_at=_iso(previous.timestamp()),
                         message=f"Not sent: the same notification went out at "
-                        f"{previous:%H:%M} UTC (one per key every {minutes} min).",
+                        f"{previous:%Y-%m-%d %H:%M} UTC (one per key every {minutes} min).",
                     )
                 answer = await self.ntfy.publish(
                     title=full_title,
@@ -1236,3 +1242,132 @@ class MonitoringService:
             message=f"Sent to ntfy at priority {priority}"
             + (" with a link to the incident." if incident is not None else "."),
         )
+
+    async def notifications(
+        self,
+        *,
+        since_hours: int,
+        kind: str | None,
+        key_prefix: str | None,
+        limit: int,
+    ) -> NotificationList:
+        """What was sent (the ops store's record), newest first."""
+        if self.store is None:
+            raise OpsError(
+                ErrorCode.UPSTREAM_UNAVAILABLE,
+                "The record of notifications is in the ops store, which isn't set up.",
+            )
+        try:
+            async with self.store.transaction() as cur:
+                # One fixed statement: an unused filter is NULL.
+                await cur.execute(
+                    "SELECT key, kind, severity, title, priority, sent_by, sent_at"
+                    " FROM notifications"
+                    " WHERE sent_at > now() - make_interval(hours => %s)"
+                    " AND (%s::text IS NULL OR kind = %s)"
+                    " AND (%s::text IS NULL OR starts_with(key, %s))"
+                    " ORDER BY sent_at DESC, id DESC LIMIT %s",
+                    (since_hours, kind, kind, key_prefix, key_prefix, limit),
+                )
+                rows = await cur.fetchall()
+        except StoreError as err:
+            raise OpsError(ErrorCode.UPSTREAM_UNAVAILABLE, f"Ops store: {err}") from err
+        records = [
+            NotificationRecord(
+                key=row["key"],
+                kind=row["kind"],
+                severity=row["severity"],
+                title=row["title"],
+                priority=row["priority"],
+                sent_by=row["sent_by"],
+                sent_at=_iso(row["sent_at"].timestamp()),
+            )
+            for row in rows
+        ]
+        by_kind: dict[str, int] = {}
+        for record in records:
+            by_kind[record.kind] = by_kind.get(record.kind, 0) + 1
+        summary = (
+            f"{len(records)} notification(s) in the last {since_hours} h"
+            + (f" (the newest {limit})" if len(records) == limit else "")
+            + ": "
+            + ", ".join(f"{n} {k}" for k, n in sorted(by_kind.items()))
+            + "."
+            if records
+            else f"No notifications in the last {since_hours} h."
+        )
+        return NotificationList(notifications=records, summary=summary)
+
+    def _audit_files(self, since: float) -> list[Any]:
+        """Current audit files, plus yesterday's archives if the window reaches back."""
+        directory = self.settings.audit_dir
+        if not directory.is_dir():
+            return []
+        files = sorted(directory.glob("*.jsonl"))
+        today = datetime.fromtimestamp(self._clock(), timezone.utc).date()
+        if datetime.fromtimestamp(since, timezone.utc).date() < today:
+            yesterday = (today - timedelta(days=1)).isoformat()
+            files += sorted(directory.glob(f"*-{yesterday}*.jsonl.gz"))
+        return files
+
+    async def security_alerts(self, *, since_minutes: int) -> SecurityAlertList:
+        """The audit logs' security_alert lines (bursts of refusals or rejected keys)."""
+        now = self._clock()
+        since = now - since_minutes * 60
+
+        def read() -> tuple[list[SecurityAlert], int]:
+            found: list[SecurityAlert] = []
+            files = self._audit_files(since)
+            for path in files:
+                opener = gzip.open if path.suffix == ".gz" else open
+                try:
+                    with opener(
+                        path, "rt", encoding="utf-8", errors="replace"
+                    ) as handle:
+                        for line in handle:
+                            if '"security_alert"' not in line:
+                                continue
+                            try:
+                                record = json.loads(line)
+                            except ValueError:
+                                continue
+                            at = parse_time(record.get("ts"))
+                            if record.get("event") != "security_alert" or not at:
+                                continue
+                            if at < since:
+                                continue
+                            server = clean_line(str(record.get("server") or "?"), 40)
+                            found.append(
+                                SecurityAlert(
+                                    at=_iso(at),
+                                    server=server,
+                                    alert=clean_line(
+                                        str(record.get("alert") or "?"), 40
+                                    ),
+                                    identity=clean_line(
+                                        str(record.get("identity") or "unknown"), 64
+                                    ),
+                                    count=int(record.get("count") or 0),
+                                    window_s=int(record.get("window_s") or 0),
+                                    key=f"{server}:{record.get('ts')}"[:120],
+                                )
+                            )
+                except OSError as err:
+                    logger.warning("Audit file %s unreadable: %s", path, err)
+            return found, len(files)
+
+        alerts, files_read = await asyncio.to_thread(read)
+        alerts.sort(key=lambda a: a.at, reverse=True)
+        alerts = alerts[:50]
+        summary = (
+            f"{len(alerts)} security alert(s) in the last {since_minutes} min: "
+            + "; ".join(
+                f"{a.alert} by {a.identity} on {a.server} ({a.count} in {a.window_s} s)"
+                for a in alerts[:5]
+            )
+            + "."
+            if alerts
+            else f"No security alerts in the last {since_minutes} min "
+            f"({files_read} audit file(s) read)."
+        )
+        return SecurityAlertList(alerts=alerts, files_read=files_read, summary=summary)

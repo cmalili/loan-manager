@@ -91,6 +91,7 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
                 "get_ci_metrics",
                 "get_pipeline_status",
                 "get_run_logs",
+                "list_approvals",  # item 12b
                 "list_artifacts",
                 "list_workflow_runs",
                 "log_audit_event",

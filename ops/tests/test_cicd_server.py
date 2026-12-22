@@ -49,6 +49,7 @@ class CicdServerTests(unittest.IsolatedAsyncioTestCase):
             "assess_change_risk",
             "check_approval",
             "get_ci_metrics",
+            "list_approvals",
         }
         writes = {
             "rerun_failed_jobs",

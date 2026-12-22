@@ -8,11 +8,18 @@ and the model API key live in files only their owner can read.
   LM_OPS_CICD_URL           default http://127.0.0.1:18101/mcp
   LM_OPS_GIT_URL            default http://127.0.0.1:18102/mcp
   LM_OPS_CONTAINERS_URL     default http://127.0.0.1:18104/mcp
+  LM_OPS_MONITORING_URL     default http://127.0.0.1:18103/mcp
   LM_OPS_CICD_TIMEOUT_S     default 120: how long to wait for one answer
   LM_OPS_GIT_TIMEOUT_S      default 120
   LM_OPS_CONTAINERS_TIMEOUT_S  default 120
+  LM_OPS_MONITORING_TIMEOUT_S  default 120
   LM_OPS_DEPLOY_WAIT_S      default 420: how long the deployment agent follows
                             a deployment before reporting it still running
+  LM_OPS_MONITOR_DIGEST_HOUR  default 8: the monitoring agent's daily digest
+                            goes out at the first run after this hour
+                            (local time)
+  LM_OPS_MONITOR_REMIND_AFTER_H  default 4: remind Christopher of an approval
+                            still waiting after this many hours
   LM_OPS_MODEL              default gpt-6.1-terra
   LM_OPS_REASONING_EFFORT   default low ("default": let the model decide)
   LM_OPS_OPENAI_KEY_FILE    model API key (mode 600); unset = rules only, no AI
@@ -66,6 +73,10 @@ class AgentSettings:
     containers_url: str = "http://127.0.0.1:18104/mcp"
     containers_timeout_s: int = 120
     deploy_wait_s: int = 420
+    monitoring_url: str = "http://127.0.0.1:18103/mcp"
+    monitoring_timeout_s: int = 120
+    digest_hour: int = 8
+    remind_after_h: int = 4
 
     @property
     def ai_enabled(self) -> bool:
@@ -135,6 +146,7 @@ def load_agent_settings(
     cicd_url = server_url("LM_OPS_CICD_URL", "http://127.0.0.1:18101/mcp")
     git_url = server_url("LM_OPS_GIT_URL", "http://127.0.0.1:18102/mcp")
     containers_url = server_url("LM_OPS_CONTAINERS_URL", "http://127.0.0.1:18104/mcp")
+    monitoring_url = server_url("LM_OPS_MONITORING_URL", "http://127.0.0.1:18103/mcp")
 
     model = env.get("LM_OPS_MODEL", DEFAULT_MODEL)
     effort = env.get("LM_OPS_REASONING_EFFORT", "low")
@@ -202,7 +214,7 @@ def load_agent_settings(
             600,
             problems,
         )
-        for server in ("cicd", "git", "containers")
+        for server in ("cicd", "git", "containers", "monitoring")
     }
     # The dispatcher gives a handler 600 s by default (LM_OPS_EVENTS_HANDLER_TIMEOUT_S).
     deploy_wait = _int(
@@ -210,6 +222,21 @@ def load_agent_settings(
         "LM_OPS_DEPLOY_WAIT_S",
         30,
         3000,
+        problems,
+    )
+
+    digest_hour = _int(
+        env.get("LM_OPS_MONITOR_DIGEST_HOUR", "8"),
+        "LM_OPS_MONITOR_DIGEST_HOUR",
+        0,
+        23,
+        problems,
+    )
+    remind_after = _int(
+        env.get("LM_OPS_MONITOR_REMIND_AFTER_H", "4"),
+        "LM_OPS_MONITOR_REMIND_AFTER_H",
+        1,
+        23,
         problems,
     )
 
@@ -236,6 +263,10 @@ def load_agent_settings(
         containers_url=containers_url,
         containers_timeout_s=timeouts["containers"],
         deploy_wait_s=deploy_wait,
+        monitoring_url=monitoring_url,
+        monitoring_timeout_s=timeouts["monitoring"],
+        digest_hour=digest_hour,
+        remind_after_h=remind_after,
     )
 
 

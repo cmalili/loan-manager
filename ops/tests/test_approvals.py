@@ -620,6 +620,51 @@ class ApprovalFlowTests(StoreTestCase):
         )
         self.assertEqual((code, missing["error"]["code"]), (1, "NOT_FOUND"))
 
+    async def test_list_approvals_shows_what_waits_for_christopher(self) -> None:
+        """Item 12b: the monitoring agent pushes pending requests from this list."""
+        async with running_app(self.server) as app:
+            code, empty = await self.call(
+                app, "monitoring-agent-staging", "list_approvals"
+            )
+            self.assertEqual(
+                (code, empty["summary"]), (0, "No approval requests in the last 24 h.")
+            )
+            _, merge = await self.call(
+                app,
+                "operator-console",
+                "request_approval",
+                action="merge",
+                target="pr:11",
+                reason="demo",
+            )
+            _, trigger = await self.call(
+                app,
+                "operator-console",
+                "request_approval",
+                action="trigger_pipeline",
+                target="feature/x",
+                reason="demo",
+            )
+            self.github.review(int(merge["url"].rsplit("/", 1)[-1]), "approved")
+            code, listed = await self.call(
+                app, "monitoring-agent-staging", "list_approvals", hours=2
+            )
+        self.assertEqual(code, 0, listed)
+        self.assertEqual(
+            [(r["request_id"], r["status"]) for r in listed["requests"]],
+            [(trigger["request_id"], "pending"), (merge["request_id"], "approved")],
+        )
+        self.assertEqual(listed["counts"], {"approved": 1, "pending": 1})
+        self.assertEqual(
+            listed["summary"],
+            "2 request(s) in the last 2 h: 1 approved, 1 pending. Waiting for "
+            f"Christopher: {trigger['request_id']} (trigger_pipeline feature/x, asked "
+            "by operator-console).",
+        )
+        pending = listed["requests"][0]
+        self.assertEqual(pending["requested_by"], "operator-console")
+        self.assertEqual(pending["url"], trigger["url"])
+
     async def test_a_rejection_stands_until_something_changes(self) -> None:
         ask = {"action": "merge", "target": "pr:11", "reason": "please"}
         async with running_app(self.server) as app:

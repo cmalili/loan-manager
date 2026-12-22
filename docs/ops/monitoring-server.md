@@ -1,6 +1,6 @@
 # The monitoring server: alerts, notifications and incidents (item 12a)
 
-The `monitoring` MCP server wraps what item 11 built, Prometheus's alerts and metrics, and adds the two things an alert leads to: a push notification on Christopher's phone (ntfy), and an incident, recorded as an issue in the private repository `loan-manager-incidents`. The monitoring agent that calls it every few minutes arrives in item 12b; until then its tools are called by hand, from the console or with `ops.console.call`.
+The `monitoring` MCP server wraps what item 11 built, Prometheus's alerts and metrics, and adds the two things an alert leads to: a push notification on Christopher's phone (ntfy), and an incident, recorded as an issue in the private repository `loan-manager-incidents`. The monitoring agent calls it every 5 minutes (item 12b, [`monitoring-agent.md`](monitoring-agent.md)); the console and `ops.console.call` can call it too.
 
 Lesson: Pipeline Monitoring and Alerting Integration (alerting integration, notification routing by severity, incident creation, delivery metrics). Design: sections 4.4, 5.2, 6 and 8, decisions D57 to D60.
 
@@ -8,7 +8,7 @@ Lesson: Pipeline Monitoring and Alerting Integration (alerting integration, noti
 
 ```mermaid
 flowchart LR
-    MA["monitoring-agent-staging<br/>(item 12b; by hand until then)"] -->|"key, MCP"| MO["monitoring server<br/>127.0.0.1:18103"]
+    MA["monitoring-agent-staging<br/>(item 12b, every 5 min)"] -->|"key, MCP"| MO["monitoring server<br/>127.0.0.1:18103"]
     IA["incident-agent-staging<br/>(item 13)"] -->|"timeline, resolve"| MO
     CON["Claude app<br/>operator-console"] -->|"reads only"| MO
     MO -->|"alerts, PromQL<br/>127.0.0.1:19090"| P["Prometheus<br/>rules and metrics"]
@@ -23,7 +23,9 @@ flowchart LR
 | `query_pipeline_metrics` | PromQL: the value now, or a range of up to 30 days | Read |
 | `get_delivery_metrics` | Deployment frequency, lead time, change failure rate, time to restore, for 7 or 30 days | Read |
 | `get_incidents` | Open or recent incidents, or one with its timeline | Read |
-| `send_alert` | A notification through ntfy, once per key per hour | Write |
+| `get_notifications` | What was sent (key, kind, severity, title, who, when), newest first: the monitoring agent's memory (item 12b) | Read |
+| `get_security_alerts` | Bursts of refused calls or rejected keys from every server's audit log (item 12b) | Read |
+| `send_alert` | A notification through ntfy, once per key per de-dupe window (an hour, or up to a week if the caller asks) | Write |
 | `create_incident` | Opens an incident for alerts Prometheus reports firing, critical or high | Write |
 | `update_incident` | Adds an entry to an open incident's timeline | Write |
 | `resolve_incident` | Closes an incident with a summary, once none of its alerts is active | Write |
@@ -69,9 +71,9 @@ Opening is serialized across processes by a lock in the ops store, so two calls 
   | medium | 3 | `Medium: ...` |
   | low | 2 | `Low: ...` |
 
-  Kinds change that: `resolved` is never louder than 3, `test` is 2, `digest` 3, `approval` at least 4, and each gets its own title prefix (`Resolved:`, `Test:`, `Digest:`, `Approval needed:`, `Security:`) and emoji.
+  Kinds change that: `resolved` is never louder than 3, `test` is 3 (a setup test must be heard: 2 shows no pop-up), `digest` 3, `approval` at least 4, and each gets its own title prefix (`Resolved:`, `Test:`, `Digest:`, `Approval needed:`, `Security:`) and emoji.
 - **Clean text:** control characters out, secrets redacted (the same rules as the logs), at most 1,000 characters. Links in the text survive only if they point to the `loan-manager` or incidents repository on GitHub, or to Grafana or Prometheus on the laptop; others become `[link removed]`. The `link` argument is refused outside that list, and `incident` sets the tap-to-open link to that incident. A manipulated agent can't send you a phishing link or a secret.
-- **Once per key per hour.** A notification whose key went out within `LM_OPS_MONITORING_DEDUPE_MINUTES` (60) comes back `sent: false` with when it was sent. Agents use a key per alert activation (`firing:<fingerprint>`), so a new outage notifies again. The record is the `notifications` table in the ops store (schema 4), shared by every server copy and kept 90 days.
+- **Once per key per window.** A notification whose key went out within `LM_OPS_MONITORING_DEDUPE_MINUTES` (60), or within the caller's `dedupe_minutes` (up to 7 days), comes back `sent: false` with when it was sent. The monitoring agent's keys name each alert's outage (`alert:StagingBackendDown@<start>`) and ask for a week, so a new outage notifies again and the same one never does (item 12b). The record is the `notifications` table in the ops store (schema 4), shared by every server copy and kept 90 days.
 - **A failed send isn't recorded**, so a retry sends it. The freeze switch stops notifications like any write, and they count toward the monitor's 30 writes an hour.
 
 ## Reading alerts and metrics
@@ -133,17 +135,19 @@ cd ~/loan-manager && git pull --ff-only
 
 Expected: `Ops store schema 4: applied step(s) [4].` (the notifications table).
 
-Make the ntfy topic, a random name only you know, and show it once:
+Make the ntfy topic, a random name only you know, made to be typed on a phone (groups of five; no 0, 1, l or o, so nothing looks alike), and show it once:
 
 ```bash
-(umask 077; python3 -c "import secrets; print('lmops-' + secrets.token_urlsafe(24))" > ~/.config/lm-ops/ntfy.topic)
+(umask 077; python3 -c "import secrets; a = 'abcdefghijkmnpqrstuvwxyz23456789'; print('lmops-' + '-'.join(''.join(secrets.choice(a) for _ in range(5)) for _ in range(5)))" > ~/.config/lm-ops/ntfy.topic)
 cat ~/.config/lm-ops/ntfy.topic
 ```
+
+Never paste the topic into a chat, an issue or a note: it works as a password (below). If it's ever shown somewhere else, make a new one.
 
 ### 4. ntfy on your phone
 
 1. Install **ntfy** (Google Play or F-Droid on Android, the App Store on iPhone).
-2. **+** (subscribe to topic) > paste the topic from step 3 > server `ntfy.sh` (the default) > **Subscribe**. Allow notifications when the phone asks.
+2. **+** (subscribe to topic) > type the topic exactly as `cat` showed it in step 3 > server `ntfy.sh` (the default) > **Subscribe**. Allow notifications when the phone asks. Check it character by character: a typo subscribes you to an empty topic, and nothing arrives.
 
 Treat the topic like a password: anyone who has it can read and post. If it leaks, make a new one (step 3) and subscribe to that.
 
@@ -172,7 +176,7 @@ Other settings have defaults: the incidents repository (`LM_OPS_MONITORING_INCID
 
 The dispatcher must know the new event type before the first incident: Ctrl+C in its shell, then start it again with its usual command (`~/.local/share/lm-ops/venv/bin/python -m ops.events --env-file ~/.config/lm-ops/events.env dispatcher`). The other servers need no restart: they reload the policy by themselves.
 
-The monitoring agent's key, for the test and the demo now and for the agent in item 12b:
+The monitoring agent's key (the agent itself is item 12b, [`monitoring-agent.md`](monitoring-agent.md)):
 
 ```bash
 cd ~/loan-manager
@@ -188,7 +192,7 @@ MON="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/monit
 $PY -m ops.console.call $MON call send_alert '{"severity": "low", "kind": "test", "title": "Hello from lm-ops", "message": "If this is on your phone, ntfy works.", "reason": "setup test"}'
 ```
 
-Expected: `"sent": true`, `"priority": 2`, and `Test: Hello from lm-ops` on your phone (quietly: low priority). Run it again: `"sent": false` (the same key within the hour).
+Expected: `"sent": true`, `"priority": 3`, and `Test: Hello from lm-ops` on your phone, with a sound. Run it again: `"sent": false` (the same key within the hour).
 
 ### 8. Optional: the console
 
@@ -249,7 +253,7 @@ INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incid
 - **The server runs in a terminal** like the others: after a reboot, start it again (step 5's last command) until item 17 makes the servers services.
 - **A new rule or severity:** a pull request to `infra/monitoring/prometheus/rules` (CI tests it); `monitoring://rules` and the routing follow it.
 - **Rotating the topic:** steps 3 and 4 with a new topic, then restart the server.
-- **Who sent what:** `SELECT sent_at, key, title, sent_by FROM notifications ORDER BY sent_at DESC LIMIT 20;` in the ops store, or the server's audit log (`~/.local/state/lm-ops/audit/monitoring.jsonl`).
+- **Who sent what:** `get_notifications` (the console can call it), or the server's audit log (`~/.local/state/lm-ops/audit/monitoring.jsonl`).
 
 ## Troubleshooting
 
@@ -261,7 +265,7 @@ INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incid
 | `--check`: `... is PUBLIC` | The repository's Settings > General > Danger Zone > Change visibility > Make private |
 | `Ops store: NOT USABLE (... schema 3, this code needs 4 ...)` | `python -m ops.events init` (step 3) |
 | `Prometheus: FAILED ... isn't reachable` | `docker ps --filter name=lmops-prometheus`; the platform from item 11a must be applied and running |
-| The phone gets nothing | The topic in the app must match `cat ~/.config/lm-ops/ntfy.topic`; notifications allowed for ntfy; on Android, exclude ntfy from battery optimization |
+| The phone gets nothing | The topic in the app must match `cat ~/.config/lm-ops/ntfy.topic` exactly (a typo subscribes to an empty topic: delete that subscription and type it again); notifications allowed for ntfy; on Android, exclude ntfy from battery optimization |
 | `"sent": false` | That key went out within the hour; it's the de-dupe working. A new key sends |
 | `create_incident`: `CONFLICT ... not_firing` | The alert is pending or cleared: wait until `check_alert_status` lists it under `firing` |
 | The dispatcher log says `unknown event type` | It runs older code: restart it after `git pull` (step 6) |
@@ -279,7 +283,7 @@ INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incid
 
 ## Limits
 
-- **Nothing runs on its own yet.** The tools wait to be called; the monitoring agent that watches every 5 minutes, the daily digest, approval reminders, security alerts and the external heartbeat are item 12b.
+- **The tools wait to be called.** The monitoring agent calls them every 5 minutes, with the daily digest, approval reminders, security alerts and the external heartbeat (item 12b, [`monitoring-agent.md`](monitoring-agent.md)).
 - **ntfy.sh is a third party.** Notifications carry alert names and summaries (no secrets, no borrower data), and they pass through ntfy.sh's servers.
 - **One person.** Incidents and notifications go to Christopher; there's no on-call rotation or escalation to a second person.
 - **Incidents are GitHub issues,** standing in for an incident platform such as PagerDuty (design section 14).

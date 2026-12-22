@@ -12,6 +12,11 @@
   LM_OPS_EVENTS_POLL_EVERY_S               default 120 (at least 30)
   LM_OPS_EVENTS_METRICS_EXPORTER_ENV       env file the metrics exporter runs with
   LM_OPS_EVENTS_EXPORT_EVERY_S             default 300 (60 to 3600)
+  LM_OPS_EVENTS_MONITORING_AGENT_ENV       env file the monitoring agent runs with
+  LM_OPS_EVENTS_MONITOR_EVERY_S            default 300 (60 to 3600)
+  LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE      Healthchecks.io ping URL (mode 600):
+                                           each monitoring run reports its exit
+                                           status there; unset = no heartbeat
   LM_OPS_EVENTS_HANDLER_TIMEOUT_S          default 600 per agent run
   LM_OPS_REPO, LM_OPS_DEFAULT_BRANCH       default cmalili/loan-manager, master
   LM_OPS_AUDIT_DIR, LM_OPS_LOG_LEVEL       as for the servers
@@ -30,7 +35,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ops.common.settings import raise_problems
+from ops.common.settings import private_file_problem, raise_problems
 from ops.common.store import StoreSettings, store_settings
 from ops.events.model import DEFAULT_WORKFLOWS
 
@@ -42,6 +47,7 @@ HANDLER_SETTINGS = {
     "deployment-agent": "LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV",
     "poller": "LM_OPS_EVENTS_POLLER_ENV",
     "metrics-exporter": "LM_OPS_EVENTS_METRICS_EXPORTER_ENV",
+    "monitoring-agent": "LM_OPS_EVENTS_MONITORING_AGENT_ENV",
 }
 
 
@@ -60,6 +66,8 @@ class EventsSettings:
     log_level: str
     store: StoreSettings
     export_every_s: int = 300
+    monitor_every_s: int = 300
+    healthchecks_url_file: Path | None = None
 
     @property
     def base_url(self) -> str:
@@ -79,6 +87,30 @@ def _number(
         problems.append(f"{name} must be a whole number from {low} to {high}")
         return default
     return int(value)
+
+
+def read_ping_url(path: Path) -> str:
+    return path.read_text(encoding="utf-8").strip()
+
+
+def _ping_file(env: Mapping[str, str], problems: list[str]) -> Path | None:
+    """The Healthchecks.io ping URL's file: owner-only, holding one https URL."""
+    value = env.get("LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE")
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    name = "LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE"
+    if not path.is_file():
+        problems.append(f"{name}: {path} doesn't exist")
+    elif problem := private_file_problem(path, name):
+        problems.append(problem)
+    elif not re.fullmatch(
+        r"https://[A-Za-z0-9.-]+/[A-Za-z0-9/_-]+", read_ping_url(path)
+    ):
+        problems.append(
+            f"{path} should hold the check's ping URL, like https://hc-ping.com/<uuid>"
+        )
+    return path
 
 
 def load_events_settings(env: Mapping[str, str]) -> EventsSettings:
@@ -140,6 +172,10 @@ def load_events_settings(env: Mapping[str, str]) -> EventsSettings:
         export_every_s=_number(
             env, "LM_OPS_EVENTS_EXPORT_EVERY_S", 300, 60, 3600, problems
         ),
+        monitor_every_s=_number(
+            env, "LM_OPS_EVENTS_MONITOR_EVERY_S", 300, 60, 3600, problems
+        ),
+        healthchecks_url_file=_ping_file(env, problems),
         audit_dir=path("LM_OPS_AUDIT_DIR", "~/.local/state/lm-ops/audit") or Path(),
         log_level=log_level,
         store=store_settings(env, problems),

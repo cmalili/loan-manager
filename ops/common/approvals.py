@@ -320,6 +320,22 @@ async def superseded_requests(
     return [_request(row) for row in rows]
 
 
+async def recent_requests(
+    store: Store, *, hours: int, limit: int = 20
+) -> list[Request]:
+    """Requests made in the last `hours`, newest first (item 12b: the
+    monitoring agent's pushes and reminders)."""
+    async with store.transaction() as cur:
+        await cur.execute(
+            "SELECT * FROM approval_requests"
+            " WHERE created_at > now() - make_interval(hours => %s)"
+            " ORDER BY created_at DESC LIMIT %s",
+            (hours, limit),
+        )
+        rows = await cur.fetchall()
+    return [_request(row) for row in rows]
+
+
 async def used(store: Store, run_id: int) -> dict[str, Any] | None:
     async with store.transaction() as cur:
         await cur.execute("SELECT * FROM approval_uses WHERE run_id = %s", (run_id,))

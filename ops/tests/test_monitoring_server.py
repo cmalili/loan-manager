@@ -9,6 +9,7 @@ notification records and the incident lock use a real ops store.
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 import unittest
@@ -411,6 +412,8 @@ class MonitoringServerTests(StoreTestCase):
             "query_pipeline_metrics",
             "get_delivery_metrics",
             "get_incidents",
+            "get_notifications",
+            "get_security_alerts",
         }
         self.assertEqual(
             await self.tools("monitoring-agent-staging"),
@@ -1057,6 +1060,146 @@ class MonitoringServerTests(StoreTestCase):
         )
         self.assertEqual((code, result["error"]["code"]), (1, "FROZEN"))
         self.assertEqual(self.ntfy.messages, [])
+
+    async def test_the_record_of_what_was_sent(self) -> None:
+        """Item 12b: the monitoring agent's memory; keys name what a push covers."""
+        alert = {
+            "severity": "high",
+            "title": "Master is red",
+            "message": "CI failed on master.",
+            "key": "alert:MasterRed@1766300000",
+            "dedupe_minutes": 10080,
+            "reason": "new high alert",
+        }
+        code, sent = await self.call("monitoring-agent-staging", "send_alert", **alert)
+        self.assertEqual((code, sent["sent"]), (0, True), sent)
+        code, test = await self.call(
+            "monitoring-agent-staging",
+            "send_alert",
+            severity="low",
+            kind="test",
+            title="Hello phone",
+            message="A test.",
+            reason="setup",
+        )
+        self.assertEqual(test["priority"], 3)  # a setup test makes a sound
+        code, repeat = await self.call(
+            "monitoring-agent-staging", "send_alert", **alert
+        )
+        self.assertFalse(repeat["sent"])
+        self.assertRegex(
+            repeat["message"],
+            r"^Not sent: the same notification went out at \d{4}-\d\d-\d\d \d\d:\d\d "
+            r"UTC \(one per key every 10080 min\)\.$",
+        )
+        self.assertEqual(len(self.ntfy.messages), 2)
+
+        code, record = await self.call("operator-console", "get_notifications")
+        self.assertEqual(code, 0, record)
+        self.assertEqual(
+            [(n["kind"], n["key"]) for n in record["notifications"]],
+            [("test", record["notifications"][0]["key"]), ("alert", alert["key"])],
+        )
+        self.assertEqual(record["notifications"][1]["title"], "High: Master is red")
+        self.assertEqual(
+            record["notifications"][1]["sent_by"], "monitoring-agent-staging"
+        )
+        self.assertEqual(
+            record["summary"], "2 notification(s) in the last 24 h: 1 alert, 1 test."
+        )
+        _, alerts = await self.call(
+            "monitoring-agent-staging", "get_notifications", key_prefix="alert:"
+        )
+        self.assertEqual(len(alerts["notifications"]), 1)
+        _, tests = await self.call(
+            "monitoring-agent-staging", "get_notifications", kind="test", limit=1
+        )
+        self.assertEqual(
+            tests["summary"],
+            "1 notification(s) in the last 24 h (the newest 1): 1 test.",
+        )
+        code, bad = await self.call(
+            "monitoring-agent-staging", "get_notifications", key_prefix="a b"
+        )
+        self.assertEqual(code, 1, bad)
+
+    async def test_security_alerts_from_every_servers_audit_log(self) -> None:
+        """Item 12b: the agent pushes these; the servers write them (item 4)."""
+        audit = self.settings.audit_dir
+        audit.mkdir(parents=True, exist_ok=True)
+
+        def line(ago: float, server: str, **fields: Any) -> str:
+            stamp = datetime.fromtimestamp(NOW - ago, timezone.utc)
+            return json.dumps(
+                {
+                    "ts": stamp.isoformat(timespec="milliseconds").replace(
+                        "+00:00", "Z"
+                    ),
+                    "server": server,
+                    **fields,
+                }
+            )
+
+        burst = {
+            "event": "security_alert",
+            "alert": "refused_burst",
+            "identity": "pr-review-agent",
+            "count": 6,
+            "window_s": 300,
+        }
+        (audit / "git.jsonl").write_text(
+            "\n".join(
+                [
+                    line(7200, "git", **burst),  # two hours ago
+                    line(300, "git", event="tool_call", outcome="ok"),
+                    "not json, but it says security_alert",
+                    line(240, "git", **burst),
+                ]
+            )
+            + "\n"
+        )
+        # Yesterday's archive (NOW is 08:30 UTC), read when the window reaches it.
+        yesterday = datetime.fromtimestamp(NOW - 86400, timezone.utc).date()
+        with gzip.open(audit / f"cicd-{yesterday.isoformat()}.jsonl.gz", "wt") as old:
+            old.write(
+                line(
+                    9.5 * 3600,
+                    "cicd",
+                    **{
+                        **burst,
+                        "alert": "authentication_rejected_burst",
+                        "identity": "unknown",
+                    },
+                )
+                + "\n"
+            )
+
+        code, hour = await self.call(
+            "monitoring-agent-staging", "get_security_alerts", since_minutes=60
+        )
+        self.assertEqual(code, 0, hour)
+        (found,) = hour["alerts"]
+        self.assertEqual(
+            (found["server"], found["alert"], found["identity"], found["count"]),
+            ("git", "refused_burst", "pr-review-agent", 6),
+        )
+        self.assertTrue(found["key"].startswith("git:2026-12-21T08:26:00"))
+        self.assertIn(
+            "refused_burst by pr-review-agent on git (6 in 300 s)", hour["summary"]
+        )
+
+        code, day = await self.call(
+            "operator-console", "get_security_alerts", since_minutes=600
+        )
+        self.assertEqual(
+            [(a["server"], a["alert"]) for a in day["alerts"]],
+            [
+                ("git", "refused_burst"),
+                ("git", "refused_burst"),
+                ("cicd", "authentication_rejected_burst"),
+            ],
+        )
+        self.assertGreaterEqual(day["files_read"], 2)
 
     # ---- resources and prompt -------------------------------------------------------
 
