@@ -35,10 +35,11 @@ flowchart LR
 | `pr_opened`, `pr_updated` | webhook (`pull_request` opened, reopened, ready for review, new commits) or poller | 3 | `pr-review-agent` (`--pr`) |
 | `poll_github` | the dispatcher's timer | 4 | the poller |
 | `export_metrics` | the dispatcher's timer, every 5 minutes (`LM_OPS_EVENTS_EXPORT_EVERY_S`) | 5 | the metrics exporter (item 11b, [guide](pipeline-metrics.md)); read-only, so it runs during a freeze too |
+| `incident_opened` | the `monitoring` server, after it opened an incident for firing alerts (item 12a, [guide](monitoring-server.md)); nothing else may publish it | 1 | nobody yet: skipped as `nothing handles incident_opened yet`; the incident agent takes it in item 13 |
 
 - Only `ci.yml` runs become `run_failed` and `master_green` events (`LM_OPS_EVENTS_WORKFLOWS`). Runs of `approval.yml` become `approval_decided`, never `run_failed`, even when a rejection ends them as failed. The `PR flags` workflow fails on purpose while a PR is flagged, and the incident agent shouldn't handle that. Runs from forks are left out too; forks' pull requests still get the review agent.
 - Draft pull requests wait until they're ready for review.
-- **Keys** say what an event is about: `pr:11:<head sha>`, `run:<run id>:<attempt>`, `master:<sha>`, `approval:<run id>`. A key seen in the last 10 minutes is a duplicate: it's dropped, and the first event's `dup` count goes up. So a webhook and the poller seeing the same commit make one event.
+- **Keys** say what an event is about: `pr:11:<head sha>`, `run:<run id>:<attempt>`, `master:<sha>`, `approval:<run id>`, `incident:<number>`. A key seen in the last 10 minutes is a duplicate: it's dropped, and the first event's `dup` count goes up. So a webhook and the poller seeing the same commit make one event.
 - **Priority**, then age, decides what runs next.
 - **Retries:** a handler that fails is retried after 1 minute, then 5. After the third failure the event is parked for you (`log --status parked`, then `requeue ID`).
 - **Correlation IDs:** each event gets one (`ev-pr-updated-3f9a…`). The dispatcher passes it to the agent, the agent sends it with every server call, and the servers write it in every audit line. `grep` it across `~/.local/state/lm-ops/audit/` to follow an event end to end.

@@ -170,13 +170,13 @@ The same works from the desktop app: "Using lm-ops-cicd, assess the risk of PR 1
 | Human-first with AI assistance | The console investigates and asks; its writes run only with an approval |
 | AI-first with human oversight | Agents' routine writes run on their own; risky ones wait (deploys and merges, items 10 and 14) |
 | Approving the exact change | Fingerprints worked out by the server, checked again at the moment of acting |
-| Escalation and timeouts | Expiry after 24 hours (fail closed); re-notification after 4 hours with the push alerts of item 12 |
+| Escalation and timeouts | Expiry after 24 hours (fail closed); re-notification after 4 hours with the push alerts of item 12b |
 | Audit trail | A line for every request, use and refusal, with correlation IDs; `log_audit_event` for decisions |
 | Separation of duties | Agents ask; only Christopher's review in GitHub approves; the environment is set by hand |
 
 ## Limits
 
-- No push notification yet: the ntfy alert and the 4-hour reminder arrive with the monitoring agent (item 12). Until then, `check_approval` and the Actions tab show what's waiting.
+- No push notification yet: the monitoring server can send one (item 12a, [`monitoring-server.md`](monitoring-server.md)), and the monitoring agent sends the ntfy alert and the 4-hour reminder on its own from item 12b. Until then, `check_approval` and the Actions tab show what's waiting.
 - `trigger_pipeline` takes a branch, not a commit (GitHub's `workflow_dispatch`), so a push in the instant between the check and the dispatch would run CI on the newer commit. Merges (item 14) pass the approved SHA to GitHub, which refuses if the head moved.
 - A request that expires keeps waiting in GitHub until you reject it, a newer request for the same target replaces it, or GitHub's 30-day limit. It can never be used.
 - One approver. When Christopher is away, nothing that needs an approval happens.

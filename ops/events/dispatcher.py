@@ -184,7 +184,13 @@ class Dispatcher:
 
     def command(self, event: Event) -> list[str] | str:
         """The handler's command line, or why the event is skipped."""
-        kind = TYPES[event.type]
+        kind = TYPES.get(event.type)
+        if kind is None:
+            # Published by newer code than this dispatcher runs: skip, don't crash.
+            return (
+                f"unknown event type {event.type}: restart the dispatcher after "
+                "`git pull` so it knows the new types"
+            )
         if kind.handler is None:
             return f"nothing handles {event.type} yet ({kind.later})"
         env_file = self.settings.handler_envs.get(kind.handler)

@@ -45,9 +45,13 @@ def describe_access(identities: Iterable[Identity], policy: Policy) -> list[str]
 
 
 def github_auth(
-    settings: ServerSettings, scopes: Mapping[str, Mapping[str, str]]
+    settings: ServerSettings,
+    scopes: Mapping[str, Mapping[str, str]],
+    *,
+    repo: str | None = None,
 ) -> GitHubAuth:
-    """The server's GitHub App, with one down-scoped token per scope."""
+    """The server's GitHub App, with one down-scoped token per scope, for
+    `repo` (by default the main repository)."""
     if settings.token_file:
         logging.warning(
             "Using a token file (development mode); servers in use run as their GitHub App."
@@ -57,7 +61,7 @@ def github_auth(
     return AppInstallationAuth(
         settings.app_id,
         settings.app_key_file.read_text(encoding="utf-8"),
-        settings.repo,
+        repo or settings.repo,
         scopes,
     )
 
