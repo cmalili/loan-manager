@@ -154,17 +154,22 @@ INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incid
    ```bash
    docker stop lmops-staging-backend
    ```
-   About 2 minutes later `StagingBackendDown` and `StagingNotReady` fire. Nothing to type: the next run sends one urgent push for both (`Critical: ...`, worded by the model) and opens incident #2; tapping the push opens it. The dispatcher's line ends like `-> monitoring-agent: done (opened incident #2; 1 alert push(es) (2 firing; 1 sent))`.
+   About 2 minutes later `StagingBackendDown` and `StagingNotReady` fire. Nothing to type: the next run sends one urgent push for both (`Critical: ...`, worded by the model) and opens an incident; tapping the push opens it. The dispatcher's line ends like `-> monitoring-agent: done (opened incident #3; 1 alert push(es) (2 firing; 1 sent))`, with the incident's number.
 2. **No repeats:** the runs after it print `nothing new (2 firing)`, and nothing reaches the phone. After 5 minutes the medium `MonitoringTargetDown` (the backend's scrape target) joins: `nothing new (3 firing)`, still no push; it waits for the digest. `$PY -m ops.events log` hides these quiet runs (`--all` shows them).
 3. **Recovery:**
    ```bash
    docker start lmops-staging-backend
    ```
-   The next run after the alerts clear sends `Resolved: ...`, and the incident's timeline gets "Cleared by ...". Then resolve the incident, as the incident agent will from item 13 (`get_delivery_metrics` then counts its time to restore):
+   The next run after the alerts clear sends `Resolved: ...`, and the incident's timeline gets "Cleared by ...". After that push, resolve the incident, as the incident agent will from item 13 (`get_delivery_metrics` then counts its time to restore). Its number is in step 1's dispatcher line, or:
    ```bash
-   $PY -m ops.console.call $INC call resolve_incident '{"number": 2, "summary": "The backend container was stopped for the item 12b demo and started again; /ready passes.", "reason": "alerts cleared"}'
+   $PY -m ops.console.call $INC call get_incidents '{"state": "open"}'
    ```
-   `"state": "resolved"`. If it says `CONFLICT` (`active`), an alert hasn't cleared yet: wait a minute and run it again.
+   Then, with that number:
+   ```bash
+   N=3   # the open incident's number
+   $PY -m ops.console.call $INC call resolve_incident "{\"number\": $N, \"summary\": \"The backend container was stopped for the item 12b demo and started again; /ready passes.\", \"reason\": \"alerts cleared\"}"
+   ```
+   `"state": "resolved"`. If it says `CONFLICT` (`active`), an alert hasn't cleared yet: wait a minute and run it again. `NOT_FOUND` means that number isn't one of the monitoring server's incidents: check the list.
 4. **An approval waiting:** ask for one by hand as the deployment agent (the agent that asks for deploy approvals), for `master`'s commit:
    ```bash
    SHA=$(git -C ~/loan-manager rev-parse origin/master)
