@@ -15,6 +15,7 @@ back on the migrated database, which is why migrations add before they remove.
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import os
 import re
@@ -29,6 +30,7 @@ from ops.common import deployments
 from ops.common.docker import DockerClient, DockerError
 from ops.common.errors import ErrorCode, OpsError
 from ops.common.github import GitHubClient
+from ops.common.incidents import Incident, IncidentRepo
 from ops.common.policy import Policy
 from ops.common.redact import redact
 from ops.common.registry import RegistryClient
@@ -47,7 +49,9 @@ from ops.servers.containers.models import (
     DeployRisk,
     HealthCheck,
     HealthReport,
+    RestartStarted,
     RiskFactorInfo,
+    RollbackRequest,
     ServiceLogs,
     ServiceStatus,
 )
@@ -60,6 +64,23 @@ COMMITS_SHOWN = 20
 LOG_LINES_MAX = 200
 LOG_BYTES_MAX = 32_768
 JOB_TIMEOUT_S = 300
+# Item 13a.
+RESTARTABLE = ("backend", "frontend")
+INCIDENT_TTL_S = 30.0
+RUNBOOK_DIR = "docs/ops/runbooks"
+RUNBOOK_TTL_S = 600.0
+# The runbooks this server serves, and the alerts each is for.
+RUNBOOKS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "staging-down": (
+        "Staging is down",
+        ("StagingBackendDown", "StagingNotReady", "StagingFrontendDown"),
+    ),
+    "database-down": ("Staging's database is down", ("StagingNotReady",)),
+    "high-error-rate": (
+        "Staging fails or slows requests",
+        ("StagingHighErrorRate", "StagingSlowResponses"),
+    ),
+}
 
 
 def now() -> str:
@@ -98,6 +119,8 @@ class ContainersService:
         http: httpx2.AsyncClient | None = None,
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
         poll_s: float = 3.0,
+        incidents: IncidentRepo | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.settings = settings
         self.docker = docker
@@ -111,6 +134,11 @@ class ContainersService:
         self._poll_s = poll_s
         self._tasks: set[asyncio.Task[None]] = set()
         self._recovered = False
+        # Item 13a: the private incidents repository, read as lm-ops-reader.
+        self.incidents = incidents
+        self._clock = clock
+        self._open_cache: tuple[float, list[Incident]] | None = None
+        self._runbooks: dict[str, tuple[float, str]] = {}
 
     # ---- helpers ------------------------------------------------------------
 
@@ -567,6 +595,21 @@ class ContainersService:
             blockers.append(f"writes are frozen: {freeze.reason}")
         if active is not None:
             blockers.append(f"deployment #{active.id} is running")
+        if kind == "deploy" and self.incidents is not None:
+            # Design 5.3: deploys wait during an incident; rollbacks don't (D69).
+            try:
+                open_now = await self.open_incidents()
+            except OpsError as err:
+                blockers.append(
+                    f"can't tell whether an incident is open ({err.message[:120]})"
+                )
+            else:
+                if open_now:
+                    numbers = ", ".join(f"#{i.number}" for i in open_now)
+                    blockers.append(
+                        f"incident {numbers} is open: deploys wait until it's "
+                        "resolved (a rollback may go ahead)"
+                    )
         if kind == "deploy" and direction == "back":
             blockers.append(
                 f"{short(sha)} is older than the deployed {short(current.sha if current else None)}; "
@@ -622,11 +665,297 @@ class ContainersService:
             summary=summary,
         )
 
+    # ---- incidents (item 13a, D66) --------------------------------------------
+
+    def _need_incidents(self) -> IncidentRepo:
+        if self.incidents is None:
+            raise OpsError(
+                ErrorCode.UPSTREAM_UNAVAILABLE,
+                "This server can't read the incidents repository.",
+                remediation="Give lm-ops-reader Issues: read and install it on the "
+                "incidents repository (docs/ops/containers.md, item 13a).",
+            )
+        return self.incidents
+
+    async def open_incidents(self, *, fresh: bool = False) -> list[Incident]:
+        """Open incidents the monitoring server opened; cached 30 s unless fresh."""
+        at = self._clock()
+        if not fresh and self._open_cache and at - self._open_cache[0] < INCIDENT_TTL_S:
+            return self._open_cache[1]
+        found = await self._need_incidents().open_incidents()
+        self._open_cache = (at, found)
+        return found
+
+    async def incident_open(self) -> bool:
+        """The policy condition `incident_open` (the policy fails it closed on errors)."""
+        return bool(await self.open_incidents())
+
+    async def _open_incident(self, number: int) -> Incident:
+        """Incident `number`, read now. Only one the monitoring server opened
+        counts (NOT_FOUND otherwise), and it must still be open."""
+        incident = await self._need_incidents().get(number)
+        if not incident.open:
+            raise OpsError(
+                ErrorCode.CONFLICT,
+                f"Incident #{number} is resolved: incident-only actions need an open one.",
+                remediation="get_incidents on the monitoring server lists the open ones.",
+            )
+        return incident
+
+    async def restart(
+        self,
+        service: str,
+        incident: int,
+        *,
+        requested_by: str,
+        correlation_id: str | None,
+    ) -> RestartStarted:
+        """Restarts an app service during an open incident (design 4.5, D67, D68)."""
+        if service not in RESTARTABLE:
+            raise OpsError(
+                ErrorCode.INVALID_INPUT,
+                "service is backend or frontend: the database belongs to Terraform.",
+            )
+        store = self._need_store()
+        await self._recover()
+        await self._open_incident(incident)
+        current = await self._store_call(deployments.current(store))
+        if current is None:
+            raise OpsError(
+                ErrorCode.CONFLICT,
+                "Nothing is deployed yet: there's nothing to restart.",
+            )
+        done = await self._store_call(
+            deployments.restarts(store, incident=incident, service=service)
+        )
+        limit = self.settings.restarts_per_incident
+        if done >= limit:
+            raise OpsError(
+                ErrorCode.CONFLICT,
+                f"{service} was restarted {done} time(s) during incident #{incident}, "
+                f"the most one incident allows ({limit}).",
+                remediation="Restarting again won't help: request a rollback "
+                "(request_rollback) if errors began with the last deploy, or leave it "
+                "to Christopher.",
+                context={"restarts": done, "limit": limit},
+            )
+        deployment_id = await self._store_call(
+            deployments.start(
+                store,
+                kind="restart",
+                sha=current.sha,
+                previous_sha=current.sha,
+                requested_by=requested_by,
+                correlation_id=correlation_id,
+                approval_run_id=None,
+                incident=incident,
+                service=service,
+            )
+        )
+        if deployment_id is None:
+            active = await self._store_call(deployments.running(store))
+            what = (
+                f"{active.kind.capitalize()} #{active.id}" if active else "A deployment"
+            )
+            raise OpsError(
+                ErrorCode.CONFLICT,
+                f"{what} is running: a restart waits for it (one at a time).",
+                retry_safe=True,
+            )
+        task = asyncio.create_task(
+            self._restart_run(deployment_id, service, current.sha)
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return RestartStarted(
+            deployment_id=deployment_id,
+            service=service,
+            incident=incident,
+            sha=current.sha,
+            restarts_left=limit - done - 1,
+            message=f"Restarting {service} for incident #{incident} (deployment "
+            f"#{deployment_id}); get_deployment_status shows when it's ready.",
+        )
+
+    async def _restart_run(self, deployment_id: int, service: str, sha: str) -> None:
+        store = self._need_store()
+        steps: list[dict[str, Any]] = []
+        spec = staging.SERVICES[service]
+
+        async def step(name: str, work: Callable[[], Awaitable[str]]) -> None:
+            entry = {
+                "name": name,
+                "status": "running",
+                "detail": "",
+                "started_at": now(),
+                "finished_at": None,
+            }
+            steps.append(entry)
+            try:
+                detail = await work()
+                entry.update(status="ok", detail=detail)
+            except StepFailed as failure:
+                entry.update(status="failed", detail=failure.detail)
+                raise
+            except (OpsError, DockerError) as err:
+                detail = err.message if isinstance(err, OpsError) else str(err)
+                entry.update(status="failed", detail=detail[:500])
+                raise StepFailed(name, detail[:500]) from err
+            finally:
+                entry["finished_at"] = now()
+                try:
+                    await deployments.save_steps(store, deployment_id, steps)
+                except StoreError:
+                    pass
+
+        async def do_restart() -> str:
+            if await self.docker.inspect(spec.container) is None:
+                raise StepFailed(
+                    "restart",
+                    f"{spec.container} doesn't exist: a deploy or a rollback recreates it",
+                )
+            await self.docker.stop(spec.container, 30)
+            await self.docker.start(spec.container)
+            return f"stopped and started {spec.container} ({short(sha)})"
+
+        async def do_ready() -> str:
+            waited = await self._wait_ready()
+            return f"backend /ready and frontend /login answered after {waited} s"
+
+        try:
+            await step("restart", do_restart)
+            await step("ready", do_ready)
+        except StepFailed as failure:
+            await self._finish_quietly(store, deployment_id, "failed", failure.detail)
+            return
+        except Exception as err:  # noqa: BLE001 - never leave the lock held
+            await self._finish_quietly(
+                store, deployment_id, "failed", f"internal error: {type(err).__name__}"
+            )
+            return
+        await self._finish_quietly(store, deployment_id, "succeeded", "")
+
+    def _restart_info(
+        self, d: deployments.Deployment, steps: list[DeploymentStep]
+    ) -> DeploymentInfo:
+        what = f"Restart #{d.id} of {d.service} (incident #{d.incident})"
+        last = steps[-1] if steps else None
+        summary = {
+            "running": f"{what} is running" + (f" ({last.name})" if last else "") + ".",
+            "succeeded": f"{what}: back and ready, at {short(d.sha)}.",
+            "reverted": f"{what} was reverted.",
+            "failed": f"{what} failed: {d.error}",
+        }[d.status]
+        return DeploymentInfo(
+            id=d.id,
+            kind=d.kind,
+            sha=d.sha,
+            previous_sha=d.previous_sha,
+            status=d.status,
+            requested_by=d.requested_by,
+            approval_run_id=d.approval_run_id,
+            steps=steps,
+            error=d.error or None,
+            created_at=d.created_at.isoformat(timespec="seconds"),
+            finished_at=d.finished_at.isoformat(timespec="seconds")
+            if d.finished_at
+            else None,
+            summary=summary,
+            incident=d.incident,
+            service=d.service,
+        )
+
+    async def request_rollback(
+        self,
+        incident: int,
+        reason: str,
+        *,
+        requested_by: str,
+    ) -> RollbackRequest:
+        """Asks the deployment agent to roll back to the last good commit (D70).
+        This server only queues the request: the deployment agent asks
+        Christopher (rollbacks always need an approval) and rolls back."""
+        store = self._need_store()
+        await self._open_incident(incident)
+        current, target = await self._store_call(deployments.rollback_target(store))
+        if current is None or target is None:
+            raise OpsError(
+                ErrorCode.CONFLICT,
+                "No earlier successful deployment to roll back to.",
+                remediation="Leave it to Christopher: restarting or a fix is all there is.",
+            )
+        from ops.events.model import SERVER_CONTAINERS, NewEvent
+        from ops.events.queue import PublishRefused, enqueue
+
+        try:
+            event_id, new = await self._store_call(
+                enqueue(
+                    store,
+                    NewEvent(
+                        "rollback_requested",
+                        f"rollback:{incident}:{target}",
+                        SERVER_CONTAINERS,
+                        {
+                            "incident": incident,
+                            "sha": target,
+                            "current_sha": current,
+                            "requested_by": requested_by,
+                            "reason": reason[:300],
+                        },
+                    ),
+                )
+            )
+        except PublishRefused as err:
+            raise OpsError(
+                ErrorCode.UPSTREAM_UNAVAILABLE, f"The request couldn't be queued: {err}"
+            ) from err
+        return RollbackRequest(
+            incident=incident,
+            sha=target,
+            current_sha=current,
+            event_id=event_id,
+            duplicate=not new,
+            message=(
+                f"Asked for a rollback from {short(current)} to {short(target)} "
+                f"(event #{event_id}): the deployment agent asks Christopher to approve it."
+                if new
+                else f"The same rollback was already requested (event #{event_id})."
+            ),
+        )
+
+    # ---- runbooks (item 13a) ----------------------------------------------------
+
+    async def runbook(self, name: str) -> str:
+        """A staging runbook from docs/ops/runbooks on the default branch: the
+        reviewed version, never a local copy."""
+        if name not in RUNBOOKS:
+            raise OpsError(ErrorCode.NOT_FOUND, f"No runbook called {name!r}.")
+        path = f"{RUNBOOK_DIR}/{name}.md"
+        at = self._clock()
+        cached = self._runbooks.get(name)
+        if cached and at - cached[0] < RUNBOOK_TTL_S:
+            return cached[1]
+        try:
+            found = await self.github.get_json(
+                f"/repos/{self.repo}/contents/{path}",
+                params={"ref": self.settings.default_branch},
+            )
+            text = base64.b64decode(found.get("content") or "").decode("utf-8")
+        except OpsError:
+            if cached:  # the last good copy, marked
+                return f"> Source: {path} (GitHub didn't answer; copy from earlier)\n\n{cached[1]}"
+            raise
+        page = f"> Source: {path} on {self.settings.default_branch}\n\n{text}"
+        self._runbooks[name] = (at, page)
+        return page
+
     # ---- deployments ----------------------------------------------------------
 
     def _info(self, d: deployments.Deployment) -> DeploymentInfo:
         steps = [DeploymentStep(**s) for s in d.steps]
         last = steps[-1] if steps else None
+        if d.kind == "restart":
+            return self._restart_info(d, steps)
         summary = {
             "running": f"Deployment #{d.id} of {short(d.sha)} is running"
             + (f" ({last.name})" if last else "")

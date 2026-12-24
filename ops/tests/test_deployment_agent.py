@@ -572,6 +572,7 @@ class PlanReadingTests(unittest.TestCase):
             f"CI for {B[:12]} is running, not success",
             "writes are frozen: maintenance",
             f"GHCR has no backend image for {B[:12]} (images are published ...)",
+            "can't tell whether an incident is open (GitHub didn't answer)",  # 13a
         ):
             with self.subTest(blocker):
                 self.assertEqual(
@@ -582,6 +583,18 @@ class PlanReadingTests(unittest.TestCase):
             approved=False,
         )
         self.assertEqual((decision, retry), ("none", False))
+        # Item 13a: an incident can last hours; the next green master deploys.
+        decision, why, retry = interpret(
+            self.plan(
+                blockers=[
+                    "incident #3 is open: deploys wait until it's resolved "
+                    "(a rollback may go ahead)"
+                ]
+            ),
+            approved=False,
+        )
+        self.assertEqual((decision, retry), ("none", False))
+        self.assertIn("incident #3 is open", why)
 
     def test_an_approval_skips_the_release_check_but_not_the_blockers(self) -> None:
         self.assertEqual(

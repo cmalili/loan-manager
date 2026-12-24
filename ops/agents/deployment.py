@@ -66,7 +66,7 @@ REQUEST_ID = re.compile(r"^apr-[0-9a-f]{12}$")
 # Blockers that clear by themselves: try again later.
 TRANSIENT = re.compile(
     r"deployment #\d+ is running|is running, not success|is none, not success"
-    r"|writes are frozen|GHCR has no"
+    r"|writes are frozen|GHCR has no|can't tell whether an incident is open"
 )
 MAX_REASONS = 3
 

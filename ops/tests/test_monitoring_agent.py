@@ -42,12 +42,12 @@ from ops.common.audit import AuditLog
 from ops.common.auth import KeyVerifier, load_identities
 from ops.common.github import GitHubClient, StaticTokenAuth
 from ops.common.guard import WriteGuard
+from ops.common.incidents import IncidentRepo
 from ops.common.ntfy import NtfyClient
 from ops.common.policy import Policy
 from ops.common.prometheus import PrometheusClient
 from ops.servers.cicd.approvals import ApprovalService
 from ops.servers.cicd.server import build_server as build_cicd
-from ops.servers.monitoring.incidents import IncidentRepo
 from ops.servers.monitoring.server import build_server as build_monitoring
 from ops.servers.monitoring.service import MonitoringService
 from ops.tests.store_support import StoreTestCase, needs_store

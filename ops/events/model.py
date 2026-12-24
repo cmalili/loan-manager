@@ -24,6 +24,7 @@ POLLER = "poller"
 TIMER = "timer"
 # The monitoring server, after it opened an incident (item 12).
 SERVER_MONITORING = "server:monitoring"
+SERVER_CONTAINERS = "server:containers"
 
 
 @dataclass(frozen=True)
@@ -59,13 +60,31 @@ TYPES: dict[str, EventType] = {
             1,
             None,
             frozenset({SERVER_MONITORING}),
-            later="item 13 adds the incident agent's staging work",
+            later="item 13b adds the incident agent's staging work",
+        ),
+        # Someone other than the incident agent added a timeline entry, such
+        # as the monitoring agent's "cleared" (item 13a, D71).
+        EventType(
+            "incident_updated",
+            1,
+            None,
+            frozenset({SERVER_MONITORING}),
+            later="item 13b adds the incident agent's staging work",
+        ),
+        # The incident agent asked for a rollback (request_rollback on the
+        # containers server, item 13a, D70); the deployment agent asks
+        # Christopher and rolls back.
+        EventType(
+            "rollback_requested",
+            1,
+            None,
+            frozenset({SERVER_CONTAINERS}),
+            later="item 13b: the deployment agent handles rollback requests",
         ),
     )
 }
-# Later items add incident_updated and rollback_requested (13, the latter
-# published by the incident agent only). Item 12b's monitoring agent runs on a
-# timer and works out what changed itself, so there is no alert_changed (D61).
+# Item 12b's monitoring agent runs on a timer and works out what changed
+# itself, so there is no alert_changed (D61).
 
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 DEFAULT_WORKFLOWS = (".github/workflows/ci.yml",)

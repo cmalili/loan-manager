@@ -109,10 +109,12 @@ Other notifications (the `kind` of send_alert):
 | approval | An approval waits for Christopher (and the 4-hour reminder) | at least 4 |
 | security | A burst of refused calls or rejected keys in an audit log | by severity |
 | test | Setting up the phone | 3 |
+| escalation | The incident agent hands an incident over (update_incident, kind escalation; not a send_alert kind) | at least 4 |
 
 - A notification goes out at most once per key within the de-dupe window (60
-  minutes by default). Use a key per alert activation, such as
-  `firing:<fingerprint>`, so a new outage notifies again.
+  minutes by default, up to a week if the caller asks). The monitoring agent
+  keys alerts by name and start time (`alert:StagingBackendDown@<start>`), so a
+  new outage notifies again.
 - Only critical and high alerts can open an incident, and only while
   Prometheus reports them firing (the server checks; threat T2).
 - Links in notifications may point only to the loan-manager and incidents
@@ -394,7 +396,15 @@ def build_server(
     async def get_notifications(
         since_hours: Annotated[int, Field(ge=1, le=720)] = 24,
         kind: Annotated[
-            Literal["alert", "resolved", "digest", "approval", "security", "test"]
+            Literal[
+                "alert",
+                "resolved",
+                "digest",
+                "approval",
+                "security",
+                "test",
+                "escalation",
+            ]
             | None,
             Field(description="Only this kind"),
         ] = None,
@@ -551,7 +561,7 @@ def build_server(
     async def update_incident(
         number: IncidentNumber,
         kind: Annotated[
-            Literal["note", "action", "status"],
+            Literal["note", "action", "status", "escalation"],
             Field(
                 description="note: an observation; action: something done; status: where it stands"
             ),
@@ -559,7 +569,11 @@ def build_server(
         text: Annotated[str, Field(min_length=3, max_length=1500)],
         reason: Reason,
     ) -> IncidentResult:
-        """Add an entry to an open incident's timeline, signed with your identity."""
+        """Add an entry to an open incident's timeline, signed with your identity.
+
+        Kinds: note, action, status, and escalation (item 13a), which also
+        sends Christopher a push: use it to hand the incident over to him.
+        """
         return await service.update_incident(
             number=number, kind=kind, text=text, actor=actor()
         )

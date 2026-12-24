@@ -1,9 +1,17 @@
 """Settings for the `containers` server, from environment variables, checked at startup.
 
 Like the other servers it holds file paths, never secrets. Its GitHub App,
-lm-ops-reader, can only read: it checks CI results and verifies approvals.
-The staging secrets (database password, the backend's signing key, the smoke
-test user's password) are files under ~/.config/lm-ops, readable only by lmops.
+lm-ops-reader, can only read: it checks CI results, verifies approvals and,
+from item 13a, reads the private incidents repository to check that an
+incident is open before an incident-only action (D66). The staging secrets
+(database password, the backend's signing key, the smoke test user's
+password) are files under ~/.config/lm-ops, readable only by lmops.
+
+Item 13a:
+  LM_OPS_CONTAINERS_INCIDENTS_REPO         default <owner>/loan-manager-incidents
+  LM_OPS_MONITORING_APP_SLUG               default lm-ops-monitoring: only issues
+                                           its bot opened are incidents
+  LM_OPS_CONTAINERS_RESTARTS_PER_INCIDENT  default 2 (1 to 5), per service
 """
 
 from __future__ import annotations
@@ -27,6 +35,9 @@ from ops.common.settings import (  # noqa: F401 - re-exported for the server and
 READER_PERMISSIONS = {
     "read": {"actions": "read", "contents": "read", "metadata": "read"},
 }
+# ...and, in the private incidents repository, issues (item 13a, D66).
+INCIDENT_READ_PERMISSIONS = {"read": {"issues": "read", "metadata": "read"}}
+_REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
 
 SECRET_FILES = {
     "db_password": "staging-db.password",
@@ -49,6 +60,15 @@ class ContainersSettings(ServerSettings):
     approval_app_slug: str = "lm-ops-cicd"
     smoke_email: str = "smoke@staging.loan-manager.invalid"
     images: dict[str, str] = field(default_factory=dict)
+    # Incidents (item 13a): where they are, whose bot opens them, and how
+    # many restarts of one service an incident allows.
+    incidents_repo: str = "cmalili/loan-manager-incidents"
+    incident_app_slug: str = "lm-ops-monitoring"
+    restarts_per_incident: int = 2
+
+    @property
+    def incident_bot(self) -> str:
+        return f"{self.incident_app_slug}[bot]"
 
     def secret_path(self, name: str) -> Path:
         return self.secrets_dir / SECRET_FILES[name]
@@ -104,6 +124,24 @@ def load_settings(env: Mapping[str, str]) -> ContainersSettings:
         )
 
     owner = common["repo"].split("/", 1)[0]
+    incidents_repo = env.get(
+        "LM_OPS_CONTAINERS_INCIDENTS_REPO", f"{owner}/loan-manager-incidents"
+    ).strip()
+    if not _REPO.match(incidents_repo):
+        problems.append(
+            f"LM_OPS_CONTAINERS_INCIDENTS_REPO={incidents_repo}: expected owner/name"
+        )
+    elif incidents_repo.lower() == str(common["repo"]).lower():
+        problems.append(
+            "LM_OPS_CONTAINERS_INCIDENTS_REPO must be the private incidents repository, "
+            "not the main one"
+        )
+    incident_slug = env.get("LM_OPS_MONITORING_APP_SLUG", "lm-ops-monitoring").strip()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,33}", incident_slug):
+        problems.append(
+            "LM_OPS_MONITORING_APP_SLUG must be an App slug, like lm-ops-monitoring"
+        )
+    restarts = number("LM_OPS_CONTAINERS_RESTARTS_PER_INCIDENT", 2, 1, 5)
     images = {
         "backend": f"ghcr.io/{owner}/loan-manager-backend",
         "frontend": f"ghcr.io/{owner}/loan-manager-frontend",
@@ -118,4 +156,7 @@ def load_settings(env: Mapping[str, str]) -> ContainersSettings:
         ready_timeout_s=ready_timeout_s,
         approval_app_slug=slug,
         images=images,
+        incidents_repo=incidents_repo,
+        incident_app_slug=incident_slug,
+        restarts_per_incident=restarts,
     )

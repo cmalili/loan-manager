@@ -24,11 +24,13 @@ import yaml
 from ops.common.auth import KeyVerifier, load_identities
 from ops.common.github import GitHubClient, StaticTokenAuth
 from ops.common.guard import WriteGuard
+from ops.common.incidents import IncidentRepo, marker, parse_incident
 from ops.common.ntfy import NtfyClient, topic_problem
 from ops.common.policy import Policy
 from ops.common.prometheus import PrometheusClient
 from ops.common.settings import ConfigError
 from ops.console.call import run
+from ops.events import queue
 from ops.events.dispatcher import Dispatcher
 from ops.events.model import SERVER_MONITORING, NewEvent
 from ops.events.queue import PublishRefused, enqueue
@@ -37,7 +39,6 @@ from ops.servers.monitoring.config import (
     MonitoringSettings,
     load_settings,
 )
-from ops.servers.monitoring.incidents import IncidentRepo, marker, parse_incident
 from ops.servers.monitoring.server import build_server, rules_markdown
 from ops.servers.monitoring.service import MonitoringService, parse_time
 from ops.tests.store_support import StoreTestCase, needs_store
@@ -264,7 +265,7 @@ class FakeIncidentRepo:
             return ok(issue)
         if parts[0] == "issues" and parts[2:] == ["comments"]:
             self.comment_as(int(parts[1]), BOT, body["body"])
-            return ok({"id": 1}, 201)
+            return ok({"id": 7000 + len(self.writes)}, 201)
         return missing
 
 
@@ -879,6 +880,83 @@ class MonitoringServerTests(StoreTestCase):
         self.assertNotIn("<b>", text)
         self.assertIn("@\u200bcmalili", text)
 
+    async def test_an_escalation_reaches_christophers_phone(self) -> None:
+        """Item 13a: the incident agent hands over with an escalation entry."""
+        self.backend_down()
+        number = (await self.open_incident("StagingBackendDown"))["number"]
+        before = len(self.ntfy.messages)
+        code, result = await self.call(
+            "incident-agent-staging",
+            "update_incident",
+            number=number,
+            kind="escalation",
+            text="The database container is stopped: start lmops-staging-db.",
+            reason="runbook database-down",
+        )
+        self.assertEqual(code, 0, result)
+        self.assertIn("Christopher got a push.", result["message"])
+        self.assertNotIn("incident_updated", result["message"])  # its own entry
+        (push,) = self.ntfy.messages[before:]
+        self.assertEqual(push["title"], f"Needs you: Incident #{number} needs you")
+        self.assertGreaterEqual(push["priority"], 4)
+        self.assertEqual(
+            push["click"], f"https://github.com/{INCIDENTS}/issues/{number}"
+        )
+        self.assertIn("start lmops-staging-db", push["message"])
+        _, record = await self.call(
+            "operator-console", "get_notifications", kind="escalation"
+        )
+        self.assertEqual(len(record["notifications"]), 1)
+        # A note stays in the timeline only.
+        await self.call(
+            "incident-agent-staging",
+            "update_incident",
+            number=number,
+            kind="note",
+            text="Waiting for Christopher.",
+            reason="runbook database-down",
+        )
+        self.assertEqual(len(self.ntfy.messages), before + 1)
+
+    async def test_others_entries_wake_the_incident_agent_its_own_dont(self) -> None:
+        """Item 13a (D71): incident_updated for the incident agent."""
+        self.backend_down()
+        number = (await self.open_incident("StagingBackendDown"))["number"]
+        code, own = await self.call(
+            "incident-agent-staging",
+            "update_incident",
+            number=number,
+            kind="action",
+            text="Restarted the backend.",
+            reason="runbook staging-down",
+        )
+        self.assertEqual(code, 0, own)
+        self.assertNotIn("incident_updated", own["message"])
+        code, cleared = await self.call(
+            "monitoring-agent-staging",
+            "update_incident",
+            number=number,
+            kind="status",
+            text="Cleared by 08:41 UTC: StagingBackendDown.",
+            reason="alerts cleared",
+        )
+        self.assertEqual(code, 0, cleared)
+        self.assertIn("(incident_updated)", cleared["message"])
+        events = [
+            e for e in await queue.recent(self.store) if e.type == "incident_updated"
+        ]
+        self.assertEqual(len(events), 1)
+        self.assertTrue(events[0].key.startswith(f"incident:{number}:entry:"))
+        self.assertEqual(
+            events[0].payload,
+            {
+                "incident": number,
+                "kind": "status",
+                "by": "monitoring-agent-staging",
+                "alerts": ["StagingBackendDown"],
+            },
+        )
+
     async def test_resolving_waits_for_the_alerts_to_clear(self) -> None:
         self.backend_down()
         number = (await self.open_incident("StagingBackendDown"))["number"]
@@ -1339,7 +1417,7 @@ class IncidentEventTests(StoreTestCase):
         dispatcher = Dispatcher.__new__(Dispatcher)
         self.assertEqual(
             dispatcher.command(event),
-            "nothing handles incident_opened yet (item 13 adds the incident agent's staging work)",
+            "nothing handles incident_opened yet (item 13b adds the incident agent's staging work)",
         )
         # A type this dispatcher's code doesn't know (published by newer code) is
         # skipped with a hint, instead of stopping the dispatcher.

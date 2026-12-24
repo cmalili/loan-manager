@@ -2,7 +2,7 @@
 
 The `containers` server runs staging's backend and frontend under `lmops`'s rootless Docker. It reports their status, logs and health, backs up staging's database, and deploys a commit's images with checks at every step. If the new version fails its health gate, the previous one comes back by itself.
 
-Lesson: MCP Server Design Patterns for Infrastructure (capability abstraction, idempotency and state, safety checks, error handling, long-running operations). Design: [section 4.5](design.md#45-containers-container-orchestration), decisions D38 to D43. The deployment agent, which deploys green builds of `master` on its own, is item 10b ([`deployment-agent.md`](deployment-agent.md)).
+Lesson: MCP Server Design Patterns for Infrastructure (capability abstraction, idempotency and state, safety checks, error handling, long-running operations). Design: [section 4.5](design.md#45-containers-container-orchestration), decisions D38 to D43. The deployment agent, which deploys green builds of `master` on its own, is item 10b ([`deployment-agent.md`](deployment-agent.md)). The incident-only actions (restarts and rollback requests during an incident), the runbooks, and deploys waiting while an incident is open are item 13a ([`incident-powers.md`](incident-powers.md)).
 
 ## What it does
 
@@ -16,6 +16,10 @@ Lesson: MCP Server Design Patterns for Infrastructure (capability abstraction, i
 | `get_deployment_status` | A deployment's steps and result, or the recent ones | Monitor, deployer, incident agent, console |
 | `rollback_application` | Redeploys an earlier commit that was once deployed successfully | Deployer and console, each with an approval |
 | `backup_database` | `pg_dump` of staging into `~lmops/.local/share/lm-ops/backups/staging` | Deployer |
+| `restart_service` | Restarts `backend` or `frontend` during an open incident, at most twice per service per incident (item 13a) | Incident agent, while an incident is open |
+| `request_rollback` | Asks the deployment agent to roll back to the last good commit (item 13a) | Incident agent, while an incident is open |
+
+Resources: the staging runbooks (`containers://runbooks/...`), with a prompt for each (item 13a).
 
 No tool takes a container name, an image or a command: the server knows what staging is made of (`ops/servers/containers/staging.py`) and only touches its own two containers. The database, its network and the ops store belong to Terraform ([platform](platform.md)).
 
@@ -204,6 +208,7 @@ The branch `test/health-gate-demo` sorts the borrowers list by phone number. Its
 | `Staging database: MISSING` | Apply the platform (item 9, [platform](platform.md)) |
 | Plan blocker `GHCR has no backend and frontend image` | CI hasn't published this commit: wait for `master`'s run, or start CI by hand with publish_images (a branch) |
 | Plan blocker `CI for ... is running` | Wait for CI to finish |
+| Plan blocker `incident #N is open` | Deploys wait during an incident (item 13a). Once it's resolved, the next green `master` deploys |
 | `deployment #N is running` and nothing is happening | The server was stopped mid-deploy: the next `plan_deploy` marks it interrupted and frees the lock |
 | `APPROVAL_REQUIRED ... already used` | Each approval allows one call: request a new one |
 | Every deploy reverts at `smoke: log in` | The smoke password file changed after the user was created. Put the old one back, or ask me for the steps to reset the user |

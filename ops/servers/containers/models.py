@@ -118,7 +118,8 @@ class DeployPlan(BaseModel):
 
 class DeploymentStep(BaseModel):
     name: str = Field(
-        description="backup, pull, migrate, seed, switch, ready, smoke, revert or finish"
+        description="backup, pull, migrate, seed, switch, ready, smoke, revert or "
+        "finish; for a restart: restart and ready"
     )
     status: str = Field(description="running, ok, failed or skipped")
     detail: str
@@ -128,7 +129,7 @@ class DeploymentStep(BaseModel):
 
 class DeploymentInfo(BaseModel):
     id: int
-    kind: str
+    kind: str = Field(description="deploy, rollback or restart (item 13a)")
     sha: str
     previous_sha: str | None
     status: str = Field(
@@ -142,6 +143,12 @@ class DeploymentInfo(BaseModel):
     created_at: str
     finished_at: str | None
     summary: str
+    incident: int | None = Field(
+        default=None, description="For a restart: the incident that allowed it"
+    )
+    service: str | None = Field(
+        default=None, description="For a restart: backend or frontend"
+    )
 
 
 class DeploymentList(BaseModel):
@@ -154,6 +161,40 @@ class DeploymentStarted(BaseModel):
     sha: str
     plan: DeployPlan
     message: str
+
+
+class RestartStarted(BaseModel):
+    """Item 13a: a restart runs in the background, like a deployment."""
+
+    deployment_id: int = Field(description="Follow it with get_deployment_status")
+    service: str
+    incident: int
+    sha: str = Field(description="The deployed commit: a restart doesn't change it")
+    restarts_left: int = Field(
+        description="How many more restarts of this service the incident allows"
+    )
+    message: str
+
+
+class RollbackRequest(BaseModel):
+    """Item 13a: what request_rollback queued for the deployment agent."""
+
+    incident: int
+    sha: str = Field(description="The commit to roll back to: the last good one")
+    current_sha: str
+    event_id: int | None = Field(
+        description="The rollback_requested event; None if it couldn't be queued"
+    )
+    duplicate: bool = Field(
+        description="The same request was queued in the last 10 minutes"
+    )
+    message: str
+
+
+class Runbook(BaseModel):
+    name: str
+    title: str
+    alerts: list[str] = Field(description="The alerts this runbook is for")
 
 
 class BackupInfo(BaseModel):

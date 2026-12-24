@@ -12,8 +12,8 @@ flowchart TD
     E2["approval_decided<br/>(Christopher approved or rejected)"] --> C["check_approval:<br/>asked by this agent? approved?"]
     C -->|no| N["nothing to do"]
     C -->|approved| P["plan_deploy"]
-    P -->|"staging runs it, or newer; not on master"| N
-    P -->|"blocked for now: deploy running,<br/>CI or images not ready, frozen"| W["exit 1: the dispatcher<br/>tries again in 1 and 5 min"]
+    P -->|"staging runs it, or newer; not on master;<br/>an incident is open (item 13a)"| N
+    P -->|"blocked for now: deploy or restart running,<br/>CI or images not ready, frozen,<br/>incidents unreadable"| W["exit 1: the dispatcher<br/>tries again in 1 and 5 min"]
     P -->|"approval needed: first deploy,<br/>risk at the threshold, ..."| A["request_approval<br/>and stop"]
     P -->|routine| M["release check (model):<br/>deploy or ask_human"]
     M -->|ask_human| A
