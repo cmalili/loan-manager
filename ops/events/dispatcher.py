@@ -81,29 +81,43 @@ _REQUEST_ID = re.compile(r"^apr-[0-9a-f]{12}$")
 
 
 def _deploy_args(payload: dict[str, Any]) -> list[str]:
-    """master_green: --sha. approval_decided: --sha and --request-id, deploys only."""
+    """master_green: --sha. approval_decided: --sha (or --rollback-to) and
+    --request-id, for deploys and rollbacks. rollback_requested: --rollback-to
+    and --incident (item 13b)."""
     if "request_id" in payload:
-        if payload.get("action") != "deploy":
+        action = payload.get("action")
+        if action not in ("deploy", "rollback"):
             raise ValueError(
-                f"an approval for {payload.get('action')}: nothing for the deployment agent"
+                f"an approval for {action}: nothing for the deployment agent"
             )
         sha, request_id = str(payload.get("sha") or ""), str(payload["request_id"])
         if not (_SHA.match(sha) and _REQUEST_ID.match(request_id)):
             raise ValueError("event payload has no valid sha and request_id")
-        return ["--sha", sha, "--request-id", request_id]
+        flag = "--rollback-to" if action == "rollback" else "--sha"
+        return [flag, sha, "--request-id", request_id]
+    if "incident" in payload:  # rollback_requested
+        sha = str(payload.get("sha") or "")
+        if not _SHA.match(sha):
+            raise ValueError("event payload has no valid sha")
+        return ["--rollback-to", sha, "--incident", _number(payload, "incident")]
     sha = str(payload.get("head_sha") or "")
     if not _SHA.match(sha):
         raise ValueError("event payload has no valid head_sha")
     return ["--sha", sha]
 
 
+def _incident_args(payload: dict[str, Any]) -> list[str]:
+    """run_failed: --run-id. incident_opened and incident_updated: --incident (item 13b)."""
+    if "incident" in payload:
+        return ["--incident", _number(payload, "incident")]
+    return ["--run-id", _number(payload, "run_id")]
+
+
 HANDLERS: dict[str, Handler] = {
     "review-agent": Handler(
         "ops.agents.review", lambda p: ["--pr", _number(p, "pr")], writes=True
     ),
-    "incident-agent": Handler(
-        "ops.agents.incident", lambda p: ["--run-id", _number(p, "run_id")], writes=True
-    ),
+    "incident-agent": Handler("ops.agents.incident", _incident_args, writes=True),
     "deployment-agent": Handler("ops.agents.deployment", _deploy_args, writes=True),
     "poller": Handler("ops.events.poller", lambda p: [], writes=False, retry=False),
     # Writes only its own metrics files, so it runs during a freeze too:

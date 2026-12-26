@@ -2,7 +2,7 @@
 
 During an incident the monitoring server opened, the incident agent may restart staging's backend or frontend, and ask for a rollback. The `containers` server checks for itself, with GitHub, before each of those actions. Outside an incident they're refused. Deploys wait while an incident is open. Three runbooks say what to check, what to do and when to hand over to Christopher.
 
-This is the server side. The incident agent that works incidents with these tools on its own is item 13b; until then you call them by hand.
+This is the server side. From item 13b the incident agent works incidents with these tools on its own ([`staging-incidents.md`](staging-incidents.md)), and the deployment agent handles rollback requests. The demo below calls the tools by hand, as built in item 13a; with item 13b running, the agent restarts the backend before you can.
 
 Lesson: Security and Access Control in MCP (incident response agents, contextual authorization). Design: sections 4.5 and 5.3, decisions D66 to D71.
 
@@ -10,10 +10,10 @@ Lesson: Security and Access Control in MCP (incident response agents, contextual
 
 ```mermaid
 flowchart LR
-    IA["incident-agent-staging<br/>(item 13b; by hand until then)"] -->|"restart_service<br/>request_rollback"| CO["containers server<br/>127.0.0.1:18104"]
+    IA["incident-agent-staging<br/>(item 13b)"] -->|"restart_service<br/>request_rollback"| CO["containers server<br/>127.0.0.1:18104"]
     CO -->|"is the incident open, and did<br/>the monitoring server open it?"| GH["loan-manager-incidents<br/>(read as lm-ops-reader)"]
     CO -->|"stop, start, wait for /ready"| ST["staging backend, frontend"]
-    CO -->|"rollback_requested"| Q[("event queue")] -.->|"item 13b"| DA["deployment agent"] -->|"approval, then rollback"| CO
+    CO -->|"rollback_requested"| Q[("event queue")] -->|"item 13b"| DA["deployment agent"] -->|"approval, then rollback"| CO
     MO["monitoring server"] -->|"incident_updated"| Q
 ```
 
@@ -26,7 +26,7 @@ flowchart LR
 | `plan_deploy` (containers) | A new blocker while an incident is open: `incident #N is open: deploys wait until it's resolved (a rollback may go ahead)` |
 | `containers://runbooks/staging-down`, `database-down`, `high-error-rate` | The runbooks in `docs/ops/runbooks`, read from `master`, with a prompt for each (`runbook-staging-down` and so on). The incident agent and everyone who reads (the console, the monitor) can open them |
 | `update_incident` (monitoring) | An entry from anyone but the incident agent queues `incident_updated`, such as the monitoring agent's "Cleared by …" |
-| Events | `incident_updated` and `rollback_requested`. Until item 13b nothing handles them, and the dispatcher logs `nothing handles … yet` |
+| Events | `incident_updated` and `rollback_requested`. Before item 13b nothing handled them, and the dispatcher logged `nothing handles … yet`; from item 13b the incident agent and the deployment agent take them |
 
 ## The checks, in order
 
@@ -117,7 +117,7 @@ INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incid
    ID=12   # the deployment_id it shows
    $PY -m ops.console.call $CON call get_deployment_status "{\"deployment_id\": $ID}"
    ```
-   Expected: `"kind": "restart"`, `"status": "succeeded"`, steps `restart` and `ready`, and the summary `Restart #ID of backend (incident #N): back and ready, at …`. Staging is up again. The monitoring agent's next run sends `Resolved: …` and adds "Cleared by …" to the incident. That entry queues `incident_updated`, which the dispatcher skips until item 13b.
+   Expected: `"kind": "restart"`, `"status": "succeeded"`, steps `restart` and `ready`, and the summary `Restart #ID of backend (incident #N): back and ready, at …`. Staging is up again. The monitoring agent's next run sends `Resolved: …` and adds "Cleared by …" to the incident. That entry queues `incident_updated`, which the dispatcher skipped until item 13b.
 5. **Close the incident** as the incident agent, after the `Resolved` push:
    ```bash
    $PY -m ops.console.call $INC call resolve_incident "{\"number\": $N, \"summary\": \"The backend container was stopped for the item 13a demo; one restart_service brought it back.\", \"reason\": \"alerts cleared\"}"
@@ -138,7 +138,7 @@ INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incid
 
 ## Limits
 
-- **By hand until item 13b.** Nothing calls these tools on its own yet, and `rollback_requested` waits unhandled.
+- **By hand in item 13a.** Item 13b's agents call these tools on their own ([`staging-incidents.md`](staging-incidents.md)).
 - **A restart fixes a stopped or stuck process,** not a missing container, the database, or a bad deploy. The runbooks say what to do instead.
 - **Deploys wait during an incident,** and the deployment agent doesn't retry them afterwards: the next green `master` deploys, or the deployment agent's `--master` does.
 - **The condition is cached for 30 seconds.** The tool's own check of the named incident always reads GitHub.

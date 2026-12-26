@@ -114,6 +114,11 @@ class DeployPlan(BaseModel):
         description="Why it can't go ahead now; empty when it can"
     )
     summary: str
+    incident: int | None = Field(
+        default=None,
+        description="For a rollback: the incident whose request_rollback named this "
+        "commit (within the approval window), from this server's own record",
+    )
 
 
 class DeploymentStep(BaseModel):
@@ -144,7 +149,9 @@ class DeploymentInfo(BaseModel):
     finished_at: str | None
     summary: str
     incident: int | None = Field(
-        default=None, description="For a restart: the incident that allowed it"
+        default=None,
+        description="For a restart: the incident that allowed it; for a rollback: "
+        "the incident that asked for it",
     )
     service: str | None = Field(
         default=None, description="For a restart: backend or frontend"

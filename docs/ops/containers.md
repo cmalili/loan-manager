@@ -2,7 +2,7 @@
 
 The `containers` server runs staging's backend and frontend under `lmops`'s rootless Docker. It reports their status, logs and health, backs up staging's database, and deploys a commit's images with checks at every step. If the new version fails its health gate, the previous one comes back by itself.
 
-Lesson: MCP Server Design Patterns for Infrastructure (capability abstraction, idempotency and state, safety checks, error handling, long-running operations). Design: [section 4.5](design.md#45-containers-container-orchestration), decisions D38 to D43. The deployment agent, which deploys green builds of `master` on its own, is item 10b ([`deployment-agent.md`](deployment-agent.md)). The incident-only actions (restarts and rollback requests during an incident), the runbooks, and deploys waiting while an incident is open are item 13a ([`incident-powers.md`](incident-powers.md)).
+Lesson: MCP Server Design Patterns for Infrastructure (capability abstraction, idempotency and state, safety checks, error handling, long-running operations). Design: [section 4.5](design.md#45-containers-container-orchestration), decisions D38 to D43. The deployment agent, which deploys green builds of `master` on its own, is item 10b ([`deployment-agent.md`](deployment-agent.md)). The incident-only actions (restarts and rollback requests during an incident), the runbooks, and deploys waiting while an incident is open are item 13a ([`incident-powers.md`](incident-powers.md)); the agents that use them are item 13b ([`staging-incidents.md`](staging-incidents.md)).
 
 ## What it does
 
@@ -197,7 +197,7 @@ The branch `test/health-gate-demo` sorts the borrowers list by phone number. Its
 
 - **What's running:** `get_service_status`; `check_health` for the smoke test.
 - **A deployment's progress:** `get_deployment_status` (with `deployment_id`, or the recent ones).
-- **Going back:** `plan_deploy` with `kind` `rollback`, then `request_approval` (action `rollback`), then `rollback_application`. It skips migrations.
+- **Going back:** `plan_deploy` with `kind` `rollback`, then `request_approval` (action `rollback`), then `rollback_application`. It skips migrations. When an incident asked for the rollback (`request_rollback`, within the last 24 hours), the plan names it in `incident` and its summary, and the rollback's deployment record keeps it (item 13b).
 - **Backups:** every deploy makes one first; `backup_database` makes one now. Files are `-rw-------` in `~lmops/.local/share/lm-ops/backups/staging`, newest 20 kept. Restoring arrives with item 18.
 
 ## Troubleshooting

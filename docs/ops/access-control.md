@@ -59,7 +59,10 @@ On `monitoring` (item 12a, [`monitoring-server.md`](monitoring-server.md)):
 | `operator-console` | yes | no | no | no | no |
 | `monitoring-agent-staging` | yes | yes | yes; the server opens one only for alerts Prometheus reports firing, critical or high | yes | no |
 | `incident-agent-staging` | yes | no | no | yes | yes; the server closes it only once none of its alerts is active |
+| `deployment-agent-staging` | `get_incidents` only (item 13b) | no | no | yes, for the rollbacks incidents ask for (item 13b) | no |
 | everyone else | no | no | no | no | no |
+
+Item 13b gives the deployer `get_incidents` and `update_incident`: before a rollback an incident asked for, it checks that the incident is still open, and it writes the approval request and the outcome to the incident's timeline, which wakes the incident agent ([`staging-incidents.md`](staging-incidents.md#rollbacks)). Its writes there count against its budget of 6 an hour.
 
 The monitor and the operator both build on `observer`, which holds every read grant (`@read` on each server, the docs and rules, the `triage-alerts` prompt). The operator used to inherit the monitor; it doesn't anymore, because inheritance passes on writes too and a plain grant wins over `approval: required`, so the console would have gained `send_alert` and `create_incident` (design D60). Its `log_audit_event`, which came from the monitor, is now its own grant.
 

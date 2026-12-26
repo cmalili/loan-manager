@@ -1,5 +1,7 @@
 # Pipeline failures: the incident agent's first job (item 5)
 
+Its second job, staging incidents, is item 13b: [`staging-incidents.md`](staging-incidents.md).
+
 When a CI run fails, `incident-agent-staging` finds out why, then either reruns the failed jobs (when a rerun can fix it and the retry budget allows) or escalates the failure to a person as a GitHub issue. Its rules live in the `cicd` server, which also enforces them: whatever the agent or its model believes, the server refuses a rerun the budget doesn't allow. Until item 7 adds the event queue, Christopher starts the agent by hand.
 
 Lessons: MCP Integration with CI/CD Platforms (failure analysis, reruns, escalation) and MCP Client Configuration and Connection Management (the agent runtime). Design: [`design.md`](design.md), sections 3, 4.2 and 8.
