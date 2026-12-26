@@ -1,8 +1,8 @@
 """Run the `containers` server:  python -m ops.servers.containers --env-file ~/.config/lm-ops/containers.env
 
 --check validates the settings, then reaches the rootless Docker daemon, the
-staging database container, GitHub (as lm-ops-reader), GHCR and the ops
-store, without starting the server.
+staging database container, GitHub (as lm-ops-reader), the private incidents
+repository (item 13a), GHCR and the ops store, without starting the server.
 """
 
 from __future__ import annotations
@@ -14,11 +14,13 @@ from ops.common import deployments
 from ops.common.docker import DockerClient
 from ops.common.errors import OpsError
 from ops.common.github import GitHubClient
+from ops.common.incidents import IncidentRepo
 from ops.common.registry import RegistryClient
 from ops.common.serve import github_auth, run_server
 from ops.common.store import Store, StoreError
 from ops.servers.containers import staging
 from ops.servers.containers.config import (
+    INCIDENT_READ_PERMISSIONS,
     READER_PERMISSIONS,
     ContainersSettings,
     load_settings,
@@ -31,6 +33,16 @@ def make_service(
     settings: ContainersSettings, *, store: Store | None = None, policy: Any = None
 ) -> ContainersService:
     github = GitHubClient(settings.repo, github_auth(settings, READER_PERMISSIONS))
+    # The same App reads the private incidents repository (item 13a, D66).
+    incidents = IncidentRepo(
+        GitHubClient(
+            settings.incidents_repo,
+            github_auth(
+                settings, INCIDENT_READ_PERMISSIONS, repo=settings.incidents_repo
+            ),
+        ),
+        bot_login=settings.incident_bot,
+    )
     if policy is None:
         from ops.common.policy import Policy
 
@@ -45,6 +57,7 @@ def make_service(
         if store is not None
         else (Store(settings.store) if settings.store else None),
         policy=policy,
+        incidents=incidents,
     )
 
 
@@ -114,6 +127,27 @@ async def check(settings: ContainersSettings) -> int:
                 print(f"GHCR: {', '.join(found) or 'no'} image(s) for {sha[:12]}.")
         except OpsError as err:
             fail("GitHub/GHCR", err)
+        try:
+            found = await service.open_incidents(fresh=True)
+            print(
+                f"Incidents ({settings.incidents_repo}): OK. "
+                + (
+                    f"Open: {', '.join(f'#{i.number}' for i in found)}; restarts and "
+                    "rollback requests are allowed while one is open, deploys wait."
+                    if found
+                    else "None open, so restart_service and request_rollback are refused."
+                )
+            )
+        except OpsError as err:
+            fail(
+                f"Incidents ({settings.incidents_repo})",
+                OpsError(
+                    err.code,
+                    err.message,
+                    remediation="Give lm-ops-reader Issues: read and install it on the "
+                    "incidents repository (docs/ops/containers.md, item 13a).",
+                ),
+            )
         if service.store is None:
             print("Ops store: NOT SET UP (deployments need it).", file=sys.stderr)
             problems += 1
@@ -139,6 +173,8 @@ async def check(settings: ContainersSettings) -> int:
         return 1 if problems else 0
     finally:
         await service.github.aclose()
+        if service.incidents is not None:
+            await service.incidents.github.aclose()
         await service.registry.aclose()
         await service.docker.aclose()
         await service.http.aclose()

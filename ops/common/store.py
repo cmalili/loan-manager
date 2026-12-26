@@ -180,6 +180,18 @@ SCHEMA: list[tuple[int, str]] = [
         CREATE INDEX notifications_sent ON notifications (sent_at DESC);
         """,
     ),
+    (
+        5,
+        """
+        -- Item 13a: a restart is a deployment of kind 'restart', so it holds
+        -- the same lock as deploys (D67). It names its service and the
+        -- incident that allowed it; the server counts restarts per incident.
+        ALTER TABLE deployments ADD COLUMN incident integer;
+        ALTER TABLE deployments ADD COLUMN service text;
+        CREATE INDEX deployments_incident ON deployments (incident)
+            WHERE incident IS NOT NULL;
+        """,
+    ),
 ]
 LATEST = SCHEMA[-1][0]
 

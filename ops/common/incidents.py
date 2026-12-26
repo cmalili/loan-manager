@@ -1,5 +1,9 @@
 """Incidents as issues in the private repository `loan-manager-incidents` (design D57).
 
+Shared by the monitoring server, which opens and updates them, and the
+containers server, which reads them before an incident-only action (item 13a,
+D66): both apply the same rule for what counts.
+
 An issue counts as an incident only if the monitoring server's own App opened
 it (its bot is the author) and its body starts with the incident marker, which
 names the alerts it covers:

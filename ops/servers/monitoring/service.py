@@ -29,6 +29,13 @@ from typing import Any
 
 from ops.common.cache import Freshness, TTLCache, combine
 from ops.common.errors import ErrorCode, OpsError
+from ops.common.incidents import (
+    Incident,
+    IncidentRepo,
+    entry_marker,
+    marker,
+    timeline,
+)
 from ops.common.markdown import code as _code
 from ops.common.markdown import prose as _prose
 from ops.common.ntfy import NtfyClient
@@ -37,13 +44,6 @@ from ops.common.prometheus import PrometheusClient
 from ops.common.redact import redact
 from ops.common.store import Store, StoreError
 from ops.servers.monitoring.config import MonitoringSettings
-from ops.servers.monitoring.incidents import (
-    Incident,
-    IncidentRepo,
-    entry_marker,
-    marker,
-    timeline,
-)
 from ops.servers.monitoring.models import (
     AlertInfo,
     AlertStatus,
@@ -78,13 +78,14 @@ SEVERITY_TAG = {
     "medium": "large_orange_diamond",
     "low": "small_blue_diamond",
 }
-KINDS = ("alert", "resolved", "digest", "approval", "security", "test")
+KINDS = ("alert", "resolved", "digest", "approval", "security", "test", "escalation")
 KIND_TITLE = {
     "resolved": "Resolved",
     "digest": "Digest",
     "approval": "Approval needed",
     "security": "Security",
     "test": "Test",
+    "escalation": "Needs you",  # item 13a: the incident agent hands over
 }
 KIND_TAG = {
     "resolved": "white_check_mark",
@@ -92,6 +93,7 @@ KIND_TAG = {
     "approval": "raised_hand",
     "security": "lock",
     "test": "test_tube",
+    "escalation": "sos",
 }
 TTL = {"alerts": 15, "rules": 60, "incidents": 30, "delivery": 60}
 # Grafana dashboards by rule group (item 11's provisioned uids).
@@ -1023,7 +1025,10 @@ class MonitoringService:
                     _prose(cleaned, 1500),
                 ]
             )
-            await self.incident_repo.comment(number, body + "\n")
+            comment = await self.incident_repo.comment(number, body + "\n")
+        queued = await self._publish_updated(incident, kind, actor, comment.get("id"))
+        if kind == "escalation":
+            queued += await self._push_escalation(incident, cleaned, actor, comment)
         return IncidentResult(
             number=incident.number,
             url=incident.url,
@@ -1032,8 +1037,63 @@ class MonitoringService:
             state="open",
             severity=incident.severity,
             alerts=list(incident.alerts),
-            message=f"Added a {kind} entry to incident #{number}.",
+            message=f"Added a {kind} entry to incident #{number}.{queued}",
         )
+
+    async def _push_escalation(
+        self, incident: Incident, text: str, actor: str, comment: dict[str, Any]
+    ) -> str:
+        """An escalation entry reaches Christopher's phone (item 13a): the
+        incident agent hands over, so a person must hear of it. Best effort:
+        the entry is in the timeline either way."""
+        try:
+            sent = await self.send_alert(
+                severity=incident.severity,
+                kind="escalation",
+                title=f"Incident #{incident.number} needs you",
+                message=text,
+                key=f"escalation:{incident.number}:{comment.get('id')}",
+                incident=incident.number,
+                link=None,
+                actor=actor,
+                cid=None,
+            )
+        except OpsError as err:
+            logger.warning("escalation push failed: %s", err.message)
+            return " The push to Christopher failed; the entry is in the timeline."
+        return " Christopher got a push." if sent.sent else ""
+
+    async def _publish_updated(
+        self, incident: Incident, kind: str, actor: str, comment_id: Any
+    ) -> str:
+        """Queue incident_updated for the incident agent (item 13a, D71), unless
+        the entry is its own: it mustn't wake itself. Best effort."""
+        if self.store is None or not isinstance(comment_id, int):
+            return ""
+        if self._policy is not None and self._policy().role_of(actor) == "incident":
+            return ""
+        from ops.events.model import SERVER_MONITORING, NewEvent
+        from ops.events.queue import PublishRefused, enqueue
+
+        try:
+            event_id, _ = await enqueue(
+                self.store,
+                NewEvent(
+                    "incident_updated",
+                    f"incident:{incident.number}:entry:{comment_id}",
+                    SERVER_MONITORING,
+                    {
+                        "incident": incident.number,
+                        "kind": kind,
+                        "by": actor,
+                        "alerts": list(incident.alerts),
+                    },
+                ),
+            )
+        except (StoreError, PublishRefused) as err:
+            logger.warning("incident_updated not queued: %s", err)
+            return " The incident_updated event couldn't be queued."
+        return f" Queued event #{event_id} (incident_updated)."
 
     async def resolve_incident(
         self, *, number: int, summary: str, actor: str
@@ -1162,7 +1222,7 @@ class MonitoringService:
             priority = 3  # a setup test should be heard (priority 2 shows no pop-up)
         elif kind == "digest":
             priority = 3
-        elif kind == "approval":
+        elif kind in ("approval", "escalation"):
             priority = max(priority, 4)
         tags = [KIND_TAG.get(kind, SEVERITY_TAG[severity]), severity, "lm-ops"]
         dedupe_key = key or (

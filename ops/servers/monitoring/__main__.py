@@ -13,6 +13,7 @@ from typing import Any
 
 from ops.common.errors import OpsError
 from ops.common.github import GitHubClient
+from ops.common.incidents import IncidentRepo
 from ops.common.ntfy import NtfyClient
 from ops.common.prometheus import PrometheusClient
 from ops.common.serve import github_auth, run_server
@@ -23,7 +24,6 @@ from ops.servers.monitoring.config import (
     load_settings,
     read_topic,
 )
-from ops.servers.monitoring.incidents import IncidentRepo
 from ops.servers.monitoring.server import build_server
 from ops.servers.monitoring.service import MonitoringService
 

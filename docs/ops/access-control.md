@@ -50,6 +50,8 @@ On `containers` (item 10a, [`containers.md`](containers.md)):
 
 The deployer's `deploy_application` grant is plain: the server decides per commit whether Christopher must approve (first deploy, not on `master`, risk at the threshold, unrelated history). A call whose plan has blockers is refused before any approval is used.
 
+Item 13a adds the incident-only grants ([`incident-powers.md`](incident-powers.md)): `incident-agent-staging` holds `restart_service` and `request_rollback` with `when: [incident_open]`, and nobody else holds them. The containers server works the condition out with GitHub (an open incident the monitoring server opened); without one, the call is refused with `PERMISSION_DENIED … condition not met: incident_open`, audited as refused. Inside the tool, the server checks the named incident again. The runbooks (`containers://runbooks/*`, prompts `runbook-*`) go to the incident agent and to every role built on `observer`.
+
 On `monitoring` (item 12a, [`monitoring-server.md`](monitoring-server.md)):
 
 | Identity | `check_alert_status`, `query_pipeline_metrics`, `get_delivery_metrics`, `get_incidents`, `get_notifications`, `get_security_alerts` (item 12b) | `send_alert` | `create_incident` | `update_incident` | `resolve_incident` |

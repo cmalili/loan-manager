@@ -240,7 +240,7 @@ Item 12b added the monitoring agent ([`monitoring-agent.md`](monitoring-agent.md
 
 ### 4.5 `containers` (container orchestration)
 
-Wraps the rootless Docker daemon that runs staging. Credentials: the `lmops` Docker socket, and GitHub App `lm-ops-reader` (read-only: CI results and approval checks). Built in item 10a; how to run it is in [`containers.md`](containers.md).
+Wraps the rootless Docker daemon that runs staging. Credentials: the `lmops` Docker socket, and GitHub App `lm-ops-reader` (read-only: CI results, approval checks and, from item 13a, the incidents repository). Built in item 10a; how to run it is in [`containers.md`](containers.md). The incident-only actions are item 13a ([`incident-powers.md`](incident-powers.md)).
 
 | Tool | What it does | Kind |
 |---|---|---|
@@ -252,11 +252,12 @@ Wraps the rootless Docker daemon that runs staging. Credentials: the `lmops` Doc
 | `get_deployment_status` | Steps and result of a deployment | Read |
 | `rollback_application` | Redeploys an earlier, successfully deployed commit | Write; approval |
 | `backup_database` | `pg_dump` of staging into the backup folder | Write |
-| `restart_service` | Restarts `backend` or `frontend` | Item 13: for the incident agent, only during an incident |
+| `restart_service` | Restarts `backend` or `frontend`; a deployment of kind `restart`, holding the deploy lock (D67); at most 2 per service per incident (D68) | Write; incident agent only, while the named incident is open (item 13a, D66) |
+| `request_rollback` | Queues `rollback_requested` for the deployment agent, naming the last good commit (D70) | Write; incident agent only, during an open incident (item 13a) |
 | `scale_service` | Sets the number of `backend` replicas (1 to 3) | Item 17: needs the load balancer |
 | `restore_database` | Restores a named backup | Item 18: approval |
 
-Resources: staging runbooks. Prompts: one per runbook (item 13).
+Resources: the staging runbooks in `docs/ops/runbooks` (staging down, database down, high error rate), read from `master`. Prompts: one per runbook (item 13a).
 
 `deploy_application` steps, as built:
 
@@ -269,7 +270,7 @@ Resources: staging runbooks. Prompts: one per runbook (item 13).
 7. Wait for `/ready` and the frontend, then run the smoke test: log in, list borrowers (the fake ones must be there), overdue loans, dashboard.
 8. On success, remove the `-previous` containers. If anything fails after the switch, the previous containers come back by themselves (status `reverted`), and the failing backend's last log lines are kept in the record.
 
-A migration that already ran is not reverted automatically: the previous images run on the migrated database, and the report says so. Restoring the database needs approval (item 18). Migrations should therefore stay backward-compatible: add first, remove later. A rollback skips migrations for the same reason. Checking for an open incident before a deploy arrives with incidents (items 12 and 13).
+A migration that already ran is not reverted automatically: the previous images run on the migrated database, and the report says so. Restoring the database needs approval (item 18). Migrations should therefore stay backward-compatible: add first, remove later. A rollback skips migrations for the same reason. While an incident is open, `plan_deploy` blocks deploys but not rollbacks (item 13a, D69).
 
 This server only touches the app services (`backend`, `frontend`), plus backups and restores of the staging database. The database container, the ops store and the monitoring stack belong to Terraform (section 4.6).
 
@@ -322,7 +323,7 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 |---|---|
 | Freeze switch on | Every write refused, for every identity |
 | CI red on `master` | No deploys (rollbacks still allowed) |
-| Alert-opened incident open | Incident agent may restart app services and request a rollback; deploys blocked |
+| Alert-opened incident open | Incident agent may restart app services and request a rollback; deploys blocked (item 13a: policy condition `incident_open`, checked by the `containers` server with GitHub) |
 | Deploy in progress | Lock held; other deploys, rollbacks and restarts wait |
 | Identity's hourly budget used up | That identity's writes refused until the window resets |
 
@@ -379,7 +380,7 @@ Every server writes one JSON line per call: time, correlation ID, identity, role
 | GitHub App `lm-ops-cicd` | `cicd` | Actions, contents and pull requests read (item 3); Actions write and issues write for reruns, cancels, dispatches and escalations (item 5) | Installation tokens last at most an hour and cover this repository only; reads use a read-only token, and only write tools get the token with write permissions; private key rotated quarterly |
 | GitHub App `lm-ops-git` | `git` | Pull requests read and write; contents and checks read (item 6). Contents write arrives with Git operations (item 14) | Same; reads use a read-only token |
 | GitHub App `lm-ops-monitoring` | `monitoring` | Issues read and write, on the private incidents repository only, where it is installed (item 12a) | Same; reads use a read-only token |
-| GitHub App `lm-ops-reader` | `containers`, `iac` | Actions, contents and metadata read: CI results and approval checks (item 10a) | Same |
+| GitHub App `lm-ops-reader` | `containers`, `iac` | Actions, contents and metadata read: CI results and approval checks (item 10a); issues read on the private incidents repository, where it's installed too: is an incident open (item 13a, D66) | Same |
 | Agent keys (5) | Each agent; the Claude app | Its own role | Rotated quarterly, or at once if exposed |
 | Model API key | Agent runtime (`~lmops/.config/lm-ops/openai.key`) | Model calls, within the weekly cap | A separate OpenAI project for lm-ops; rotated if exposed |
 | ntfy topic (`~lmops/.config/lm-ops/ntfy.topic`, item 12a) | `monitoring` | Posting (and reading) notifications on that topic | The topic is a password: 20 or more random characters, sent only in request bodies; rotated if exposed |
@@ -408,8 +409,8 @@ The permissions listed are planned minimums. Exact permission names are confirme
 | `master_green` | GitHub webhook (`workflow_run`, succeeded on `master`) | Deployment agent (item 10b) |
 | `monitor_staging` | The dispatcher's timer, every 5 minutes (item 12b); none while frozen (D65) | Monitoring agent, which works out what changed itself (D61); the dispatcher reports each run to Healthchecks.io (D64) |
 | `incident_opened` | `monitoring` server, after it opened an incident (item 12a); no one else may publish it | Incident agent (item 13; skipped until then) |
-| `incident_updated` | `monitoring` server (item 13) | Incident agent |
-| `rollback_requested` | Incident agent | Deployment agent |
+| `incident_updated` | `monitoring` server, when anyone but the incident agent adds a timeline entry (item 13a, D71) | Incident agent (item 13b; skipped until then) |
+| `rollback_requested` | `containers` server, when the incident agent calls `request_rollback` (item 13a, D70) | Deployment agent (item 13b; skipped until then) |
 | `approval_decided` | GitHub (an approval run finished: approved or rejected), webhook or poller | The deployment agent, for deploy approvals it asked for (item 10b); later the agents that ask for merges and applies |
 | Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min; item 11b: `export_metrics` every 5 min; item 12b: `monitor_staging` every 5 min); systemd timers from item 17 | The poller, the metrics exporter and the monitoring agent; later the deployment agent's maintenance |
 
@@ -487,10 +488,11 @@ sequenceDiagram
     MO->>Q: incident_opened
     MA->>MO: send_alert(critical, the incident linked)
     Q->>IA: incident_opened
-    IA->>CO: restart_service(backend)
-    CO->>MO: confirm an alert-opened incident is open
+    IA->>CO: restart_service(backend, the incident)
+    CO->>CO: check with GitHub: open, and opened by the monitoring server (D66)
     CO-->>IA: restarted, still failing
-    IA->>Q: rollback_requested
+    IA->>CO: request_rollback(the incident)
+    CO->>Q: rollback_requested (the last good commit)
     Q->>DA: rollback_requested
     DA->>CO: rollback_application(previous commit), after approval
     Q->>MA: monitor_staging, after StagingDown clears
@@ -639,6 +641,12 @@ Item 19 adds a test for each mitigation that can be tested.
 | D63 | The model only groups new critical and high alerts and words their pushes; rules decide the rest: a critical group always opens an incident, a high group only when the model asks, and the rules group by rule group when there's no answer | Grouping and wording is where judgment helps (one push per cause); what matters stays a rule; quiet runs make no model call | The model choosing severity or routing (it could hide a critical alert); no model (pushes worded from rule annotations only) |
 | D64 | The heartbeat comes from the dispatcher: after each monitoring run it posts the run's exit status and summary to a Healthchecks.io check whose ping URL only the dispatcher holds | A monitor can't vouch for itself; the dispatcher reports what the run did, and silence (the laptop asleep, the dispatcher stopped) fails the check from outside | The agent pinging (it could report success while broken, and would hold another secret); a Prometheus watchdog alert (it stops with the laptop) |
 | D65 | While frozen, the dispatcher queues no writing timer events, and it pings Healthchecks with a failure saying monitoring is paused | Pushes are writes and would be refused; queued runs would pile up one per slot and all run afterwards; the check going down tells Christopher monitoring is off | Running frozen (every push refused: the same signal, without the reason); exempting notifications from the freeze (a runaway agent could go on notifying) |
+| D66 | The `containers` server checks incidents itself: it reads the private incidents repository as `lm-ops-reader`, and an incident counts only if the monitoring server's App opened it, with its marker, and it's open. The policy condition `incident_open` (any such incident open, cached 30 s) gates the grants; the tool checks the named incident again, uncached | The server doing the work verifies, as with approvals (D29); the same rule as the monitoring server's, in shared code; a copied marker or a hand-made issue unlocks nothing (T2) | Asking the monitoring server (a second server's word, and a server-to-server identity); a flag in the ops store (any writer of the store could set it) |
+| D67 | A restart is a deployment of kind `restart`: the same row, the same lock, the deployed commit, so it never changes what staging should run; the metrics count only deploys and rollbacks | A restart mid-deploy is refused and the reverse (T16), with no second lock; the record shows next to the deploys | A separate restarts table with its own lock |
+| D68 | At most 2 restarts per service per incident, failed ones included | A restart loop is the classic runaway incident agent; after two, a rollback or a person is the next step | No limit beyond the hourly budget (10 writes) |
+| D69 | Deploys wait while an incident is open; rollbacks don't. The deployment agent doesn't retry them: the next green `master` deploys | Changing staging mid-incident hides the cause and can make it worse; a rollback is how an incident ends | Blocking rollbacks too; retrying deploys until the incident closes (an incident can last hours) |
+| D70 | The incident agent only requests a rollback: `request_rollback` queues `rollback_requested`, naming the newest commit that deployed successfully other than the current one and any rolled back from; the deployment agent asks Christopher and rolls back (item 13b) | Rollbacks stay with the agent that deploys, behind an approval; the server, not the agent, picks the target | The incident agent calling `rollback_application` (deploy powers for the wrong agent) |
+| D71 | The monitoring server queues `incident_updated` when anyone but the incident agent adds a timeline entry | The incident agent hears that alerts cleared (the monitoring agent's entry) without waking itself | Polling the incidents repository; an `alert_changed` event (D61) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -656,7 +664,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 10. `containers` server and deployment agent (reported as 10a, the server and deploys, and 10b, the agent)
 11. Observability stack (reported as 11a, Prometheus, Grafana and staging alerts, and 11b, CI and delivery metrics)
 12. `monitoring` server and monitoring agent (reported as 12a, the server, and 12b, the agent)
-13. Incident agent for staging incidents
+13. Incident agent for staging incidents (reported as 13a, the incident-only powers on the servers, and 13b, the agent)
 14. Git operations
 15. `iac` server: plan, apply, drift
 16. Resilience and performance

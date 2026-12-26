@@ -7,6 +7,7 @@ real ones; deployments and approvals use a real ops store (store_support).
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import struct
 import unittest
@@ -259,6 +260,19 @@ class FakeGitHub:
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         path = url.path.removeprefix(f"/repos/{REPO}")
         parts = path.strip("/").split("/")
+        if parts[0] == "contents":
+            # Files on the default branch, as this checkout has them (item 13a:
+            # the runbooks).
+            found = Path(__file__).resolve().parents[2] / "/".join(parts[1:])
+            if query.get("ref") != "master" or not found.is_file():
+                return httpx2.Response(404, json={"message": "Not Found"})
+            return httpx2.Response(
+                200,
+                json={
+                    "encoding": "base64",
+                    "content": base64.b64encode(found.read_bytes()).decode(),
+                },
+            )
         if parts[0] == "commits" and len(parts) == 2:
             if parts[1] in self.master + self.branch:
                 return httpx2.Response(200, json={"sha": parts[1]})

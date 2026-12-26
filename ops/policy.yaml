@@ -66,6 +66,8 @@ roles:
         resources: ["git://docs/*", "git://rules"]
       containers: # item 10: status, logs, health, plans, deployments
         tools: ["@read"]
+        resources: ["containers://runbooks/*"] # item 13a
+        prompts: [runbook-staging-down, runbook-database-down, runbook-high-error-rate]
       monitoring: # item 12: alerts, metrics, delivery metrics, incidents
         tools: ["@read"]
         resources: ["monitoring://*"]
@@ -137,8 +139,21 @@ roles:
       git: # design 5.2: the incident agent reads source control
         tools: ["@read"]
         resources: ["git://docs/*", "git://rules"]
-      containers: # restarts, only during an incident, arrive with item 13
-        tools: [get_service_status, get_service_logs, check_health, get_deployment_status]
+      containers:
+        tools:
+          - get_service_status
+          - get_service_logs
+          - check_health
+          - get_deployment_status
+          # Item 13a: only while an incident the monitoring server opened is
+          # open. The containers server checks that with GitHub itself, and
+          # checks the named incident again inside the tool (D66).
+          - name: restart_service
+            when: [incident_open]
+          - name: request_rollback
+            when: [incident_open]
+        resources: ["containers://runbooks/*"]
+        prompts: [runbook-staging-down, runbook-database-down, runbook-high-error-rate]
       monitoring: # item 12; the incident agent works on incidents from item 13
         tools:
           - "@read"
