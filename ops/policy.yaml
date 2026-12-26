@@ -118,6 +118,14 @@ roles:
           - deploy_application
           - { name: rollback_application, approval: required }
           - backup_database
+      # Item 13b: a rollback that an incident asked for. The agent checks the
+      # incident is still open before it rolls back, and writes the approval
+      # request and the outcome to its timeline, which wakes the incident
+      # agent (D71, D77).
+      monitoring:
+        tools:
+          - get_incidents
+          - update_incident
 
   incident:
     description: Diagnoses pipeline failures and staging incidents

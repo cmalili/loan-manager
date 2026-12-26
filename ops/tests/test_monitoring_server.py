@@ -13,6 +13,7 @@ import gzip
 import json
 import re
 import unittest
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -31,8 +32,8 @@ from ops.common.prometheus import PrometheusClient
 from ops.common.settings import ConfigError
 from ops.console.call import run
 from ops.events import queue
-from ops.events.dispatcher import Dispatcher
-from ops.events.model import SERVER_MONITORING, NewEvent
+from ops.events.dispatcher import HANDLERS, Dispatcher
+from ops.events.model import SERVER_MONITORING, TYPES, NewEvent
 from ops.events.queue import PublishRefused, enqueue
 from ops.servers.monitoring.config import (
     RULES_DIR,
@@ -314,6 +315,47 @@ def client(handler: Any) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
 
 
+@dataclass
+class MonitoringStack:
+    """The monitoring server on its fakes, for other servers' and agents' tests."""
+
+    service: MonitoringService
+    server: Any
+    prometheus: FakePrometheus
+    incidents: FakeIncidentRepo
+    ntfy: FakeNtfy
+
+
+def monitoring_stack(
+    tmp: Path, store: Any, store_settings: Any, *, policy: Policy, clock: Clock
+) -> MonitoringStack:
+    prometheus = FakePrometheus(clock)
+    incidents = FakeIncidentRepo(clock)
+    ntfy = FakeNtfy()
+    settings = settings_for(tmp, store_settings)
+    service = MonitoringService(
+        settings,
+        prometheus=PrometheusClient(settings.prometheus_url, http=client(prometheus)),
+        incidents=IncidentRepo(
+            GitHubClient(
+                INCIDENTS, StaticTokenAuth("test-token"), http=client(incidents)
+            ),
+            bot_login=BOT,
+        ),
+        ntfy=NtfyClient(settings.ntfy_url, TOPIC, http=client(ntfy)),
+        store=store,
+        policy=lambda: policy,
+        clock=clock,
+    )
+    server = build_server(
+        service,
+        verifier=KeyVerifier(load_identities(tmp / "identities.json")),
+        policy=lambda: policy,
+        guard=WriteGuard(store, "monitoring", lambda: policy),
+    )
+    return MonitoringStack(service, server, prometheus, incidents, ntfy)
+
+
 @needs_store
 class MonitoringServerTests(StoreTestCase):
     async def asyncSetUp(self) -> None:
@@ -426,7 +468,11 @@ class MonitoringServerTests(StoreTestCase):
         )
         # The console reads; it no longer inherits the monitor's writes.
         self.assertEqual(await self.tools("operator-console"), reads)
-        self.assertEqual(await self.tools("deployment-agent-staging"), set())
+        # Item 13b: a rollback's incident, its state and its timeline.
+        self.assertEqual(
+            await self.tools("deployment-agent-staging"),
+            {"get_incidents", "update_incident"},
+        )
         self.assertEqual(await self.tools("pr-review-agent"), set())
 
     async def test_only_the_monitor_opens_incidents(self) -> None:
@@ -1414,11 +1460,12 @@ class IncidentEventTests(StoreTestCase):
 
         event = await claim(self.store)
         assert event is not None and event.id == event_id
-        dispatcher = Dispatcher.__new__(Dispatcher)
+        # Item 13b: the incident agent works it, with a checked number.
+        self.assertEqual(TYPES["incident_opened"].handler, "incident-agent")
         self.assertEqual(
-            dispatcher.command(event),
-            "nothing handles incident_opened yet (item 13b adds the incident agent's staging work)",
+            HANDLERS["incident-agent"].args(event.payload), ["--incident", "9"]
         )
+        dispatcher = Dispatcher.__new__(Dispatcher)
         # A type this dispatcher's code doesn't know (published by newer code) is
         # skipped with a hint, instead of stopping the dispatcher.
         unknown = event.__class__(**{**event.__dict__, "type": "something_new"})

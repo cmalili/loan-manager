@@ -615,12 +615,14 @@ class ContainersService:
                 f"{short(sha)} is older than the deployed {short(current.sha if current else None)}; "
                 "going back is rollback_application (it skips migrations)"
             )
+        incident = None
         if kind == "rollback":
             earlier = await self._store_call(deployments.succeeded_shas(store))
             if sha not in earlier:
                 blockers.append(f"{short(sha)} was never deployed successfully")
             elif current is not None and sha == current.sha:
                 blockers.append(f"{short(sha)} is already the deployed commit")
+            incident = await self._requested_for(sha)
 
         what = "Roll back to" if kind == "rollback" else "Deploy"
         summary = (
@@ -629,6 +631,7 @@ class ContainersService:
             f"currently {short(current.sha if current else None)}, {direction}"
             + (f"; risk {risk.score} ({risk.level})" if risk else "")
             + (f"; {len(migrations)} migration(s)" if migrations else "")
+            + (f"; asked for by incident #{incident}" if incident else "")
             + ". "
             + ("Blocked: " + "; ".join(blockers) + "." if blockers else "Ready.")
             + (
@@ -663,7 +666,22 @@ class ContainersService:
             approval_reasons=reasons,
             blockers=blockers,
             summary=summary,
+            incident=incident,
         )
+
+    async def _requested_for(self, sha: str) -> int | None:
+        """The incident that asked for a rollback to this commit (item 13b, D77):
+        this server's own rollback_requested event, within the approval window.
+        Best effort: without it the rollback is simply not linked."""
+        from ops.events.queue import requested_rollback
+
+        try:
+            return await requested_rollback(
+                self._need_store(), sha, hours=self._policy().approvals.expire_hours
+            )
+        except StoreError as err:
+            logging.warning("Rollback request lookup failed: %s", err)
+            return None
 
     # ---- incidents (item 13a, D66) --------------------------------------------
 
@@ -979,7 +997,9 @@ class ContainersService:
             finished_at=d.finished_at.isoformat(timespec="seconds")
             if d.finished_at
             else None,
-            summary=summary,
+            summary=summary
+            + (f" Asked for by incident #{d.incident}." if d.incident else ""),
+            incident=d.incident,
         )
 
     async def deployment(self, deployment_id: int) -> DeploymentInfo:
@@ -1027,6 +1047,8 @@ class ContainersService:
                 requested_by=requested_by,
                 correlation_id=correlation_id,
                 approval_run_id=approval_run_id,
+                # A rollback keeps the incident that asked for it (D77).
+                incident=plan.incident if plan.kind == "rollback" else None,
             )
         )
         if deployment_id is None:

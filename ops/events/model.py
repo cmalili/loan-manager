@@ -54,32 +54,24 @@ TYPES: dict[str, EventType] = {
         # the digest. It sends notifications, so it doesn't run while frozen.
         EventType("monitor_staging", 2, "monitoring-agent", frozenset({TIMER})),
         # The monitoring server opened an incident for firing alerts (item 12a);
-        # only it may publish this. The incident agent handles it from item 13.
+        # only it may publish this. The incident agent works it (item 13b).
         EventType(
-            "incident_opened",
-            1,
-            None,
-            frozenset({SERVER_MONITORING}),
-            later="item 13b adds the incident agent's staging work",
+            "incident_opened", 1, "incident-agent", frozenset({SERVER_MONITORING})
         ),
         # Someone other than the incident agent added a timeline entry, such
-        # as the monitoring agent's "cleared" (item 13a, D71).
+        # as the monitoring agent's "cleared" or the deployment agent's
+        # rollback (item 13a, D71): the incident agent looks again (item 13b).
         EventType(
-            "incident_updated",
-            1,
-            None,
-            frozenset({SERVER_MONITORING}),
-            later="item 13b adds the incident agent's staging work",
+            "incident_updated", 1, "incident-agent", frozenset({SERVER_MONITORING})
         ),
         # The incident agent asked for a rollback (request_rollback on the
         # containers server, item 13a, D70); the deployment agent asks
-        # Christopher and rolls back.
+        # Christopher to approve it (item 13b).
         EventType(
             "rollback_requested",
             1,
-            None,
+            "deployment-agent",
             frozenset({SERVER_CONTAINERS}),
-            later="item 13b: the deployment agent handles rollback requests",
         ),
     )
 }
@@ -145,7 +137,11 @@ def approval_events(
         "conclusion": run.get("conclusion"),
     }
     commit = _COMMIT_TARGET.match(subject.target)
-    if subject.action == "deploy" and commit and commit[1] == subject.fingerprint:
+    if (
+        subject.action in ("deploy", "rollback")  # rollbacks: item 13b
+        and commit
+        and commit[1] == subject.fingerprint
+    ):
         facts["sha"] = commit[1]
     return [NewEvent("approval_decided", f"approval:{facts['run_id']}", source, facts)]
 

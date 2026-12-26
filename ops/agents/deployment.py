@@ -1,8 +1,11 @@
-"""deployment-agent-staging v1: deploys green builds of master to staging (item 10b).
+"""deployment-agent-staging: deploys green builds of master to staging (item 10b),
+and rolls staging back when an incident asks (item 13b).
 
   python -m ops.agents.deployment --env-file ~/.config/lm-ops/deployment-agent.env --sha SHA
   python -m ops.agents.deployment --env-file ... --sha SHA --request-id apr-...
   python -m ops.agents.deployment --env-file ... --master     (master's newest green commit)
+  python -m ops.agents.deployment --env-file ... --rollback-to SHA --incident N
+  python -m ops.agents.deployment --env-file ... --rollback-to SHA --request-id apr-...
       --dry-run   decide, but neither deploy nor ask for an approval
       --no-ai     the servers' rules only, no model call
       --json      print the report as JSON
@@ -21,7 +24,16 @@ The containers server's plan decides what must happen, and the agent follows it:
   can only add caution); then deploy, follow the deployment to its end, and
   hand a failed one to a person in the audit log.
 
-Started by the dispatcher on master_green and approval_decided events.
+Rollbacks (item 13b, D77): on rollback_requested (--rollback-to, --incident),
+the agent plans the rollback and asks Christopher to approve it; on his
+approval (approval_decided, --request-id) it rolls back and follows it. The
+containers server links the rollback to the incident that asked for it. The
+agent writes each step to the incident's timeline (which wakes the incident
+agent), skips a rollback whose incident was resolved in the meantime, and
+writes "No rollback: ..." when one won't happen.
+
+Started by the dispatcher on master_green, approval_decided and
+rollback_requested events.
 """
 
 from __future__ import annotations
@@ -34,6 +46,7 @@ import os
 import re
 import sys
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -61,6 +74,7 @@ NEEDED_CICD_TOOLS = {
     "request_approval",
     "log_audit_event",
 }
+NEEDED_MONITORING_TOOLS = {"get_incidents", "update_incident"}  # item 13b
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REQUEST_ID = re.compile(r"^apr-[0-9a-f]{12}$")
 # Blockers that clear by themselves: try again later.
@@ -135,6 +149,8 @@ class Report:
     identity: str
     correlation_id: str
     dry_run: bool = False
+    kind: str = "deploy"  # deploy, or rollback (item 13b)
+    incident: int | None = None  # the incident a rollback is for
     sha: str | None = None
     request_id: str | None = None
     approval: dict[str, Any] | None = None
@@ -147,6 +163,7 @@ class Report:
     deployment: dict[str, Any] | None = None
     retry: bool = False  # blocked for now: the dispatcher should try again
     error: str | None = None
+    notes: list[str] = field(default_factory=list)
     summary: str = ""
 
 
@@ -481,8 +498,30 @@ async def _deploy(
         else:
             report.error = _failed("deploy_application", started)
         return
-    deployment_id = started.data["deployment_id"]
+    await _follow(
+        report,
+        settings,
+        cicd,
+        containers,
+        started.data["deployment_id"],
+        sha,
+        sleep=sleep,
+        poll_s=poll_s,
+    )
 
+
+async def _follow(
+    report: Report,
+    settings: AgentSettings,
+    cicd: McpSession,
+    containers: McpSession,
+    deployment_id: int,
+    sha: str,
+    *,
+    sleep: Callable[[float], Awaitable[None]],
+    poll_s: float,
+) -> dict[str, Any]:
+    """Follows a deployment to its end; a failed one goes to a person."""
     info: dict[str, Any] = {"id": deployment_id, "status": "running"}
     waited = 0.0
     while True:
@@ -509,17 +548,301 @@ async def _deploy(
             else " Staging needs a person."
         )
         error = str(info.get("error") or "")[:100]
+        what = "Rollback" if report.kind == "rollback" else "Deployment"
         noted = await cicd.call(
             "log_audit_event",
             {
                 "kind": "handoff",
-                "summary": f"Deployment #{deployment_id} of {short(sha)} "
+                "summary": f"{what} #{deployment_id} of {short(sha)} "
                 f"{info['status']}: {error}.{back}"[:200],
                 "ref": f"commit:{sha}",
             },
         )
         report.actions.append(
             {"tool": "log_audit_event", "ok": noted.ok, "result": noted.data}
+        )
+    return info
+
+
+# ---- rollbacks an incident asked for (item 13b) ---------------------------------
+
+
+def interpret_rollback(
+    plan: dict[str, Any], *, approved: bool
+) -> tuple[str, str, bool]:
+    """(decision, why, retry): "wait" (blocked for now), "none" (it won't
+    happen), "ask" (no approval yet) or "rollback" (approved: roll back now)."""
+    blockers: list[str] = plan["blockers"]
+    if blockers:
+        if all(TRANSIENT.search(b) for b in blockers):
+            return "wait", "; ".join(blockers), True
+        return "none", "blocked: " + "; ".join(blockers), False
+    if approved:
+        return "rollback", "Christopher approved it", False
+    return "ask", "; ".join(plan["approval_reasons"]), False
+
+
+class Timeline:
+    """The incident's record on the monitoring server, opened when first
+    needed: a rollback Christopher approved doesn't wait for that server."""
+
+    def __init__(
+        self,
+        settings: AgentSettings,
+        report: Report,
+        stack: AsyncExitStack,
+        common: dict[str, Any],
+    ) -> None:
+        self.settings = settings
+        self.report = report
+        self.stack = stack
+        self.common = common
+        self._session: McpSession | None = None
+        self._problem: str | None = None
+
+    async def session(self) -> McpSession | None:
+        if self._session is None and self._problem is None:
+            try:
+                self._session = await self.stack.enter_async_context(
+                    McpSession(
+                        self.settings.monitoring_url,
+                        read_key_file(self.settings.key_file),
+                        read_timeout_s=self.settings.monitoring_timeout_s,
+                        **self.common,
+                    )
+                )
+            except SessionError as err:
+                self._problem = f"{err.code}: {err.message}"
+                self.report.notes.append(f"monitoring server: {self._problem}")
+        return self._session
+
+    async def state(self, number: int) -> str | None:
+        """open, resolved, or None when it can't be told."""
+        session = await self.session()
+        if session is None:
+            return None
+        found = await session.call("get_incidents", {"number": number})
+        if not found.ok:
+            self.report.notes.append(_failed("get_incidents", found))
+            return None
+        return str(found.data["incidents"][0]["state"])
+
+    async def write(self, number: int, kind: str, text: str, reason: str) -> None:
+        if self.report.dry_run:
+            return
+        session = await self.session()
+        if session is None:
+            return
+        written = await session.call(
+            "update_incident",
+            {"number": number, "kind": kind, "text": text[:1500], "reason": reason},
+        )
+        self.report.actions.append(
+            {"tool": "update_incident", "ok": written.ok, "result": written.data}
+        )
+        if not written.ok:
+            self.report.notes.append(_failed("update_incident", written))
+
+
+async def handle_rollback(
+    settings: AgentSettings,
+    *,
+    sha: str,
+    incident: int | None = None,
+    request_id: str | None = None,
+    dry_run: bool = False,
+    transport: Any = None,
+    cid: str | None = None,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    poll_s: float = 5.0,
+) -> Report:
+    key = read_key_file(settings.key_file)
+    cid = cid or correlation_id(settings.identity, f"rollback-{short(sha)}")
+    report = Report(
+        identity=settings.identity,
+        correlation_id=cid,
+        dry_run=dry_run,
+        kind="rollback",
+        incident=incident,
+        sha=sha,
+        request_id=request_id,
+    )
+    common = {
+        "identity": settings.identity,
+        "correlation_id": cid,
+        "transport": transport,
+    }
+    async with (
+        McpSession(
+            settings.cicd_url, key, read_timeout_s=settings.cicd_timeout_s, **common
+        ) as cicd,
+        McpSession(
+            settings.containers_url,
+            key,
+            read_timeout_s=settings.containers_timeout_s,
+            **common,
+        ) as containers,
+        AsyncExitStack() as stack,
+    ):
+        timeline = Timeline(settings, report, stack, common)
+        await _roll_back(
+            report, settings, cicd, containers, timeline, sleep=sleep, poll_s=poll_s
+        )
+    report.summary = summarize(report)
+    return report
+
+
+async def _roll_back(
+    report: Report,
+    settings: AgentSettings,
+    cicd: McpSession,
+    containers: McpSession,
+    timeline: Timeline,
+    *,
+    sleep: Callable[[float], Awaitable[None]],
+    poll_s: float,
+) -> None:
+    sha = report.sha
+    assert sha is not None
+    planned = await containers.call("plan_deploy", {"sha": sha, "kind": "rollback"})
+    if not planned.ok:
+        report.error = _failed("plan_deploy", planned)
+        return
+    plan = report.plan = planned.data
+    # The containers server's own link wins over the event's number (D77).
+    report.incident = plan.get("incident") or report.incident
+    number = report.incident
+
+    async def no_rollback(why: str) -> None:
+        if number:
+            await timeline.write(
+                number, "note", f"No rollback: {why}.", "the rollback won't happen"
+            )
+
+    approved = False
+    if report.request_id:
+        checked = await cicd.call("check_approval", {"request_id": report.request_id})
+        if not checked.ok:
+            report.error = _failed("check_approval", checked)
+            return
+        a = checked.data
+        report.approval = {
+            k: a.get(k)
+            for k in ("status", "requested_by", "action", "target", "approver", "url")
+        }
+        if a["requested_by"] != settings.identity:
+            report.decision = "none"
+            report.why = (
+                f"{report.request_id} was requested by {a['requested_by']}: "
+                "rolling back is theirs to do"
+            )
+            return
+        if a["action"] != "rollback" or a["target"] != f"commit:{sha}":
+            report.decision = "none"
+            report.why = f"{report.request_id} is for {a['action']} {a['target']}, not this rollback"
+            return
+        if a["status"] != "approved":
+            report.decision = "none"
+            report.why = f"{report.request_id} is {a['status']}"
+            if a["status"] in ("rejected", "expired", "invalid"):
+                await no_rollback(
+                    f"Christopher's approval {report.request_id} is {a['status']}"
+                )
+            return
+        approved = True
+
+    if number and await timeline.state(number) == "resolved":
+        report.decision = "none"
+        report.why = (
+            f"incident #{number} was resolved before the rollback could run: "
+            "nothing rolled back"
+        )
+        return
+
+    report.decision, report.why, report.retry = interpret_rollback(
+        plan, approved=approved
+    )
+    if report.decision == "none":
+        await no_rollback(report.why)
+    if report.decision in ("none", "wait") or report.dry_run:
+        return
+    if report.decision == "ask":
+        await _ask_rollback(report, cicd, timeline, plan)
+        return
+
+    reason = f"Deployment agent: incident #{number}" if number else "Deployment agent"
+    started = await containers.call(
+        "rollback_application",
+        {
+            "sha": sha,
+            "reason": f"{reason}: Christopher approved {report.request_id}"[:300],
+        },
+    )
+    report.actions.append(
+        {"tool": "rollback_application", "ok": started.ok, "result": started.data}
+    )
+    if not started.ok:
+        message = str(started.data.get("message", ""))
+        if started.error_code == "CONFLICT" and TRANSIENT.search(message):
+            report.decision, report.why, report.retry = "wait", message, True
+            return
+        report.error = _failed("rollback_application", started)
+        await no_rollback(f"the containers server refused it: {message[:200]}")
+        return
+    info = await _follow(
+        report,
+        settings,
+        cicd,
+        containers,
+        started.data["deployment_id"],
+        sha,
+        sleep=sleep,
+        poll_s=poll_s,
+    )
+    if number:
+        previous = short(info.get("previous_sha") or plan.get("current_sha"))
+        status = info["status"]
+        text = f"Rollback #{info['id']} from {previous} to {short(sha)} {status}."
+        error = str(info.get("error") or "")[:200]
+        text += {
+            "succeeded": f" Staging runs {short(sha)}.",
+            "reverted": f" {error} Staging is back on {previous}.",
+            "failed": f" {error} Staging needs a person.",
+        }.get(status, " It was still running when the agent stopped following it.")
+        await timeline.write(number, "action", text, "the rollback finished")
+
+
+async def _ask_rollback(
+    report: Report, cicd: McpSession, timeline: Timeline, plan: dict[str, Any]
+) -> None:
+    sha, current, number = plan["sha"], plan.get("current_sha"), report.incident
+    what = f"roll back from {short(current)} to {short(sha)}"
+    reason = (
+        f"Incident #{number}: the incident agent asked to {what}"
+        if number
+        else f"Deployment agent: {what}"
+    )
+    asked = await cicd.call(
+        "request_approval",
+        {"action": "rollback", "target": f"commit:{sha}", "reason": reason[:300]},
+    )
+    report.actions.append(
+        {"tool": "request_approval", "ok": asked.ok, "result": asked.data}
+    )
+    if not asked.ok:
+        report.error = _failed("request_approval", asked)
+        return
+    report.request_id = asked.data["request_id"]
+    if number and asked.data.get("performed", True):
+        url = asked.data.get("url")
+        await timeline.write(
+            number,
+            "note",
+            f"Asked Christopher to approve the rollback from {short(current)} to "
+            f"{short(sha)} ({report.request_id})"
+            + (f": {url}" if url else "")
+            + ". The deployment agent rolls back once he approves.",
+            "rollback approval requested",
         )
 
 
@@ -529,12 +852,14 @@ def summarize(report: Report) -> str:
         return f"error: {report.error}"[:300]
     if report.deployment:
         d = report.deployment
-        return f"deployed {short(report.sha)}: deployment #{d['id']} {d['status']}"
+        verb = "rolled back to" if report.kind == "rollback" else "deployed"
+        return f"{verb} {short(report.sha)}: deployment #{d['id']} {d['status']}"
     if report.decision == "ask":
         verb = "would ask" if report.dry_run else f"asked for {report.request_id}"
         return f"{verb}: {report.why}"[:300]
-    if report.decision == "deploy" and report.dry_run:
-        return f"would deploy {short(report.sha)}: {report.why}"[:300]
+    if report.decision in ("deploy", "rollback") and report.dry_run:
+        verb = "would roll back to" if report.kind == "rollback" else "would deploy"
+        return f"{verb} {short(report.sha)}: {report.why}"[:300]
     label = {"wait": "waiting", "none": "nothing to do"}.get(
         report.decision, report.decision
     )
@@ -547,6 +872,12 @@ def render(report: Report) -> str:
 
 def _lines(report: Report) -> list[str]:
     out = [f"{report.identity} · correlation ID {report.correlation_id}"]
+    if report.kind == "rollback":
+        out.append(
+            f"Rollback to {short(report.sha)}"
+            + (f", for incident #{report.incident}" if report.incident else "")
+            + "."
+        )
     if report.approval:
         a = report.approval
         out.append(
@@ -587,6 +918,8 @@ def _lines(report: Report) -> list[str]:
         steps = ", ".join(f"{s['name']} {s['status']}" for s in d["steps"])
         out.append(f"Deployment #{d['id']}: {d['status']}. {d.get('summary') or ''}")
         out.append(f"  steps: {steps}")
+    for note in report.notes:
+        out.append(f"Note: {note}")
     if report.error:
         out.append(f"Error: {report.error}")
     return out
@@ -621,6 +954,22 @@ async def check(
         )
         return 1
     print(f"Server {settings.cicd_url}: OK (approvals and audit notes).")
+    async with McpSession(
+        settings.monitoring_url,
+        key,
+        identity=settings.identity,
+        correlation_id=correlation_id(settings.identity, "check"),
+        transport=transport,
+    ) as monitoring:
+        names = {tool.name for tool in await monitoring.tools()}
+    missing = NEEDED_MONITORING_TOOLS - names
+    if missing:
+        print(
+            f"MISSING tools on {settings.monitoring_url}: {', '.join(sorted(missing))}. "
+            f"Check the role of {settings.identity} in ops/policy.yaml (item 13b)."
+        )
+        return 1
+    print(f"Server {settings.monitoring_url}: OK (incident timelines, for rollbacks).")
     return 0
 
 
@@ -634,8 +983,15 @@ def main(argv: list[str] | None = None) -> int:
     target.add_argument(
         "--master", action="store_true", help="master's newest commit, if green"
     )
+    target.add_argument(
+        "--rollback-to", help="roll staging back to this commit (40 hex characters)"
+    )
     parser.add_argument(
-        "--request-id", help="an approval Christopher decided (apr-...), with --sha"
+        "--request-id",
+        help="an approval Christopher decided (apr-...), with --sha or --rollback-to",
+    )
+    parser.add_argument(
+        "--incident", type=int, help="with --rollback-to: the incident that asked"
     )
     parser.add_argument("--dry-run", action="store_true", help="decide, but don't act")
     parser.add_argument("--no-ai", action="store_true", help="rules only")
@@ -653,12 +1009,22 @@ def main(argv: list[str] | None = None) -> int:
         help="with --check: make one small model call",
     )
     args = parser.parse_args(argv)
-    if not args.check and not (args.sha or args.master):
-        parser.error("give --sha or --master (or --check)")
+    if not args.check and not (args.sha or args.master or args.rollback_to):
+        parser.error("give --sha, --master or --rollback-to (or --check)")
     if args.sha and not SHA.match(args.sha):
         parser.error("--sha: a full 40-character commit SHA")
-    if args.request_id and not (args.sha and REQUEST_ID.match(args.request_id)):
-        parser.error("--request-id: apr- and 12 hex characters, together with --sha")
+    if args.rollback_to and not SHA.match(args.rollback_to):
+        parser.error("--rollback-to: a full 40-character commit SHA")
+    if args.request_id and not (
+        (args.sha or args.rollback_to) and REQUEST_ID.match(args.request_id)
+    ):
+        parser.error(
+            "--request-id: apr- and 12 hex characters, together with --sha or --rollback-to"
+        )
+    if args.incident is not None and not (
+        args.rollback_to and 1 <= args.incident <= 10_000_000
+    ):
+        parser.error("--incident: the incident's number, together with --rollback-to")
     if args.correlation_id and not VALID_CORRELATION_ID.match(args.correlation_id):
         parser.error("--correlation-id: 8 to 64 letters, digits and . _ : -")
     logging.basicConfig(
@@ -668,6 +1034,23 @@ def main(argv: list[str] | None = None) -> int:
         settings = load_agent_settings(load_env(args.env_file, os.environ))
         if args.check:
             return asyncio.run(check(settings, call_model=args.check_model))
+        if args.rollback_to:
+            report = asyncio.run(
+                handle_rollback(
+                    settings,
+                    sha=args.rollback_to,
+                    incident=args.incident,
+                    request_id=args.request_id,
+                    dry_run=args.dry_run,
+                    cid=args.correlation_id,
+                )
+            )
+            print(
+                json.dumps(asdict(report), indent=2, default=str)
+                if args.json
+                else render(report)
+            )
+            return 1 if (report.error or report.retry) else 0
         report = asyncio.run(
             handle(
                 settings,

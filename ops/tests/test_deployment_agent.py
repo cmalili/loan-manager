@@ -53,9 +53,10 @@ from ops.tests.test_containers import (
     FakeWeb,
     settings_for,
 )
+from ops.tests.test_monitoring_server import monitoring_stack
 
 A, B, M, BRANCH = "a" * 40, "b" * 40, "e" * 40, "d" * 40
-CICD, CONTAINERS = 18101, 18104
+CICD, MONITORING, CONTAINERS = 18101, 18103, 18104
 
 
 class Router(httpx2.AsyncBaseTransport):
@@ -496,21 +497,36 @@ class DeploymentAgentTests(StoreTestCase):
         self.assertEqual(line["arguments"]["kind"], "handoff")
         self.assertIn("reverted", line["arguments"]["summary"])
 
-    async def test_check_lists_both_servers(self) -> None:
+    async def test_check_lists_the_three_servers(self) -> None:
+        # Item 13b: a rollback writes to its incident, on the monitoring server.
+        stack = monitoring_stack(
+            self.tmp,
+            self.store,
+            self.store_settings,
+            policy=Policy.from_file(POLICY_FILE),
+            clock=Clock(),
+        )
         out = io.StringIO()
-        async with (
-            running_app(self.cicd) as cicd,
-            running_app(self.containers) as containers,
-        ):
-            with redirect_stdout(out):
-                code = await check_agent(
-                    self.settings,
-                    call_model=False,
-                    transport=Router({CICD: cicd, CONTAINERS: containers}),
-                )
+        try:
+            async with (
+                running_app(self.cicd) as cicd,
+                running_app(self.containers) as containers,
+                running_app(stack.server) as monitoring,
+            ):
+                with redirect_stdout(out):
+                    code = await check_agent(
+                        self.settings,
+                        call_model=False,
+                        transport=Router(
+                            {CICD: cicd, CONTAINERS: containers, MONITORING: monitoring}
+                        ),
+                    )
+        finally:
+            await stack.service.aclose()
         self.assertEqual(code, 0, out.getvalue())
         self.assertIn("deploy_application", out.getvalue())
         self.assertIn("(approvals and audit notes)", out.getvalue())
+        self.assertIn("(incident timelines, for rollbacks)", out.getvalue())
 
     async def test_master_mode_takes_masters_newest_green_commit(self) -> None:
         await self.deployed(A)

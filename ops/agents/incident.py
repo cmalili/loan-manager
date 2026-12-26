@@ -1,18 +1,22 @@
-"""incident-agent-staging v1: handles a failed CI run (item 5).
+"""incident-agent-staging: failed CI runs (item 5) and staging incidents (item 13b).
 
   python -m ops.agents.incident --env-file ~/.config/lm-ops/incident-agent.env --run-id N
   python -m ops.agents.incident --env-file ... --branch test/ci-lint   (its latest run)
-      --dry-run   decide, but neither rerun nor escalate
+  python -m ops.agents.incident --env-file ... --incident N   (a staging incident)
+      --dry-run   decide, but neither act nor write anything
       --no-ai     rules only, no model call
       --json      print the report as JSON
   python -m ops.agents.incident --env-file ... --check [--check-model]
+
+Staging incidents are ops/agents/incident_staging.py. The rest of this file is
+the CI work:
 
 Rules first: the server's analyze_failure classifies each failed job and says
 whether the retry budget allows a rerun. The model is asked only about jobs
 the rules don't recognise, and it can only read. Its diagnosis can make the
 agent escalate instead of rerunning, never the reverse. Then the agent reruns
 the failed jobs (the server checks the budget again) or escalates the failure
-as a GitHub issue. Started by hand until item 7 starts it on events.
+as a GitHub issue. The dispatcher starts it on run_failed events (item 7).
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from ops.agents import incident_staging
 from ops.agents.common import check_agent, model_client, printable
 from ops.agents.config import AgentSettings, load_agent_settings
 from ops.agents.mcp import (
@@ -409,13 +414,16 @@ def _lines(report: Report) -> list[str]:
 async def check(
     settings: AgentSettings, *, call_model: bool, transport: Any = None
 ) -> int:
-    return await check_agent(
+    code = await check_agent(
         settings,
         url=settings.cicd_url,
         needed=NEEDED_TOOLS,
         call_model=call_model,
         transport=transport,
     )
+    if code != 0:
+        return code
+    return await incident_staging.check(settings, transport=transport)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -426,6 +434,9 @@ def main(argv: list[str] | None = None) -> int:
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--run-id", type=int, help="the failed run's ID")
     target.add_argument("--branch", help="handle the latest run on this branch")
+    target.add_argument(
+        "--incident", type=int, help="work this staging incident (its number)"
+    )
     parser.add_argument("--dry-run", action="store_true", help="decide, but don't act")
     parser.add_argument("--no-ai", action="store_true", help="rules only")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
@@ -443,7 +454,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if not args.check and args.run_id is None and args.branch is None:
-        parser.error("give --run-id or --branch (or --check)")
+        if args.incident is None:
+            parser.error("give --run-id, --branch or --incident (or --check)")
+    if args.incident is not None and not 1 <= args.incident <= 10_000_000:
+        parser.error("--incident: the incident's number")
     if args.correlation_id and not VALID_CORRELATION_ID.match(args.correlation_id):
         parser.error("--correlation-id: 8 to 64 letters, digits and . _ : -")
     logging.basicConfig(
@@ -453,6 +467,22 @@ def main(argv: list[str] | None = None) -> int:
         settings = load_agent_settings(load_env(args.env_file, os.environ))
         if args.check:
             return asyncio.run(check(settings, call_model=args.check_model))
+        if args.incident is not None:
+            staged = asyncio.run(
+                incident_staging.handle(
+                    settings,
+                    incident=args.incident,
+                    dry_run=args.dry_run,
+                    use_ai=not args.no_ai,
+                    cid=args.correlation_id,
+                )
+            )
+            print(
+                json.dumps(asdict(staged), indent=2, default=str)
+                if args.json
+                else incident_staging.render(staged)
+            )
+            return 1 if (staged.error or staged.retry) else 0
         report = asyncio.run(
             handle(
                 settings,

@@ -289,7 +289,8 @@ class RepositoryPolicyTests(unittest.IsolatedAsyncioTestCase):
             "monitoring-agent-staging": reads
             | {"send_alert", "create_incident", "update_incident"},
             "incident-agent-staging": reads | {"update_incident", "resolve_incident"},
-            "deployment-agent-staging": set(),
+            # Item 13b: the incident a rollback is for, and its timeline.
+            "deployment-agent-staging": {"get_incidents", "update_incident"},
             "pr-review-agent": set(),
             "event-poller": set(),
             "metrics-exporter": set(),

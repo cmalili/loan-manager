@@ -454,8 +454,9 @@ class IncidentPowerTests(StoreTestCase):
 @needs_store
 class IncidentEventTests(StoreTestCase):
     async def test_only_their_servers_publish_the_new_events(self) -> None:
-        self.assertIsNone(TYPES["incident_updated"].handler)
-        self.assertIsNone(TYPES["rollback_requested"].handler)
+        # Item 13b gives them their agents.
+        self.assertEqual(TYPES["incident_updated"].handler, "incident-agent")
+        self.assertEqual(TYPES["rollback_requested"].handler, "deployment-agent")
         for event_type, wrong in (
             ("rollback_requested", SERVER_MONITORING),
             ("incident_updated", SERVER_CONTAINERS),

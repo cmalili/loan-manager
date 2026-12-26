@@ -35,9 +35,14 @@ Its writes: `deploy_application`, `request_approval`, `log_audit_event`. They co
 | Event | Comes from | The agent gets |
 |---|---|---|
 | `master_green` | a `push` run of `ci.yml` on `master` that passed (webhook or poller) | `--sha <commit>` |
-| `approval_decided` | a finished run of `approval.yml` that request_approval started, approved or rejected (webhook or poller) | `--sha <commit> --request-id apr-...`, for deploy approvals only; others are skipped |
+| `approval_decided` | a finished run of `approval.yml` that request_approval started, approved or rejected (webhook or poller) | `--sha <commit> --request-id apr-...` for deploy approvals; `--rollback-to <commit> --request-id apr-...` for rollback approvals (item 13b); others are skipped |
+| `rollback_requested` | the containers server, when the incident agent asks for a rollback during an incident (item 13b) | `--rollback-to <commit> --incident N` |
 
 Approval runs never become `run_failed` events, even when a rejection ends them as failed. The event is only a hint: the agent asks `check_approval`, and the containers server checks the approval with GitHub again before it deploys.
+
+### Rollbacks an incident asks for (item 13b)
+
+On `rollback_requested` the agent plans the rollback (`plan_deploy`, kind `rollback`) and asks Christopher to approve it; on his approval it rolls back (`rollback_application`) and follows it like a deploy. Each step goes to the incident's timeline (`update_incident` on the monitoring server), which wakes the incident agent. It skips a rollback whose incident was resolved before the approval came, and writes `No rollback: …` when one won't happen (rejected, expired, blocked). The whole flow is in [`staging-incidents.md`](staging-incidents.md#rollbacks).
 
 ## Set it up (as `lmops`)
 
@@ -91,6 +96,7 @@ D="$HOME/.local/share/lm-ops/venv/bin/python -m ops.agents.deployment --env-file
 $D --master --dry-run     # what it would do with master's newest green commit
 $D --master               # do it
 $D --sha <commit>         # one commit
+$D --rollback-to <commit> --incident N --dry-run   # what it would do with a rollback request
 ```
 
 Exit codes: 0 handled (deployed, asked, or nothing to do); 1 blocked for now or an error (the dispatcher retries); 2 settings or a server it couldn't reach.
@@ -124,7 +130,7 @@ Those lines and the deployment are the screenshot. A change that needs an approv
 
 ## Limits
 
-- It doesn't roll back. A deploy that fails its health gate reverts itself (item 10a); going back further is Christopher's (`rollback_application` with an approval). Rollbacks requested by the incident agent arrive with item 13.
+- It rolls back only when an incident asks (item 13b), and only with Christopher's approval. A deploy that fails its health gate reverts itself (item 10a); any other rollback is Christopher's (`rollback_application` with an approval, from the console).
 - It deploys only `master` commits. A branch can go to staging only by Christopher's hand (CI with `publish_images`, then the console).
 - Approvals aren't re-sent: a request that expires after 24 hours stays expired until the next `master_green` asks again.
 - A hand-off goes to the audit log for now; notifications (ntfy) and incidents arrive with items 12 and 13.
