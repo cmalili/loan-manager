@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from ops.agents.mcp import McpSession
+from ops.agents.mcp import McpSession, SessionGroup
 from ops.agents.model import ModelClient, ModelError, estimate_tokens, function_tool
 from ops.agents.spend import BudgetExceeded, Prices, SpendLedger, usd
 
@@ -81,7 +81,7 @@ async def run_tool_loop(
     model: ModelClient,
     prices: Prices,
     ledger: SpendLedger,
-    session: McpSession,
+    session: McpSession | SessionGroup,
     instructions: str,
     prompt: str,
     allowed_tools: set[str],

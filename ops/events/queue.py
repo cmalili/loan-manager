@@ -187,6 +187,24 @@ async def recover(store: Store) -> list[int]:
     return ids
 
 
+async def requested_rollback(store: Store, sha: str, *, hours: int) -> int | None:
+    """The incident whose rollback request named this commit, newest first,
+    within the last `hours` (item 13b, D77). Only the containers server may
+    publish rollback_requested (enqueue checks the source), so the link is
+    that server's own record, never an agent's word."""
+    async with store.transaction() as cur:
+        await cur.execute(
+            "SELECT payload FROM events WHERE type = 'rollback_requested'"
+            " AND payload->>'sha' = %s"
+            " AND received_at > now() - make_interval(hours => %s)"
+            " ORDER BY received_at DESC LIMIT 1",
+            (sha, hours),
+        )
+        row = await cur.fetchone()
+    incident = (row["payload"] or {}).get("incident") if row else None
+    return incident if isinstance(incident, int) and incident > 0 else None
+
+
 async def requeue(store: Store, event_id: int) -> bool:
     """A parked event gets three more tries (Christopher's call)."""
     async with store.transaction() as cur:

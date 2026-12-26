@@ -105,6 +105,8 @@ Christopher is not an agent. He is the only approver (in GitHub) and the only on
 
 As built so far: the monitoring agent (item 12b, [`monitoring-agent.md`](monitoring-agent.md)) runs every 5 minutes on the dispatcher's timer. It pushes new critical and high alerts (critical ones with an incident), resolved notices, approvals waiting for Christopher with one reminder after 4 hours, and security alerts from the audit logs, and sends a daily digest; the dispatcher reports each run to an external heartbeat (D61 to D65). Its drift and repository-health checks come with the items that build them.
 
+The incident agent works staging incidents from item 13b ([`staging-incidents.md`](staging-incidents.md)): on `incident_opened` and `incident_updated` it reads the incident, the alerts and the deployments; restarts an app service, asks for a rollback (which the deployment agent puts to Christopher), watches, or hands over with a push; and resolves the incident with a five-part summary once Prometheus reports its alerts clear (D72 to D77).
+
 Collaboration patterns:
 
 - **AI-first with human oversight:** the deployment and incident agents handle routine work; risky actions wait for Christopher.
@@ -259,6 +261,8 @@ Wraps the rootless Docker daemon that runs staging. Credentials: the `lmops` Doc
 
 Resources: the staging runbooks in `docs/ops/runbooks` (staging down, database down, high error rate), read from `master`. Prompts: one per runbook (item 13a).
 
+A rollback is linked to the incident that asked for it: `plan_deploy` (kind `rollback`) names the incident whose `rollback_requested` event, this server's own record, named the commit within the approval window, and the rollback's deployment record keeps it (item 13b, D77).
+
 `deploy_application` steps, as built:
 
 1. Plan. Blockers refuse the call: CI not green for the commit, an image missing in GHCR, writes frozen, a deployment running (the lock, D38), or an older commit than the deployed one (going back is a rollback). An approval for this exact commit is needed for a first deploy, a commit not on `master`, a risk score at the threshold, or history unrelated to the deployed commit (D41).
@@ -308,14 +312,14 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 | | `cicd` | `git` | `monitoring` | `containers` | `iac` |
 |---|---|---|---|---|---|
 | Monitoring agent | Read | Read (incl. stale branches, repo health) | Read; send alerts; open incidents from firing alerts | Read | Check drift |
-| Deployment agent | Run pipelines; request approvals | Merge, branch, tag; delete branches (approved) | Read | Deploy (approved when the plan says so); roll back (approved); back up; scale (item 17) | Plan; apply platform (approved) |
+| Deployment agent | Run pipelines; request approvals | Merge, branch, tag; delete branches (approved) | Read incidents; add timeline entries for the rollbacks they asked for (item 13b) | Deploy (approved when the plan says so); roll back (approved); back up; scale (item 17) | Plan; apply platform (approved) |
 | Incident agent | Logs and analysis; rerun, rebuild, cancel | Read | Update and resolve incidents | Restart app services (during an incident only) | Read |
 | PR review agent | Read | Review, comment, add `ai-flagged` | None | None | None |
 | Operator console | Read\* | Read\* | Read | Read\* | Read\* |
 
 \* plus writes, each only with an approval the console requested.
 
-"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. For `git` (item 6): the PR review agent gets the read tools, `post_review_comment` and `flag_pr`; the monitoring and incident agents and the operator get the read tools; the deployment agent gets nothing until item 14. For `containers` (item 10a): the monitoring agent and the operator get every read-only tool; the deployment agent gets status, health, plans, deployments, `deploy_application`, `rollback_application` (approval) and `backup_database`; the incident agent gets status, logs, health and deployments; the operator's deploys and rollbacks each need an approval. For `monitoring` (item 12a): every read tool to the monitoring agent, the incident agent and the operator; `send_alert`, `create_incident` and `update_incident` to the monitoring agent only; `update_incident` and `resolve_incident` to the incident agent; nothing to the others. The monitor and the operator both build on an `observer` role that holds every read grant, so the console doesn't inherit the monitor's writes (D60). The table per tool is in [`access-control.md`](access-control.md).
+"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. For `git` (item 6): the PR review agent gets the read tools, `post_review_comment` and `flag_pr`; the monitoring and incident agents and the operator get the read tools; the deployment agent gets nothing until item 14. For `containers` (item 10a): the monitoring agent and the operator get every read-only tool; the deployment agent gets status, health, plans, deployments, `deploy_application`, `rollback_application` (approval) and `backup_database`; the incident agent gets status, logs, health and deployments; the operator's deploys and rollbacks each need an approval. For `monitoring` (item 12a): every read tool to the monitoring agent, the incident agent and the operator; `send_alert`, `create_incident` and `update_incident` to the monitoring agent only; `update_incident` and `resolve_incident` to the incident agent; `get_incidents` and `update_incident` to the deployment agent, for the rollbacks incidents ask for (item 13b); nothing to the others. The monitor and the operator both build on an `observer` role that holds every read grant, so the console doesn't inherit the monitor's writes (D60). The table per tool is in [`access-control.md`](access-control.md).
 
 ### 5.3 Contextual rules
 
@@ -408,10 +412,10 @@ The permissions listed are planned minimums. Exact permission names are confirme
 | `run_failed` | GitHub webhook (`workflow_run`, failed) | Incident agent |
 | `master_green` | GitHub webhook (`workflow_run`, succeeded on `master`) | Deployment agent (item 10b) |
 | `monitor_staging` | The dispatcher's timer, every 5 minutes (item 12b); none while frozen (D65) | Monitoring agent, which works out what changed itself (D61); the dispatcher reports each run to Healthchecks.io (D64) |
-| `incident_opened` | `monitoring` server, after it opened an incident (item 12a); no one else may publish it | Incident agent (item 13; skipped until then) |
-| `incident_updated` | `monitoring` server, when anyone but the incident agent adds a timeline entry (item 13a, D71) | Incident agent (item 13b; skipped until then) |
-| `rollback_requested` | `containers` server, when the incident agent calls `request_rollback` (item 13a, D70) | Deployment agent (item 13b; skipped until then) |
-| `approval_decided` | GitHub (an approval run finished: approved or rejected), webhook or poller | The deployment agent, for deploy approvals it asked for (item 10b); later the agents that ask for merges and applies |
+| `incident_opened` | `monitoring` server, after it opened an incident (item 12a); no one else may publish it | Incident agent (item 13b, [guide](staging-incidents.md)) |
+| `incident_updated` | `monitoring` server, when anyone but the incident agent adds a timeline entry (item 13a, D71) | Incident agent (item 13b) |
+| `rollback_requested` | `containers` server, when the incident agent calls `request_rollback` (item 13a, D70) | Deployment agent, which asks Christopher to approve the rollback (item 13b, D77) |
+| `approval_decided` | GitHub (an approval run finished: approved or rejected), webhook or poller | The deployment agent, for deploy and rollback approvals it asked for (items 10b and 13b); later the agents that ask for merges and applies |
 | Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min; item 11b: `export_metrics` every 5 min; item 12b: `monitor_staging` every 5 min); systemd timers from item 17 | The poller, the metrics exporter and the monitoring agent; later the deployment agent's maintenance |
 
 - **One queue.** Events go into one queue in the ops store, a small Postgres database.
@@ -488,18 +492,22 @@ sequenceDiagram
     MO->>Q: incident_opened
     MA->>MO: send_alert(critical, the incident linked)
     Q->>IA: incident_opened
+    IA->>CO: runbook prompt, status, health, logs (the model reads; D73)
     IA->>CO: restart_service(backend, the incident)
     CO->>CO: check with GitHub: open, and opened by the monitoring server (D66)
     CO-->>IA: restarted, still failing
     IA->>CO: request_rollback(the incident)
     CO->>Q: rollback_requested (the last good commit)
+    IA->>MO: update_incident(action: restarted; asked for a rollback)
     Q->>DA: rollback_requested
-    DA->>CO: rollback_application(previous commit), after approval
-    Q->>MA: monitor_staging, after StagingDown clears
-    MA->>MO: update_incident(status: cleared), send_alert(resolved)
-    MO->>Q: incident_updated (item 13)
+    DA->>DA: plan the rollback, request_approval (cicd), timeline entry
+    Note over DA: Christopher approves: approval_decided
+    DA->>CO: rollback_application(previous commit), linked to the incident (D77)
+    DA->>MO: update_incident(action: rollback succeeded)
+    MO->>Q: incident_updated (an entry by another identity, D71)
     Q->>IA: incident_updated
-    IA->>MO: resolve_incident with a summary
+    IA->>MO: check_alert_status until StagingDown clears (up to 90 s)
+    IA->>MO: resolve_incident with a five-part summary (D76)
 ```
 
 ## 9. Where things run
@@ -647,6 +655,12 @@ Item 19 adds a test for each mitigation that can be tested.
 | D69 | Deploys wait while an incident is open; rollbacks don't. The deployment agent doesn't retry them: the next green `master` deploys | Changing staging mid-incident hides the cause and can make it worse; a rollback is how an incident ends | Blocking rollbacks too; retrying deploys until the incident closes (an incident can last hours) |
 | D70 | The incident agent only requests a rollback: `request_rollback` queues `rollback_requested`, naming the newest commit that deployed successfully other than the current one and any rolled back from; the deployment agent asks Christopher and rolls back (item 13b) | Rollbacks stay with the agent that deploys, behind an approval; the server, not the agent, picks the target | The incident agent calling `rollback_application` (deploy powers for the wrong agent) |
 | D71 | The monitoring server queues `incident_updated` when anyone but the incident agent adds a timeline entry | The incident agent hears that alerts cleared (the monitoring agent's entry) without waking itself | Polling the incidents repository; an `alert_changed` event (D61) |
+| D72 | The incident agent is stateless: each run reads the incident's timeline, the alerts and the deployments, and decides afresh. What it did is its own timeline entries (signed with its identity by the monitoring server) and the deployments that carry the incident's number | The record that Christopher reads is the record the agent works from; a run that crashed or was retried picks up where things stand | Agent state in the ops store (a second record to keep in step) |
+| D73 | Rules first, then the model: the rules gather the facts, settle the clear cases (resolved, cleared, handed over, a deployment running, a rollback pending) and list the actions allowed now; the model, which can only read, picks one. An action outside the list is ignored; text aimed at an agent turns any choice into a hand-over. Without a model, the rules restart a stopped app container once, watch a staging that answers again, and hand over the rest | The servers still check every action; the model adds judgment (logs, the runbook's "began with the last deploy") but can't widen what is allowed | The model choosing freely among the incident tools; rules only (no use of the runbooks' judgment calls) |
+| D74 | One action, then at most one more in a run: after a restart the agent follows it and checks health; if staging still fails, it decides once more, then the run ends (two failed actions hand over). When staging is back it waits up to 90 s (`LM_OPS_INCIDENT_CLEAR_WAIT_S`) for Prometheus to clear the alerts, then resolves; otherwise the monitoring agent's "Cleared" entry starts it again | Bounded runs inside the dispatcher's 600 s; a restart loop can't happen inside a run or across runs (the server's cap); a quick restore resolves without waiting for the 5-minute timer | Following the incident until it ends (holds the dispatcher for minutes); resolving only on the "Cleared" entry (an extra 5 minutes on every incident) |
+| D75 | After a hand-over the incident is Christopher's: the agent takes no more actions on it and only resolves it once the alerts clear | A person working on staging and an agent changing it at the same time is how incidents get worse | Letting the agent keep trying after it asked for help |
+| D76 | The post-incident summary has the runbooks' five parts; the agent computes what failed and the time to restore from the record, and the model writes the cause, what was done and follow-ups from the timeline and the deployments. Without a model, or if it finds text aimed at an agent in the record, the rules write them | Numbers come from the record, not from a model; the summary is the record Christopher keeps | A model-written summary throughout (times it could get wrong); no summary |
+| D77 | Rollbacks an incident asks for: the deployment agent asks Christopher to approve on `rollback_requested`, rolls back on `approval_decided`, skips a rollback whose incident was resolved meanwhile, and writes each step to the incident (it gets `get_incidents` and `update_incident` on the monitoring server). The containers server links the rollback to the incident from its own `rollback_requested` event for that commit (within the approval window): in the plan and on the deployment record | The incident agent hears of the rollback's outcome through the timeline (D71), including "No rollback: …"; the link comes from a server's record, not from an agent's text; a rollback approved after the incident ended changes nothing | The incident agent following the rollback (it would wait on another agent while the dispatcher runs one handler at a time); putting the incident in the approval's subject (changes every approval fingerprint) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 

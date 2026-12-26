@@ -49,7 +49,7 @@ An issue you write by hand, even with the marker, isn't one, and nobody else can
 1. The server asks Prometheus itself, live, never from its cache or the agent's word. Every named alert must be **firing** (a pending alert is still waiting out its `for`) at severity **critical or high**. Otherwise: `CONFLICT`, and nothing is written. If Prometheus doesn't answer, no incident.
 2. If an open incident already covers one of the alerts, the others join it (its marker grows, and an `alerts` entry says what joined). Asking again for the same alerts returns the same incident with `performed: false`. One outage, one incident; the agent's grouping decides what belongs together.
 3. Otherwise a new issue: the title is the most severe alert's own summary (`[critical] Staging's backend doesn't answer Prometheus`), the body has a table of the alerts (severity, firing since, runbook), what each means, the agent's summary in a collapsed section marked as agent-written, and where to look on the laptop (Prometheus's alerts page, the right Grafana dashboard). Labels: `incident` and `severity:critical` (or `severity:high`), created on first use.
-4. It queues an `incident_opened` event, which only this server may publish. Nothing handles it until item 13 (the event log shows it as skipped).
+4. It queues an `incident_opened` event, which only this server may publish. The incident agent works the incident from item 13b ([`staging-incidents.md`](staging-incidents.md)); before that, the event log showed it as skipped.
 
 Opening is serialized across processes by a lock in the ops store, so two calls at once can't make two issues.
 

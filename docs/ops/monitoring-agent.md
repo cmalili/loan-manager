@@ -27,7 +27,7 @@ flowchart LR
 | A high alert started firing | The first run after it fires | A push (priority 4); an incident only if the model judges the impact serious and lasting |
 | Medium alerts firing | The daily digest | One line in the digest |
 | Low alerts | Never pushed | The Grafana dashboards |
-| Every alert of a push has stopped | The first run after | A `Resolved:` push (at most priority 3), and a status entry on the incident: "Cleared by 08:41 UTC". The incident stays open; resolving it is the incident agent's job (item 13) or Christopher's |
+| Every alert of a push has stopped | The first run after | A `Resolved:` push (at most priority 3), and a status entry on the incident: "Cleared by 08:41 UTC". The incident stays open; resolving it is the incident agent's job (item 13b, [guide](staging-incidents.md)) or Christopher's |
 | An agent asked for an approval | The first run after the request | `Approval needed: Deploy of commit abc1234 waits for you` (priority 4); tapping it opens the approval run in GitHub. One reminder if it still waits after 4 hours. His own console's requests get none: he made them |
 | A security alert in an audit log (5 refusals or rejected keys by one identity within 5 minutes, item 4) | The first run after | `Security: Rejected keys: unknown on monitoring` (priority 4), with where to look |
 | Once a day | The first run after 8:00 (local time) | `Digest: lm-ops on Mon Dec 21` (priority 3): medium and low alerts firing, open incidents, approvals waiting, what was sent in the last day, delivery numbers |
@@ -221,7 +221,7 @@ INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incid
 | Escalation | Approvals reach the phone, with one reminder after 4 hours, and expire after 24 (item 8) |
 | Monitoring the monitor | An external heartbeat from the dispatcher, failing on errors, pauses and silence |
 | AI in alert handling | The model groups and words; the rules decide what's critical and what opens an incident; the servers check everything |
-| Event-driven agents | A dispatcher timer starts it; `incident_opened` hands an incident to the incident agent (item 13) |
+| Event-driven agents | A dispatcher timer starts it; `incident_opened` hands an incident to the incident agent (item 13b) |
 
 ## Limits
 

@@ -10,8 +10,9 @@ from pathlib import Path
 
 import httpx2
 
+from ops.agents.common import check_agent
 from ops.agents.config import AgentSettings, load_agent_settings
-from ops.agents.incident import check, decide, handle, render
+from ops.agents.incident import NEEDED_TOOLS, decide, handle, render
 from ops.agents.model import parse_turn
 from ops.agents.spend import KNOWN_PRICES, BudgetExceeded, Prices, SpendLedger
 from ops.common.audit import AuditLog
@@ -507,11 +508,15 @@ class IncidentAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Decision: would escalate", render(report))
 
     async def test_check_lists_tools_and_budget(self) -> None:
+        # The CI half of --check; the staging servers' half is item 13b's
+        # (test_incident_agent).
         out = io.StringIO()
         async with running_app(self.server) as app:
             with redirect_stdout(out):
-                code = await check(
+                code = await check_agent(
                     self.settings,
+                    url=self.settings.cicd_url,
+                    needed=NEEDED_TOOLS,
                     call_model=False,
                     transport=httpx2.ASGITransport(app=app),
                 )

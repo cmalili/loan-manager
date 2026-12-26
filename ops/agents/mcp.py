@@ -20,6 +20,7 @@ from typing import Any
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
 
 
 class SessionError(Exception):
@@ -153,6 +154,23 @@ class McpSession:
                 raise self._classify(exc) from exc
         return self._tools
 
+    async def prompt(self, name: str, arguments: dict[str, str] | None = None) -> str:
+        """A server's prompt, as text (item 13b: a runbook from the containers server)."""
+        assert self._client is not None, "use the session in `async with`"
+        try:
+            result = await self._client.get_prompt(name, arguments or {})
+        except MCPError as err:  # refused by the policy, or unknown
+            raise SessionError(
+                "PROMPT_UNAVAILABLE",
+                f"{self.url} didn't give prompt {name}: {err}",
+                f"Check the prompts that {self.identity}'s role may use in ops/policy.yaml.",
+            ) from err
+        except Exception as exc:  # noqa: BLE001
+            raise self._classify(exc) from exc
+        return "\n\n".join(
+            str(getattr(message.content, "text", "")) for message in result.messages
+        )
+
     async def call(self, tool: str, arguments: dict[str, Any]) -> ToolOutcome:
         assert self._client is not None, "use the session in `async with`"
         try:
@@ -171,3 +189,35 @@ class McpSession:
             return ToolOutcome(True, result.structured_content)
         texts = [getattr(block, "text", "") for block in result.content]
         return ToolOutcome(True, {"text": "\n".join(texts)})
+
+
+class SessionGroup:
+    """Several sessions as one, for the model's tool loop (item 13b): the tools
+    of every server, each call sent to the server that has the tool. Each
+    server still decides what this identity may see and do."""
+
+    def __init__(self, *sessions: McpSession) -> None:
+        assert sessions, "at least one session"
+        self.sessions = sessions
+        self.identity = sessions[0].identity
+        self.correlation_id = sessions[0].correlation_id
+        self._owner: dict[str, McpSession] = {}
+
+    async def tools(self) -> list[Any]:
+        found = []
+        for session in self.sessions:
+            for tool in await session.tools():
+                if tool.name not in self._owner:  # the first server wins
+                    self._owner[tool.name] = session
+                    found.append(tool)
+        return found
+
+    async def call(self, tool: str, arguments: dict[str, Any]) -> ToolOutcome:
+        if not self._owner:
+            await self.tools()
+        session = self._owner.get(tool)
+        if session is None:
+            return ToolOutcome(
+                False, {"code": "NOT_FOUND", "message": f"No server offers {tool}."}
+            )
+        return await session.call(tool, arguments)

@@ -20,6 +20,10 @@ and the model API key live in files only their owner can read.
                             (local time)
   LM_OPS_MONITOR_REMIND_AFTER_H  default 4: remind Christopher of an approval
                             still waiting after this many hours
+  LM_OPS_INCIDENT_CLEAR_WAIT_S  default 90: once staging is back, how long the
+                            incident agent waits for Prometheus to clear the
+                            alerts before it leaves the incident to the
+                            monitoring agent's "Cleared" entry (0: no wait)
   LM_OPS_MODEL              default gpt-6.1-terra
   LM_OPS_REASONING_EFFORT   default low ("default": let the model decide)
   LM_OPS_OPENAI_KEY_FILE    model API key (mode 600); unset = rules only, no AI
@@ -77,6 +81,7 @@ class AgentSettings:
     monitoring_timeout_s: int = 120
     digest_hour: int = 8
     remind_after_h: int = 4
+    incident_clear_wait_s: int = 90
 
     @property
     def ai_enabled(self) -> bool:
@@ -239,6 +244,14 @@ def load_agent_settings(
         23,
         problems,
     )
+    # Inside the dispatcher's 600 s per handler, after a restart or two.
+    clear_wait = _int(
+        env.get("LM_OPS_INCIDENT_CLEAR_WAIT_S", "90"),
+        "LM_OPS_INCIDENT_CLEAR_WAIT_S",
+        0,
+        600,
+        problems,
+    )
 
     if problems:
         raise ConfigError("Agent settings have problems:\n- " + "\n- ".join(problems))
@@ -267,6 +280,7 @@ def load_agent_settings(
         monitoring_timeout_s=timeouts["monitoring"],
         digest_hour=digest_hour,
         remind_after_h=remind_after,
+        incident_clear_wait_s=clear_wait,
     )
 
 
