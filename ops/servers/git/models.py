@@ -189,3 +189,108 @@ class FlagResult(BaseModel):
     performed: bool = Field(description="False when the label was already there")
     label: str
     message: str
+
+
+# ---- Git operations (item 14a) ------------------------------------------------
+
+
+class FileChange(BaseModel):
+    path: str = Field(
+        min_length=1,
+        max_length=300,
+        pattern=r"^[A-Za-z0-9._@+/ -]+$",
+        description="Path from the repository root",
+    )
+    content: str | None = Field(
+        max_length=100_000,
+        description="The file's new text (UTF-8); null deletes the file",
+    )
+
+
+class BranchCreated(BaseModel):
+    branch: str
+    sha: str = Field(description="The commit the branch starts at")
+    performed: bool = Field(description="False when it already existed, made by you")
+    url: str
+    message: str
+
+
+class CommitCreated(BaseModel):
+    branch: str
+    sha: str
+    files: int
+    url: str
+    message: str
+
+
+class PullRequestOpened(BaseModel):
+    pr: int
+    url: str
+    title: str
+    head_sha: str
+    merge_method: str = Field(description="What merge_pr will use for this branch")
+    performed: bool = Field(description="False when the branch already had an open PR")
+    message: str
+
+
+class Conflict(BaseModel):
+    kind: Literal["alembic_heads", "lock_file", "binary", "code"]
+    paths: list[str]
+    detail: str
+    resolution: str = Field(description="How a person resolves it; never automatic")
+
+
+class ConflictReport(BaseModel):
+    pr: int
+    head_sha: str
+    base: str
+    mergeable: bool | None = Field(
+        description="GitHub's test merge: null while GitHub is still working it out"
+    )
+    status: Literal["clean", "conflicts", "unknown"]
+    conflicts: list[Conflict]
+    alembic_heads: list[str] = Field(
+        description="Migration heads after merging (one is right)"
+    )
+    summary: str
+
+
+class MergeResult(BaseModel):
+    pr: int
+    merged: bool
+    merge_method: str
+    sha: str | None = Field(description="The commit the merge made on the base branch")
+    branch_deleted: bool
+    message: str
+
+
+class StaleBranch(BaseModel):
+    name: str
+    sha: str
+    last_commit_at: str | None
+    reason: str = Field(description="merged in #N, demo branch, or inactive for N days")
+
+
+class StaleBranches(BaseModel):
+    days: int
+    branches: list[StaleBranch]
+    kept: int = Field(description="Branches left out: open PRs, recent work, master")
+    target: str = Field(description="For request_approval: action cleanup, this target")
+    fingerprint: str = Field(
+        description="The exact list's fingerprint; delete_branches needs the same list"
+    )
+    summary: str
+
+
+class BranchesDeleted(BaseModel):
+    deleted: list[str]
+    fingerprint: str
+    message: str
+
+
+class ReleaseTag(BaseModel):
+    tag: str
+    sha: str
+    performed: bool = Field(description="False when a staging tag already marks it")
+    url: str
+    message: str

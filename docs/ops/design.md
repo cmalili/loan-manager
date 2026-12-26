@@ -169,7 +169,7 @@ Escalation opens an issue in the main repo with the evidence (build failures are
 
 ### 4.3 `git` (source control)
 
-Wraps the GitHub repository. Credential: GitHub App `lm-ops-git`. Review tools since item 6 ([`pr-review.md`](pr-review.md)); Git operations in item 14.
+Wraps the GitHub repository. Credential: GitHub App `lm-ops-git`. Review tools since item 6 ([`pr-review.md`](pr-review.md)); Git operations since item 14a ([`git-operations.md`](git-operations.md)), used by agents on their own from item 14b.
 
 | Tool | What it does | Kind |
 |---|---|---|
@@ -181,10 +181,11 @@ Wraps the GitHub repository. Credential: GitHub App `lm-ops-git`. Review tools s
 | `post_review_comment` | One structured review per PR head, with inline notes; rate-limited | Write |
 | `flag_pr` | Adds the `ai-flagged` label (no tool removes it) | Write |
 | `create_branch` | Creates a branch whose name follows the conventions | Write |
+| `commit_files` | Commits up to 20 text files to the caller's own branch (item 14a) | Write |
 | `open_pr` | Opens a PR from an agent's branch | Write |
 | `check_conflicts` | Test merge; classifies any conflicts | Read |
 | `merge_pr` | Merges with the strategy the rules pick | Write; approval when risky |
-| `list_stale_branches` | Merged or inactive branches | Read |
+| `list_stale_branches` | Merged or inactive branches, and `test/` demos whose pull request was closed | Read |
 | `delete_branches` | Deletes an exact list of branches | Write; approval |
 | `create_release_tag` | Tags a deployed commit | Write |
 
@@ -196,6 +197,7 @@ Resources: business rules, `AGENTS.md`, branch conventions. Prompt: `review-pull
 - **Branch names:** `feat/`, `fix/`, `docs/`, `chore/`, `hotfix/`, `release/`.
 - **Merge strategy:** squash for `feat/`, `fix/`, `docs/` and `chore/`; merge commit for `release/` and `hotfix/`; shared branches are never rebased. A merge needs green required checks, no `ai-flagged` label, and an approval when the risk score calls for one.
 - **Conflict classes:** two Alembic heads (a conflict Git can't see; never resolved automatically), `package-lock.json` (dependency), binary files such as the ER diagram (manual), code (manual).
+- **As built (item 14a):** agents write only to the branches they created through the server, recorded in the ops store (D78); merges check the gate, every check run, conflicts and the risk score, and pass the head commit to GitHub (D79); a cleanup's approval covers each branch at its commit (D80); release tags `staging-YYYY.MM.DD.N` mark commits that deployed (D81).
 
 ### 4.4 `monitoring`
 
@@ -319,7 +321,7 @@ The platform state lives under `lmops`, is locked during runs and is backed up b
 
 \* plus writes, each only with an approval the console requested.
 
-"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. For `git` (item 6): the PR review agent gets the read tools, `post_review_comment` and `flag_pr`; the monitoring and incident agents and the operator get the read tools; the deployment agent gets nothing until item 14. For `containers` (item 10a): the monitoring agent and the operator get every read-only tool; the deployment agent gets status, health, plans, deployments, `deploy_application`, `rollback_application` (approval) and `backup_database`; the incident agent gets status, logs, health and deployments; the operator's deploys and rollbacks each need an approval. For `monitoring` (item 12a): every read tool to the monitoring agent, the incident agent and the operator; `send_alert`, `create_incident` and `update_incident` to the monitoring agent only; `update_incident` and `resolve_incident` to the incident agent; `get_incidents` and `update_incident` to the deployment agent, for the rollbacks incidents ask for (item 13b); nothing to the others. The monitor and the operator both build on an `observer` role that holds every read grant, so the console doesn't inherit the monitor's writes (D60). The table per tool is in [`access-control.md`](access-control.md).
+"Read" is refined per tool, so each agent gets only what its job needs. For `cicd` (items 4 and 5): the operator and the monitoring agent get every read-only tool; the deployment agent gets pipeline status, artifacts and `trigger_pipeline`; the incident agent gets status, logs, `analyze_failure`, `rerun_failed_jobs`, `cancel_pipeline` and `escalate_failure`; the PR review agent gets status, logs and `analyze_failure`. For `git` (item 6): the PR review agent gets the read tools, `post_review_comment` and `flag_pr` (and `check_conflicts`, item 14a); the monitoring and incident agents and the operator get the read tools; from item 14a the deployment agent gets the Git operations and the operator `merge_pr` and `delete_branches`, each with an approval (D82). For `containers` (item 10a): the monitoring agent and the operator get every read-only tool; the deployment agent gets status, health, plans, deployments, `deploy_application`, `rollback_application` (approval) and `backup_database`; the incident agent gets status, logs, health and deployments; the operator's deploys and rollbacks each need an approval. For `monitoring` (item 12a): every read tool to the monitoring agent, the incident agent and the operator; `send_alert`, `create_incident` and `update_incident` to the monitoring agent only; `update_incident` and `resolve_incident` to the incident agent; `get_incidents` and `update_incident` to the deployment agent, for the rollbacks incidents ask for (item 13b); nothing to the others. The monitor and the operator both build on an `observer` role that holds every read grant, so the console doesn't inherit the monitor's writes (D60). The table per tool is in [`access-control.md`](access-control.md).
 
 ### 5.3 Contextual rules
 
@@ -348,7 +350,7 @@ How an approval works (built in item 8, [`approvals.md`](approvals.md)):
 | Rerun or cancel a run | Run ID and attempt (`51:2`) |
 | Deploy or rollback (item 10) | Target commit SHA |
 | Terraform apply (item 15) | Hash of the saved plan |
-| Branch cleanup (item 14) | Hash of the exact branch list |
+| Branch cleanup (item 14a) | Hash of the exact branch list, each branch with its commit (`branches:<n>`) |
 | Database restore (item 18) | Backup ID |
 
 Approvals expire after 24 hours. A new commit, run attempt or plan needs a new approval; a new request cancels the older ones still waiting for the same target.
@@ -382,7 +384,7 @@ Every server writes one JSON line per call: time, correlation ID, identity, role
 | Credential | Held by | Allows | Lifetime |
 |---|---|---|---|
 | GitHub App `lm-ops-cicd` | `cicd` | Actions, contents and pull requests read (item 3); Actions write and issues write for reruns, cancels, dispatches and escalations (item 5) | Installation tokens last at most an hour and cover this repository only; reads use a read-only token, and only write tools get the token with write permissions; private key rotated quarterly |
-| GitHub App `lm-ops-git` | `git` | Pull requests read and write; contents and checks read (item 6). Contents write arrives with Git operations (item 14) | Same; reads use a read-only token |
+| GitHub App `lm-ops-git` | `git` | Pull requests read and write; contents and checks read (item 6). Contents write and actions read (approval runs) since item 14a, each in a token scope of its own | Same; reads use a read-only token |
 | GitHub App `lm-ops-monitoring` | `monitoring` | Issues read and write, on the private incidents repository only, where it is installed (item 12a) | Same; reads use a read-only token |
 | GitHub App `lm-ops-reader` | `containers`, `iac` | Actions, contents and metadata read: CI results and approval checks (item 10a); issues read on the private incidents repository, where it's installed too: is an incident open (item 13a, D66) | Same |
 | Agent keys (5) | Each agent; the Claude app | Its own role | Rotated quarterly, or at once if exposed |
@@ -661,6 +663,11 @@ Item 19 adds a test for each mitigation that can be tested.
 | D75 | After a hand-over the incident is Christopher's: the agent takes no more actions on it and only resolves it once the alerts clear | A person working on staging and an agent changing it at the same time is how incidents get worse | Letting the agent keep trying after it asked for help |
 | D76 | The post-incident summary has the runbooks' five parts; the agent computes what failed and the time to restore from the record, and the model writes the cause, what was done and follow-ups from the timeline and the deployments. Without a model, or if it finds text aimed at an agent in the record, the rules write them | Numbers come from the record, not from a model; the summary is the record Christopher keeps | A model-written summary throughout (times it could get wrong); no summary |
 | D77 | Rollbacks an incident asks for: the deployment agent asks Christopher to approve on `rollback_requested`, rolls back on `approval_decided`, skips a rollback whose incident was resolved meanwhile, and writes each step to the incident (it gets `get_incidents` and `update_incident` on the monitoring server). The containers server links the rollback to the incident from its own `rollback_requested` event for that commit (within the approval window): in the plan and on the deployment record | The incident agent hears of the rollback's outcome through the timeline (D71), including "No rollback: …"; the link comes from a server's record, not from an agent's text; a rollback approved after the incident ended changes nothing | The incident agent following the rollback (it would wait on another agent while the dispatcher runs one handler at a time); putting the incident in the approval's subject (changes every approval fingerprint) |
+| D78 | Agents write only to branches they created through the `git` server: `create_branch` records the branch and its creator in the ops store, and `commit_files` and `open_pr` accept only that creator. The merge gate's files are never written by an agent | An agent can propose any change, but never edits Christopher's work in progress, `master` or the rules that review it | Trusting branch names (anyone can push a `feat/` branch); a fork per agent (heavier, and CI on forks runs with fewer rights) |
+| D79 | `merge_pr` merges with the branch type's strategy after checking the PR (open, not a draft, not a fork, aimed at `master`, no `ai-flagged`), the gate and every check run, and `check_conflicts`; at risk 3 or more it needs Christopher's approval for the head commit, which it passes to GitHub so a moved branch is refused. The checks run before an approval is looked at | The branch protection still applies on GitHub's side; the server adds the risk rule and the Alembic check that GitHub can't do, and a blocked merge never uses up an approval | Auto-merge in GitHub (no risk rule, no Alembic check); approvals for every merge (fatigue) |
+| D80 | A branch cleanup's fingerprint is a hash over `name@commit` for the exact list; `request_approval` (action `cleanup`, target `branches:<n>`, the names) shows each branch and its commit, and `delete_branches` recomputes it from GitHub | Deleting is the one Git operation that loses work; the approval says exactly which commits go, and a push afterwards invalidates it | A fingerprint over names only (a branch that moved would go with work Christopher never saw); an approval per branch (fatigue) |
+| D81 | Release tags are annotated tags `staging-YYYY.MM.DD.N` on commits on `master` that deployed to staging successfully (the ops store's deployments), with the deployment in the message; a commit keeps its first tag | Tags mean "this ran on staging"; nothing tags an untested commit | Semantic versions (no releases to number yet); tagging every merge |
+| D82 | Item 14a's tools go to the deployment agent (its write budget from 6 to 12 an hour, since a pull request alone is three writes), the console gets `merge_pr` and `delete_branches` with an approval each, the PR review agent `check_conflicts`, and the observers the two read tools. The new GitHub permissions (Contents write, Actions read) get token scopes of their own | Least privilege per job; the review tools keep working while the App's new permissions wait to be accepted | One token with every permission (a missing permission would break the reviews too) |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -698,7 +705,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 | MCP Integration with CI/CD Platforms | Section 4.2; items 2, 5 |
 | Building Intelligent PR Review Agents | Section 4.3; item 6 |
 | Pipeline Monitoring and Alerting Integration | Section 4.4; items 11, 12 |
-| Automated Git Operations via MCP | Section 4.3; item 14 |
+| Automated Git Operations via MCP | Section 4.3; items 14a and 14b ([`git-operations.md`](git-operations.md)) |
 | Infrastructure as Code with MCP Integration | Section 4.6; items 9, 15 |
 | Performance Optimization and Monitoring | Sections 8 and 9; item 16 |
 | Production Deployment and Operational Excellence | Section 9; items 17, 18 |

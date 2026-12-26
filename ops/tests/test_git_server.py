@@ -419,16 +419,40 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
                 for name in self.NAMES
             }
         self.assertEqual(
-            seen["pr-review-agent"], sorted(reads + ["flag_pr", "post_review_comment"])
+            seen["pr-review-agent"],
+            sorted(reads + ["check_conflicts", "flag_pr", "post_review_comment"]),
         )
-        for name in (
-            "monitoring-agent-staging",
-            "incident-agent-staging",
-            "operator-console",
-        ):
-            # @read also covers list_pull_requests, which the reviewer doesn't need.
-            self.assertEqual(seen[name], sorted(reads + ["list_pull_requests"]), name)
-        self.assertEqual(seen["deployment-agent-staging"], [])
+        # @read also covers list_pull_requests, which the reviewer doesn't need,
+        # and item 14a's two reads.
+        observed = reads + [
+            "check_conflicts",
+            "list_pull_requests",
+            "list_stale_branches",
+        ]
+        for name in ("monitoring-agent-staging", "incident-agent-staging"):
+            self.assertEqual(seen[name], sorted(observed), name)
+        # Item 14a: the console merges and deletes branches, each with an approval.
+        self.assertEqual(
+            seen["operator-console"], sorted(observed + ["delete_branches", "merge_pr"])
+        )
+        self.assertEqual(
+            seen["deployment-agent-staging"],
+            sorted(
+                [
+                    "check_conflicts",
+                    "commit_files",
+                    "create_branch",
+                    "create_release_tag",
+                    "delete_branches",
+                    "get_commit_history",
+                    "list_pr_files",
+                    "list_pull_requests",
+                    "list_stale_branches",
+                    "merge_pr",
+                    "open_pr",
+                ]
+            ),
+        )
 
     async def test_no_tool_approves_merges_or_removes_the_flag(self) -> None:
         async with running_app(self.server) as app:

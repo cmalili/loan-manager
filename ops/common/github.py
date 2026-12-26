@@ -342,7 +342,7 @@ def _error_for(response: httpx2.Response, what: str) -> OpsError:
             ErrorCode.UPSTREAM_PERMISSION_DENIED,
             f"GitHub refused access to {what}.{detail}",
         )
-    if status == 409:
+    if status in (405, 409):  # 405: GitHub's "not mergeable" (item 14a)
         return OpsError(
             ErrorCode.CONFLICT,
             f"GitHub says {what} isn't in a state that allows this.{detail}",

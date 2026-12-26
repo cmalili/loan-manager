@@ -143,6 +143,18 @@ async def current(store: Store) -> Deployment | None:
     return None if row is None else _row(row)
 
 
+async def latest_success(store: Store, sha: str) -> Deployment | None:
+    """The newest deploy or rollback of this commit that succeeded (item 14a: release tags)."""
+    async with store.transaction() as cur:
+        await cur.execute(
+            "SELECT * FROM deployments WHERE sha = %s AND status = 'succeeded'"
+            " AND kind <> 'restart' ORDER BY created_at DESC, id DESC LIMIT 1",
+            (sha,),
+        )
+        row = await cur.fetchone()
+    return None if row is None else _row(row)
+
+
 async def succeeded_shas(store: Store, limit: int = 50) -> list[str]:
     """Commits that deployed successfully, newest first: what a rollback may target."""
     async with store.transaction() as cur:

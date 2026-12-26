@@ -192,6 +192,20 @@ SCHEMA: list[tuple[int, str]] = [
             WHERE incident IS NOT NULL;
         """,
     ),
+    (
+        6,
+        """
+        -- Item 14a: the branches an agent created through the git server.
+        -- Agents commit to and open pull requests from these only, and only
+        -- the identity that created one may write to it (D78).
+        CREATE TABLE git_branches (
+            name        text        PRIMARY KEY,
+            created_by  text        NOT NULL,
+            base_sha    text        NOT NULL,
+            created_at  timestamptz NOT NULL DEFAULT now()
+        );
+        """,
+    ),
 ]
 LATEST = SCHEMA[-1][0]
 

@@ -175,6 +175,6 @@ The agent posts one review with the findings first and inline comments on the pl
 | Security vulnerability detection | gitleaks, bandit, pip-audit and npm audit as the merge gate |
 | Project standards | The project rules from AGENTS.md, as deterministic checks |
 | Integration with the PR workflow | Check runs and annotations, reviews with inline comments, labels, required checks |
-| Human-AI collaboration | The AI comments and can block (flag); only a person approves, merges or clears a flag |
+| Human-AI collaboration | The review agent comments and can block (flag); it never approves, merges or clears a flag. An agent's merge (item 14a, [`git-operations.md`](git-operations.md)) still needs every check, no flag, and a person's approval when risky |
 | Prompt-injection defense | PR text is data; no tool can approve; injection attempts are reported and flagged |
 | Managing false positives | Errors block and warnings inform; scanner exceptions are visible to the reviewer |
