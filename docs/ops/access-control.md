@@ -32,13 +32,15 @@ flowchart LR
 | `incident-agent-staging` | incident | yes | yes | no | yes | `rerun_failed_jobs`, `cancel_pipeline`, `escalate_failure`, `log_audit_event` | yes |
 | `pr-review-agent` | reviewer | yes | yes | no | yes | none | no |
 | `event-poller` | poller | no | no | no | no | none (it reads `list_workflow_runs` only, item 7) | no |
-| `metrics-exporter` | exporter | no | no | no | no | none (it reads `get_ci_metrics` only, item 11b) | no |
+| `metrics-exporter` | exporter | no | no | no | no | none (it reads `get_ci_metrics` only, item 11b; and `get_repo_health` on git, item 14b) | no |
 
 The read tools `assess_change_risk` and `check_approval` (item 8) go to the deployer by name and to the monitor and the operator through `@read`; `list_approvals` (item 12b) goes to the monitor and the operator through `@read` only. So does `get_ci_metrics` (item 11b, [`pipeline-metrics.md`](pipeline-metrics.md)) to the monitor and the operator; the metrics exporter gets it by name.
 
 On `git` (item 6): `pr-review-agent` gets the five read tools plus `post_review_comment` and `flag_pr`; the monitor, the incident agent and the operator get the read tools (`@read`). Details in [`pr-review.md`](pr-review.md). `event-poller` gets `list_pull_requests` only (item 7, [`events.md`](events.md)).
 
 Item 14a ([`git-operations.md`](git-operations.md)) adds the Git operations. The deployer gets `create_branch`, `commit_files`, `open_pr`, `merge_pr` (plain: the server asks for an approval when the risk score reaches 3), `create_release_tag`, the reads it needs, and `delete_branches` with `approval: required`. The operator gets `merge_pr` and `delete_branches`, both with `approval: required`, so even a low-risk merge from the console waits for Christopher. The PR review agent gets `check_conflicts`. The deployer's budget goes from 6 to 12 writes an hour.
+
+Item 14b ([`repo-health.md`](repo-health.md)) adds the read tool `get_repo_health`: the monitor, the incident agent and the operator get it through `@read`, and the metrics exporter by name (its only git tool). The deployer's weekly cleanup and release tags use the grants it already has.
 
 On `containers` (item 10a, [`containers.md`](containers.md)):
 

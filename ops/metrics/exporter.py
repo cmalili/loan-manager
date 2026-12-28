@@ -1,15 +1,20 @@
-"""The metrics exporter: CI and delivery metrics for Prometheus (item 11b).
+"""The metrics exporter: CI, delivery and repository metrics for Prometheus
+(items 11b and 14b).
 
 The dispatcher starts it every 5 minutes (LM_OPS_EVENTS_EXPORT_EVERY_S). Like
 the poller, it is an MCP client with its own read-only identity,
 `metrics-exporter`, and holds no GitHub credential: it asks the `cicd` server
-for CI statistics (get_ci_metrics), reads the deploy history from the ops
-store, and writes two files in Prometheus's text format:
+for CI statistics (get_ci_metrics) and the `git` server for repository health
+(get_repo_health), reads the deploy history from the ops store, and writes
+three files in Prometheus's text format:
 
     ~/.local/state/lm-ops/metrics/ci.prom        success ratios, run and queue
                                                  times, whether master is red
     ~/.local/state/lm-ops/metrics/delivery.prom  deployments, change failure
                                                  rate, lead time, time to restore
+    ~/.local/state/lm-ops/metrics/repo.prom      open and flagged pull requests,
+                                                 merges, branches that can go,
+                                                 releases (item 14b)
 
 node_exporter's textfile collector (container lmops-ops-metrics) serves them
 to Prometheus (design D53). Each file is replaced in one step. A file the
@@ -51,6 +56,7 @@ from ops.metrics.textfile import Metric, render, write_atomic
 DEFAULT_DIR = "~/.local/state/lm-ops/metrics"
 CI_FILE = "ci.prom"
 DELIVERY_FILE = "delivery.prom"
+REPO_FILE = "repo.prom"
 DELIVERY_DAYS = 30
 WINDOWS = {"7d": 7, "30d": 30}
 KINDS = ("deploy", "rollback")
@@ -174,6 +180,86 @@ def ci_metrics(data: dict[str, Any]) -> list[Metric]:
         last_green,
         excluded,
         truncated,
+    ]
+
+
+# ---- repo.prom (item 14b) --------------------------------------------------------
+
+
+def repo_metrics(data: dict[str, Any]) -> list[Metric]:
+    """Gauges from get_repo_health's answer (design D86)."""
+    open_prs = Metric(
+        "lmops_repo_open_pull_requests", "Open pull requests, ready or draft"
+    )
+    open_prs.add(int(data["open_count"]) - int(data["draft_count"]), state="ready")
+    open_prs.add(data["draft_count"], state="draft")
+    flagged = Metric(
+        "lmops_repo_flagged_pull_requests",
+        "Open pull requests with the ai-flagged label (merging blocked)",
+    )
+    flagged.add(len(data["flagged"]))
+    conflicting = Metric(
+        "lmops_repo_conflicting_pull_requests",
+        "Open pull requests GitHub can't merge cleanly",
+    )
+    conflicting.add(len(data["conflicting"]))
+    oldest = Metric(
+        "lmops_repo_oldest_open_pull_request_age_seconds",
+        "Age of the oldest open pull request, while there is one",
+    )
+    oldest.add(data["oldest_open_age_s"])
+    merged = Metric(
+        "lmops_repo_merged_pull_requests",
+        "Pull requests merged in the window (prev_7d: the 7 days before the last 7)",
+    )
+    for window, field_name in (
+        ("7d", "merged_7d"),
+        ("prev_7d", "merged_prev_7d"),
+        ("30d", "merged_30d"),
+    ):
+        merged.add(data[field_name], window=window)
+    to_merge = Metric(
+        "lmops_repo_time_to_merge_seconds",
+        "From opening to merge, pull requests merged in the last 30 days "
+        "(nearest-rank quantiles)",
+    )
+    to_merge.add(data["time_to_merge_s"].get("p50"), quantile="0.5", window="30d")
+    to_merge.add(data["time_to_merge_s"].get("p90"), quantile="0.9", window="30d")
+    commits = Metric("lmops_repo_master_commits", "Commits on master in the window")
+    commits.add(data["master_commits_7d"], window="7d")
+    branches = Metric("lmops_repo_branches", "Branches in the repository")
+    branches.add(data["branches"])
+    stale = Metric(
+        "lmops_repo_stale_branches",
+        "Branches that can go: merged, demo (test/), or quiet with unmerged work",
+    )
+    for kind in ("merged", "demo", "quiet"):
+        stale.add(data["stale"].get(kind, 0), kind=kind)
+    tags = Metric("lmops_repo_release_tags", "staging- release tags")
+    tags.add(data["release_tags"])
+    last_release = Metric(
+        "lmops_repo_last_release_timestamp_seconds",
+        "When the newest release tag was made (Unix time)",
+    )
+    last_release.add(_ts(data["last_release_at"]))
+    since_release = Metric(
+        "lmops_repo_commits_since_release",
+        "Commits on master after the newest release tag",
+    )
+    since_release.add(data["commits_since_release"])
+    return [
+        open_prs,
+        flagged,
+        conflicting,
+        oldest,
+        merged,
+        to_merge,
+        commits,
+        branches,
+        stale,
+        tags,
+        last_release,
+        since_release,
     ]
 
 
@@ -322,6 +408,7 @@ class ExportReport:
     correlation_id: str
     files: dict[str, int] = field(default_factory=dict)  # file -> samples
     ci: str | None = None
+    repo: str | None = None
     errors: list[str] = field(default_factory=list)
 
     def summary(self) -> str:
@@ -344,6 +431,7 @@ async def export(
     fetch_ci: Callable[[], Awaitable[dict[str, Any]]],
     fetch_history: Callable[[], Awaitable[list[Deployment]]],
     cid: str,
+    fetch_repo: Callable[[], Awaitable[dict[str, Any]]] | None = None,
     now: float | None = None,
     write: bool = True,
 ) -> ExportReport:
@@ -379,6 +467,19 @@ async def export(
         report.files[DELIVERY_FILE] = _samples(metrics)
     except (StoreError, ValueError, OSError) as err:
         report.errors.append(f"deploy history: {err}; {DELIVERY_FILE} left as it was")
+
+    if fetch_repo is not None:
+        try:
+            data = await fetch_repo()
+            metrics = repo_metrics(data)
+            text = render(metrics)
+            if write:
+                write_atomic(directory, REPO_FILE, text)
+            report.files[REPO_FILE] = _samples(metrics)
+            report.repo = str(data.get("summary") or "")
+        except (SessionError, KeyError, TypeError, ValueError, OSError) as err:
+            message = err.message if isinstance(err, SessionError) else str(err)
+            report.errors.append(f"repo: {message}; {REPO_FILE} left as it was")
     return report
 
 
@@ -412,6 +513,32 @@ async def fetch_ci_metrics(
     return dict(outcome.data)
 
 
+async def fetch_repo_health(
+    settings: AgentSettings,
+    key: str,
+    *,
+    cid: str,
+    transport: httpx2.AsyncBaseTransport | None = None,
+) -> dict[str, Any]:
+    """One get_repo_health call on the git server (item 14b)."""
+    async with McpSession(
+        settings.git_url,
+        key,
+        identity=settings.identity,
+        correlation_id=cid,
+        timeout_s=settings.git_timeout_s,
+        transport=transport,
+    ) as git:
+        outcome = await git.call("get_repo_health", {})
+    if not outcome.ok:
+        raise SessionError(
+            str(outcome.error_code),
+            str((outcome.data or {}).get("message")),
+            "see the git server",
+        )
+    return dict(outcome.data)
+
+
 async def run(args: argparse.Namespace) -> int:
     try:
         env = load_env(args.env_file, {})
@@ -437,15 +564,22 @@ async def run(args: argparse.Namespace) -> int:
     async def fetch_history() -> list[Deployment]:
         return await deployments.since(store, DELIVERY_DAYS)
 
+    async def fetch_repo() -> dict[str, Any]:
+        return await fetch_repo_health(settings, key, cid=cid)
+
     report = await export(
         directory=directory,
         fetch_ci=fetch_ci,
         fetch_history=fetch_history,
+        fetch_repo=fetch_repo,
         cid=cid,
         write=not args.check,
     )
     if args.check:
-        print(f"Identity: {settings.identity}; cicd: {settings.cicd_url}")
+        print(
+            f"Identity: {settings.identity}; cicd: {settings.cicd_url}; "
+            f"git: {settings.git_url}"
+        )
         try:
             directory.mkdir(parents=True, exist_ok=True)
             writable = os.access(directory, os.W_OK)
@@ -457,6 +591,8 @@ async def run(args: argparse.Namespace) -> int:
             report.errors.append(f"the folder {directory} can't be written")
         if report.ci is not None:
             print(f"CI: OK. {report.ci}")
+        if report.repo is not None:
+            print(f"Repo: OK. {report.repo}")
         if DELIVERY_FILE in report.files:
             print(
                 f"Ops store: OK. {report.files[DELIVERY_FILE]} delivery samples "

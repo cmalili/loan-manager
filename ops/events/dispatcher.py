@@ -18,11 +18,13 @@ dispatcher only knows which configuration to start each agent with:
   writes anyway. A handler that fails because of a freeze is put back without
   counting the attempt.
 - Timers: it queues a `poll_github` event every LM_OPS_EVENTS_POLL_EVERY_S
-  seconds, an `export_metrics` event every LM_OPS_EVENTS_EXPORT_EVERY_S and a
-  `monitor_staging` event every LM_OPS_EVENTS_MONITOR_EVERY_S (one per time
-  slot, so two dispatchers don't double them), and tidies the store once an
-  hour. systemd timers take this over in item 17. A writing timer queues
-  nothing while frozen, so refused runs don't pile up.
+  seconds, an `export_metrics` event every LM_OPS_EVENTS_EXPORT_EVERY_S, a
+  `monitor_staging` event every LM_OPS_EVENTS_MONITOR_EVERY_S and a
+  `clean_branches` event every LM_OPS_EVENTS_CLEANUP_EVERY_S (one per time
+  slot, so two dispatchers don't double them; a weekly slot is looked up in the
+  store, so a restart doesn't queue the same week twice), and tidies the store
+  once an hour. systemd timers take this over in item 17. A writing timer
+  queues nothing while frozen, so refused runs don't pile up.
 - Heartbeat (item 12b): each monitoring run's exit status goes to the
   Healthchecks.io check in LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE, and so does a
   failure while frozen: Healthchecks tells Christopher when monitoring fails,
@@ -51,7 +53,16 @@ from ops.common.audit import AuditLog
 from ops.common.store import Store, StoreError
 from ops.events.config import HANDLER_SETTINGS, EventsSettings, read_ping_url
 from ops.events.model import TIMER, TYPES, NewEvent
-from ops.events.queue import Event, claim, enqueue, fail, finish, recover, release
+from ops.events.queue import (
+    Event,
+    claim,
+    enqueue,
+    fail,
+    finish,
+    recover,
+    release,
+    seen,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +93,18 @@ _REQUEST_ID = re.compile(r"^apr-[0-9a-f]{12}$")
 
 def _deploy_args(payload: dict[str, Any]) -> list[str]:
     """master_green: --sha. approval_decided: --sha (or --rollback-to) and
-    --request-id, for deploys and rollbacks. rollback_requested: --rollback-to
-    and --incident (item 13b)."""
+    --request-id, for deploys and rollbacks; --cleanup and --request-id for a
+    branch cleanup (item 14b). rollback_requested: --rollback-to and --incident
+    (item 13b). clean_branches: --cleanup."""
+    if payload.get("cleanup") is True:  # the weekly timer
+        return ["--cleanup"]
     if "request_id" in payload:
         action = payload.get("action")
+        if action == "cleanup":
+            request_id = str(payload["request_id"])
+            if not _REQUEST_ID.match(request_id):
+                raise ValueError("event payload has no valid request_id")
+            return ["--cleanup", "--request-id", request_id]
         if action not in ("deploy", "rollback"):
             raise ValueError(
                 f"an approval for {action}: nothing for the deployment agent"
@@ -194,6 +213,7 @@ class Dispatcher:
             ("poll_github", "poller", self.settings.poll_every_s),
             ("export_metrics", "metrics-exporter", self.settings.export_every_s),
             ("monitor_staging", "monitoring-agent", self.settings.monitor_every_s),
+            ("clean_branches", "deployment-agent", self.settings.cleanup_every_s),
         ):
             if self.settings.handler_envs.get(handler) is None:
                 continue
@@ -201,6 +221,11 @@ class Dispatcher:
             if slot == self._last_slots.get(event_type):
                 continue
             self._last_slots[event_type] = slot
+            key = f"timer:{event_type}:{slot}"
+            # A slot of an hour or more outlives a dispatcher restart: ask the
+            # store whether this one was queued already.
+            if every >= 3600 and await seen(self.store, key):
+                continue
             if HANDLERS[handler].writes and await self._frozen():
                 # It would wait in the queue, one more each slot, and its
                 # writes would be refused: queue nothing, say why.
@@ -211,7 +236,12 @@ class Dispatcher:
                 continue
             await enqueue(
                 self.store,
-                NewEvent(event_type, f"timer:{event_type}:{slot}", TIMER),
+                NewEvent(
+                    event_type,
+                    key,
+                    TIMER,
+                    {"cleanup": True} if event_type == "clean_branches" else {},
+                ),
             )
         if self.clock() - self._last_housekeeping >= HOUSEKEEPING_S:
             self._last_housekeeping = self.clock()

@@ -252,9 +252,11 @@ class Request:
     requested_by: str
     risk_score: int | None
     created_at: datetime
+    branches: tuple[str, ...] | None = None  # a cleanup's names (item 14b)
 
 
 def _request(row: dict[str, Any]) -> Request:
+    names = row.get("branches")
     return Request(
         row["request_id"],
         Subject(row["action"], row["target"], row["fingerprint"]),
@@ -263,6 +265,7 @@ def _request(row: dict[str, Any]) -> Request:
         row["requested_by"],
         row["risk_score"],
         row["created_at"],
+        tuple(names) if names is not None else None,
     )
 
 
@@ -276,12 +279,13 @@ async def save_request(
     requested_by: str,
     correlation_id: str | None,
     risk_score: int | None,
+    branches: list[str] | None = None,
 ) -> None:
     async with store.transaction() as cur:
         await cur.execute(
             "INSERT INTO approval_requests (request_id, action, target, fingerprint, run_id,"
-            " url, requested_by, correlation_id, risk_score)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " url, requested_by, correlation_id, risk_score, branches)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 request_id,
                 subject.action,
@@ -292,6 +296,7 @@ async def save_request(
                 requested_by,
                 correlation_id,
                 risk_score,
+                branches,
             ),
         )
 

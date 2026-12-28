@@ -206,6 +206,15 @@ SCHEMA: list[tuple[int, str]] = [
         );
         """,
     ),
+    (
+        7,
+        """
+        -- Item 14b: a cleanup request keeps the branch names Christopher was
+        -- shown, so the agent that asked deletes exactly those once he
+        -- approves (D84). The fingerprint still covers each branch's commit.
+        ALTER TABLE approval_requests ADD COLUMN branches text[];
+        """,
+    ),
 ]
 LATEST = SCHEMA[-1][0]
 

@@ -22,7 +22,9 @@ The dispatcher starts it every 5 minutes (event monitor_staging). Each run:
 4. Security alerts in the audit logs (bursts of refusals or rejected keys).
 5. Once a day, at the first run after LM_OPS_MONITOR_DIGEST_HOUR (local
    time), a digest: medium and low alerts, open incidents, approvals waiting,
-   what was sent, delivery numbers.
+   what was sent, delivery numbers, and the repository's health from the git
+   server (open and flagged pull requests, branches that can go and quiet ones
+   with unmerged work, the newest release; item 14b).
 
 What the agent has already sent is the monitoring server's record
 (get_notifications): each push's key names what it covers, such as
@@ -265,6 +267,7 @@ class Cycle:
         monitoring: McpSession,
         open_cicd: Callable[[], McpSession],
         *,
+        open_git: Callable[[], McpSession] | None = None,
         use_ai: bool,
         ledger: SpendLedger,
         model_transport: Any,
@@ -274,6 +277,7 @@ class Cycle:
         self.settings = settings
         self.mon = monitoring
         self.open_cicd = open_cicd
+        self.open_git = open_git
         self.use_ai = use_ai
         self.ledger = ledger
         self.model_transport = model_transport
@@ -325,6 +329,10 @@ class Cycle:
             else:
                 self.open_incidents = list(found.data["incidents"])
         return self.open_incidents
+
+    async def repo_line(self) -> str:
+        assert self.open_git is not None
+        return await _repo_line(self.open_git)
 
     # -- the run --
 
@@ -723,6 +731,8 @@ class Cycle:
         delivery = await self.mon.call("get_delivery_metrics", {"window": "7d"})
         if delivery.ok:
             lines.append(delivery.data["summary"])
+        if self.open_git is not None:
+            lines.append(await self.repo_line())
         self.report.digest = key
         await self.notify(
             severity="medium",
@@ -733,6 +743,18 @@ class Cycle:
             dedupe_minutes=2 * 24 * 60,
             reason="daily digest",
         )
+
+
+async def _repo_line(open_git: Callable[[], McpSession]) -> str:
+    """The digest's repository line (item 14b, D87); an outage only says so."""
+    try:
+        async with open_git() as git:
+            found = await git.call("get_repo_health", {})
+    except SessionError as err:
+        return f"Repo: unknown ({err.message})"
+    if not found.ok:
+        return f"Repo: unknown ({found.data.get('message')})"
+    return f"Repo: {found.data.get('summary')}"
 
 
 def rule_groups(new: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -879,6 +901,11 @@ async def handle(
             settings.cicd_url, key, read_timeout_s=settings.cicd_timeout_s, **common
         )
 
+    def open_git() -> McpSession:
+        return McpSession(
+            settings.git_url, key, read_timeout_s=settings.git_timeout_s, **common
+        )
+
     async with McpSession(
         settings.monitoring_url,
         key,
@@ -890,6 +917,7 @@ async def handle(
             settings,
             monitoring,
             open_cicd,
+            open_git=open_git,
             use_ai=use_ai,
             ledger=ledger or SpendLedger(settings.ledger_file, settings.weekly_cap_usd),
             model_transport=model_transport,

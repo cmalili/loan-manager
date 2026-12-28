@@ -1,6 +1,6 @@
 # Monitoring: Prometheus and Grafana (item 11a)
 
-Prometheus collects staging's metrics and evaluates alert rules; Grafana shows them. Both run under lmops's rootless Docker, defined in the Terraform `platform` configuration, with their configuration in `infra/monitoring` (mounted read-only). Item 11b added the CI and delivery metrics, their alerts and two more dashboards ([`pipeline-metrics.md`](pipeline-metrics.md)); item 12's monitoring agent reads the firing alerts and notifies.
+Prometheus collects staging's metrics and evaluates alert rules; Grafana shows them. Both run under lmops's rootless Docker, defined in the Terraform `platform` configuration, with their configuration in `infra/monitoring` (mounted read-only). Item 11b added the CI and delivery metrics, their alerts and two more dashboards ([`pipeline-metrics.md`](pipeline-metrics.md)); item 12's monitoring agent reads the firing alerts and notifies; item 14b added the Repository dashboard and its two rules ([`repo-health.md`](repo-health.md)).
 
 Lesson: Pipeline Monitoring and Alerting Integration (metrics, health probes, alert rules, dashboards). Design: sections 4.4 and 9, decisions D48 to D51.
 

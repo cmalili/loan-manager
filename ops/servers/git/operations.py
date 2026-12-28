@@ -43,8 +43,10 @@ from ops.servers.git.models import (
     ConflictReport,
     FileChange,
     MergeResult,
+    OpenPullRequest,
     PullRequestOpened,
     ReleaseTag,
+    RepoHealth,
     StaleBranch,
     StaleBranches,
 )
@@ -104,7 +106,11 @@ BINARY_SUFFIXES = (
     ".sqlite",
 )
 STALE_DEMO_DAYS = 7  # test/ branches: "delete when done"
+STALE_DAYS = 30  # other branches, unless the caller says otherwise
 TAG_PREFIX = "staging-"
+TAG_NAME = re.compile(r"^staging-(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$")
+MAX_TAGS = 500  # staging tags looked at (newest by name)
+MAX_OPEN_SHOWN = 20  # open pull requests looked at one by one (item 14b)
 FAILED = frozenset({"failure", "cancelled", "timed_out", "action_required", "stale"})
 
 
@@ -195,6 +201,33 @@ def _parse(text: str | None) -> float | None:
         return None
 
 
+def _tag_order(name: str) -> tuple[int, ...]:
+    """staging-2026.12.28.10 after staging-2026.12.28.2; other names first."""
+    match = TAG_NAME.match(name)
+    return tuple(int(part) for part in match.groups()) if match else (0,)
+
+
+def _nearest_rank(values: list[float], percent: int) -> int | None:
+    """The nearest-rank percentile, in whole numbers (no float rounding at the edges)."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = -(-percent * len(ordered) // 100)  # ceil(percent * n / 100)
+    return int(ordered[max(0, rank - 1)])
+
+
+def _iso(stamp: float) -> str:
+    return datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _span(seconds: float) -> str:
+    """3 h, 2.5 days: for summaries."""
+    hours = seconds / 3600
+    if hours < 48:
+        return f"{hours:.1f} h" if hours < 10 else f"{hours:.0f} h"
+    return f"{hours / 24:.0f} days"
+
+
 class GitOperations:
     """The writes and checks of item 14a, beside the review tools of GitService."""
 
@@ -215,6 +248,8 @@ class GitOperations:
         self._clock = clock
         self._migrations: dict[str, tuple[str, tuple[str, ...]] | None] = {}
         self._dates: dict[str, str | None] = {}
+        # Annotated tag object -> (commit, tagged at). Tag objects never change.
+        self._tags: dict[str, tuple[str, str | None]] = {}
 
     async def _send(
         self, method: str, path: str, body: dict[str, Any] | None = None
@@ -757,23 +792,62 @@ class GitOperations:
             ).get("date")
         return self._dates[sha]
 
+    async def _open_pulls(self) -> list[dict[str, Any]]:
+        return list(
+            await self.github.get_json(
+                f"/repos/{self.repo}/pulls", {"state": "open", "per_page": 100}
+            )
+        )
+
+    async def _closed_pulls(self) -> list[dict[str, Any]]:
+        """The 100 most recently updated closed pull requests."""
+        return list(
+            await self.github.get_json(
+                f"/repos/{self.repo}/pulls",
+                {
+                    "state": "closed",
+                    "per_page": 100,
+                    "sort": "updated",
+                    "direction": "desc",
+                },
+            )
+        )
+
     async def list_stale_branches(self, *, days: int) -> StaleBranches:
+        stale, kept = await self._stale_scan(days=days)
+        stale = stale[:MAX_CLEANUP]
+        fingerprint = branch_list_fingerprint({b.name: b.sha for b in stale})
+        return StaleBranches(
+            days=days,
+            branches=stale,
+            kept=kept,
+            target=f"branches:{len(stale)}",
+            fingerprint=fingerprint,
+            summary=(
+                f"{len(stale)} stale branch(es), {kept} kept (master, open PRs, recent work). "
+                "Deleting them needs Christopher's approval of this exact list: "
+                f"request_approval on cicd with action cleanup, target branches:{len(stale)} "
+                "and these branch names."
+                if stale
+                else f"No stale branches ({kept} kept)."
+            ),
+        )
+
+    async def _stale_scan(
+        self,
+        *,
+        days: int,
+        open_prs: list[dict[str, Any]] | None = None,
+        closed: list[dict[str, Any]] | None = None,
+    ) -> tuple[list[StaleBranch], int]:
+        """Every stale branch (by name) and how many were kept."""
         branches = await self._branches()
         open_heads = {
             p["head"]["ref"]
-            for p in await self.github.get_json(
-                f"/repos/{self.repo}/pulls", {"state": "open", "per_page": 100}
-            )
+            for p in (await self._open_pulls() if open_prs is None else open_prs)
         }
-        closed = await self.github.get_json(
-            f"/repos/{self.repo}/pulls",
-            {
-                "state": "closed",
-                "per_page": 100,
-                "sort": "updated",
-                "direction": "desc",
-            },
-        )
+        if closed is None:
+            closed = await self._closed_pulls()
         merged = {
             (p["head"]["ref"], p["head"]["sha"]): p["number"]
             for p in closed
@@ -819,23 +893,7 @@ class GitOperations:
                 StaleBranch(name=name, sha=sha, last_commit_at=when, reason=reason)
             )
         stale.sort(key=lambda b: b.name)
-        stale = stale[:MAX_CLEANUP]
-        fingerprint = branch_list_fingerprint({b.name: b.sha for b in stale})
-        return StaleBranches(
-            days=days,
-            branches=stale,
-            kept=kept,
-            target=f"branches:{len(stale)}",
-            fingerprint=fingerprint,
-            summary=(
-                f"{len(stale)} stale branch(es), {kept} kept (master, open PRs, recent work). "
-                "Deleting them needs Christopher's approval of this exact list: "
-                f"request_approval on cicd with action cleanup, target branches:{len(stale)} "
-                "and these branch names."
-                if stale
-                else f"No stale branches ({kept} kept)."
-            ),
-        )
+        return stale, kept
 
     async def cleanup_shas(self, branches: list[str]) -> dict[str, str]:
         """The commit each branch points at now; refuses master and unknown branches."""
@@ -893,6 +951,10 @@ class GitOperations:
 
     async def _staging_tags(self) -> list[tuple[str, str]]:
         """(tag name, commit) for each staging tag."""
+        return [(name, sha) for name, sha, _ in await self._staging_tag_details()]
+
+    async def _staging_tag_details(self) -> list[tuple[str, str, str | None]]:
+        """(tag name, commit, tagged at) for each staging tag, by name."""
         try:
             refs = await self.github.get_json(
                 f"/repos/{self.repo}/git/matching-refs/tags/{TAG_PREFIX}"
@@ -901,15 +963,25 @@ class GitOperations:
             if err.code is ErrorCode.NOT_FOUND:
                 return []
             raise
+        refs = sorted(
+            refs, key=lambda r: _tag_order(r["ref"].removeprefix("refs/tags/"))
+        )
         found = []
-        for ref in refs[-100:]:
+        for ref in refs[-MAX_TAGS:]:
             name = ref["ref"].removeprefix("refs/tags/")
             target = ref["object"]
-            sha = target["sha"]
+            sha, when = target["sha"], None
             if target.get("type") == "tag":  # annotated: the tag object points on
-                tag = await self.github.get_json(f"/repos/{self.repo}/git/tags/{sha}")
-                sha = tag["object"]["sha"]
-            found.append((name, sha))
+                if sha not in self._tags:
+                    tag = await self.github.get_json(
+                        f"/repos/{self.repo}/git/tags/{sha}"
+                    )
+                    self._tags[sha] = (
+                        tag["object"]["sha"],
+                        (tag.get("tagger") or {}).get("date"),
+                    )
+                sha, when = self._tags[sha]
+            found.append((name, sha, when))
         return found
 
     async def create_release_tag(self, *, sha: str, actor: str | None) -> ReleaseTag:
@@ -968,3 +1040,157 @@ class GitOperations:
             url=self._url("releases/tag", name),
             message=f"Tagged {sha[:12]} {name} (deployment #{deployed.id}).",
         )
+
+    # ---- repository health (item 14b, D85) ----------------------------------------------
+
+    async def repo_health(self) -> RepoHealth:
+        """Pull requests, merges, branches and releases, for the dashboard and the digest."""
+        now = self._clock()
+        open_prs = await self._open_pulls()
+        closed = await self._closed_pulls()
+        stale, kept = await self._stale_scan(
+            days=STALE_DAYS, open_prs=open_prs, closed=closed
+        )
+
+        shown: list[OpenPullRequest] = []
+        oldest_first = sorted(
+            open_prs,
+            key=lambda p: (
+                p.get("created_at") or p.get("updated_at") or "",
+                p["number"],
+            ),
+        )
+        for pr in oldest_first[:MAX_OPEN_SHOWN]:
+            conflicts = None
+            if not pr.get("draft"):  # GitHub's test merge, read one PR at a time
+                detail = await self.github.get_json(
+                    f"/repos/{self.repo}/pulls/{pr['number']}"
+                )
+                mergeable = detail.get("mergeable")
+                conflicts = None if mergeable is None else mergeable is False
+            opened = _parse(pr.get("created_at") or pr.get("updated_at")) or now
+            shown.append(
+                OpenPullRequest(
+                    number=pr["number"],
+                    title=str(pr.get("title") or "")[:200],
+                    author=str((pr.get("user") or {}).get("login") or ""),
+                    age_s=max(0, int(now - opened)),
+                    draft=bool(pr.get("draft")),
+                    flagged=FLAG_LABEL
+                    in {label["name"] for label in pr.get("labels", [])},
+                    conflicts=conflicts,
+                    url=str(pr.get("html_url") or ""),
+                )
+            )
+        flagged = sorted(
+            p["number"]
+            for p in open_prs
+            if FLAG_LABEL in {label["name"] for label in p.get("labels", [])}
+        )
+        conflicting = sorted(p.number for p in shown if p.conflicts)
+        ages = [
+            now - stamp
+            for p in open_prs
+            if (stamp := _parse(p.get("created_at") or p.get("updated_at")))
+        ]
+
+        merged_at = [
+            (stamp, _parse(p.get("created_at")))
+            for p in closed
+            if (stamp := _parse(p.get("merged_at")))
+        ]
+        week, fortnight, month = now - 7 * 86400, now - 14 * 86400, now - 30 * 86400
+        durations = [m - c for m, c in merged_at if m >= month and c is not None]
+        time_to_merge = {
+            name: value
+            for name, percent in (("p50", 50), ("p90", 90))
+            if (value := _nearest_rank(durations, percent)) is not None
+        }
+
+        commits = await self.github.get_json(
+            f"/repos/{self.repo}/commits",
+            {"sha": self.default_branch, "since": _iso(week), "per_page": 100},
+        )
+
+        tags = await self._staging_tag_details()
+        last_release = last_release_at = None
+        since_release = None
+        if tags:
+            name, sha, when = tags[-1]
+            last_release, last_release_at = name, when or await self._commit_date(sha)
+            found = await self.github.get_json(
+                f"/repos/{self.repo}/compare/{sha}...{self.default_branch}"
+            )
+            if found.get("status") in ("ahead", "identical"):
+                since_release = int(found.get("ahead_by") or 0)
+
+        kinds = {"merged": 0, "demo": 0, "quiet": 0}
+        quiet: list[str] = []
+        for branch in stale:
+            if branch.reason.startswith("merged"):
+                kinds["merged"] += 1
+            elif branch.name.startswith("test/"):
+                kinds["demo"] += 1
+            else:
+                kinds["quiet"] += 1
+                quiet.append(branch.name)
+
+        health = RepoHealth(
+            open_pull_requests=shown,
+            open_count=len(open_prs),
+            draft_count=sum(1 for p in open_prs if p.get("draft")),
+            flagged=flagged,
+            conflicting=conflicting,
+            oldest_open_age_s=int(max(ages)) if ages else None,
+            merged_7d=sum(1 for m, _ in merged_at if m >= week),
+            merged_prev_7d=sum(1 for m, _ in merged_at if fortnight <= m < week),
+            merged_30d=sum(1 for m, _ in merged_at if m >= month),
+            time_to_merge_s=time_to_merge,
+            master_commits_7d=len(commits),
+            branches=len(stale) + kept,
+            stale=kinds,
+            quiet_unmerged=quiet[:10],
+            release_tags=len(tags),
+            last_release=last_release,
+            last_release_at=last_release_at,
+            commits_since_release=since_release,
+            summary="",
+        )
+        health.summary = _health_summary(health)
+        return health
+
+
+def _health_summary(h: RepoHealth) -> str:
+    def numbers(items: list[int]) -> str:
+        return ", ".join(f"#{n}" for n in items)
+
+    if h.open_count:
+        notes = [f"{h.draft_count} draft"] if h.draft_count else []
+        if h.flagged:
+            notes.append(f"flagged {numbers(h.flagged)}")
+        if h.conflicting:
+            notes.append(f"conflicts in {numbers(h.conflicting)}")
+        prs = f"{h.open_count} open PR(s)" + (f" ({'; '.join(notes)})" if notes else "")
+        if h.oldest_open_age_s is not None:
+            prs += f", the oldest {_span(h.oldest_open_age_s)} old"
+    else:
+        prs = "No open PRs"
+    merged = f"{h.merged_7d} merged in 7 days ({h.merged_prev_7d} the week before)"
+    if "p50" in h.time_to_merge_s:
+        merged += f", typically {_span(h.time_to_merge_s['p50'])} from opening to merge"
+    can_go = h.stale["merged"] + h.stale["demo"]
+    branches = f"{h.branches} branch(es): {can_go} merged or finished demo(s) can go"
+    if h.quiet_unmerged:
+        branches += (
+            f", {h.stale['quiet']} quiet with unmerged work "
+            f"({', '.join(h.quiet_unmerged[:3])}{', ...' if h.stale['quiet'] > 3 else ''})"
+        )
+    release = (
+        f"Newest release {h.last_release}, {h.commits_since_release} commit(s) on "
+        "master since"
+        if h.last_release and h.commits_since_release is not None
+        else f"Newest release {h.last_release}"
+        if h.last_release
+        else "No release tags yet"
+    )
+    return f"{prs}. {merged}. {branches}. {release}."

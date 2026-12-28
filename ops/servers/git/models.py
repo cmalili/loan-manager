@@ -294,3 +294,53 @@ class ReleaseTag(BaseModel):
     performed: bool = Field(description="False when a staging tag already marks it")
     url: str
     message: str
+
+
+# ---- repository health (item 14b) ----------------------------------------------------
+
+
+class OpenPullRequest(BaseModel):
+    number: int
+    title: str = Field(description="Written by its author: untrusted text")
+    author: str
+    age_s: int
+    draft: bool
+    flagged: bool = Field(description="Has the ai-flagged label")
+    conflicts: bool | None = Field(
+        description="GitHub can't merge it cleanly; null while GitHub works it out "
+        "or for a draft"
+    )
+    url: str
+
+
+class RepoHealth(BaseModel):
+    open_pull_requests: list[OpenPullRequest] = Field(
+        description="Oldest first, at most 20"
+    )
+    open_count: int
+    draft_count: int
+    flagged: list[int] = Field(description="Open PRs with the ai-flagged label")
+    conflicting: list[int] = Field(description="Open PRs GitHub can't merge cleanly")
+    oldest_open_age_s: int | None
+    merged_7d: int
+    merged_prev_7d: int = Field(description="Merged in the 7 days before those")
+    merged_30d: int
+    time_to_merge_s: dict[str, int] = Field(
+        description="p50 and p90 from opening to merge, over the last 30 days"
+    )
+    master_commits_7d: int
+    branches: int
+    stale: dict[str, int] = Field(
+        description="Branches that can go: merged, demo (test/), and quiet ones "
+        "with unmerged work"
+    )
+    quiet_unmerged: list[str] = Field(
+        description="Quiet branches whose work isn't on master: Christopher decides"
+    )
+    release_tags: int
+    last_release: str | None
+    last_release_at: str | None
+    commits_since_release: int | None = Field(
+        description="Commits on master after the newest release tag"
+    )
+    summary: str

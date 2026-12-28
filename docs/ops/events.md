@@ -31,7 +31,7 @@ flowchart LR
 |---|---|---|---|
 | `run_failed` | webhook (`workflow_run` completed: failure, timed out, startup failure) or poller | 1 | `incident-agent-staging` (`--run-id`) |
 | `master_green` | webhook or poller (a `push` run on `master` that passed) | 2 | `deployment-agent-staging` (`--sha`), item 10b ([guide](deployment-agent.md)) |
-| `approval_decided` | webhook or poller (a run of `approval.yml` that finished: approved or rejected) | 2 | `deployment-agent-staging`: `--sha --request-id` for deploy approvals, `--rollback-to --request-id` for rollback approvals (item 13b); others are skipped |
+| `approval_decided` | webhook or poller (a run of `approval.yml` that finished: approved or rejected) | 2 | `deployment-agent-staging`: `--sha --request-id` for deploy approvals, `--rollback-to --request-id` for rollback approvals (item 13b), `--cleanup --request-id` for branch cleanups (item 14b); others are skipped |
 | `pr_opened`, `pr_updated` | webhook (`pull_request` opened, reopened, ready for review, new commits) or poller | 3 | `pr-review-agent` (`--pr`) |
 | `poll_github` | the dispatcher's timer | 4 | the poller |
 | `export_metrics` | the dispatcher's timer, every 5 minutes (`LM_OPS_EVENTS_EXPORT_EVERY_S`) | 5 | the metrics exporter (item 11b, [guide](pipeline-metrics.md)); read-only, so it runs during a freeze too |
@@ -39,6 +39,7 @@ flowchart LR
 | `incident_opened` | the `monitoring` server, after it opened an incident for firing alerts (item 12a, [guide](monitoring-server.md)); nothing else may publish it | 1 | the incident agent, `--incident N` (item 13b, [guide](staging-incidents.md)) |
 | `incident_updated` | the `monitoring` server, when anyone but the incident agent adds a timeline entry, such as the monitoring agent's "Cleared by …" or the deployment agent's rollback (item 13a, [guide](incident-powers.md)) | 1 | the incident agent, `--incident N` (item 13b) |
 | `rollback_requested` | the `containers` server, when the incident agent calls `request_rollback` during an incident (item 13a); nothing else may publish it | 1 | the deployment agent, `--rollback-to SHA --incident N`: it asks Christopher to approve the rollback (item 13b) |
+| `clean_branches` | the dispatcher's timer, once a week (`LM_OPS_EVENTS_CLEANUP_EVERY_S`); the week's key is looked up in the store, so a restart doesn't queue it twice; none while frozen | 5 | the deployment agent, `--cleanup`: it asks Christopher to approve deleting merged branches and finished demos (item 14b, [guide](repo-health.md)) |
 
 - Only `ci.yml` runs become `run_failed` and `master_green` events (`LM_OPS_EVENTS_WORKFLOWS`). Runs of `approval.yml` become `approval_decided`, never `run_failed`, even when a rejection ends them as failed. The `PR flags` workflow fails on purpose while a PR is flagged, and the incident agent shouldn't handle that. Runs from forks are left out too; forks' pull requests still get the review agent.
 - Draft pull requests wait until they're ready for review.

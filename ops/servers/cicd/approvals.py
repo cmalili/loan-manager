@@ -514,6 +514,8 @@ class ApprovalService:
                 requested_by=requested_by,
                 correlation_id=correlation_id,
                 risk_score=risk.score if risk else None,
+                # The names Christopher is shown, for whoever deletes them (D84).
+                branches=sorted(branches or []) if action == "cleanup" else None,
             )
             cancelled = await self._cancel_superseded(subject)
         except StoreError as err:
@@ -630,6 +632,7 @@ class ApprovalService:
             requested_by=request.requested_by,
             requested_at=requested,
             expires_at=expires,
+            branches=list(request.branches) if request.branches is not None else None,
         )
 
     async def _cancel_superseded(self, subject: Subject) -> int:

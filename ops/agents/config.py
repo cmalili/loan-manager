@@ -24,6 +24,9 @@ and the model API key live in files only their owner can read.
                             incident agent waits for Prometheus to clear the
                             alerts before it leaves the incident to the
                             monitoring agent's "Cleared" entry (0: no wait)
+  LM_OPS_CLEANUP_KEEP       branches the deployment agent's weekly cleanup never
+                            proposes, comma-separated, * and ? allowed
+                            (e.g. "test/keep-*,release/*"; item 14b)
   LM_OPS_MODEL              default gpt-6.1-terra
   LM_OPS_REASONING_EFFORT   default low ("default": let the model decide)
   LM_OPS_OPENAI_KEY_FILE    model API key (mode 600); unset = rules only, no AI
@@ -52,6 +55,7 @@ from ops.common.keys import IDENTITY_NAME
 from ops.common.settings import ConfigError, private_file_problem
 
 DEFAULT_MODEL = "gpt-6.1-terra"
+KEEP_PATTERN = re.compile(r"^[A-Za-z0-9._/*?-]{1,100}$")
 # "default" sends no reasoning setting, for models that don't accept one.
 EFFORTS = ("default", "none", "minimal", "low", "medium", "high")
 
@@ -82,6 +86,7 @@ class AgentSettings:
     digest_hour: int = 8
     remind_after_h: int = 4
     incident_clear_wait_s: int = 90
+    cleanup_keep: tuple[str, ...] = ()
 
     @property
     def ai_enabled(self) -> bool:
@@ -253,6 +258,18 @@ def load_agent_settings(
         problems,
     )
 
+    keep = tuple(
+        pattern.strip()
+        for pattern in env.get("LM_OPS_CLEANUP_KEEP", "").split(",")
+        if pattern.strip()
+    )
+    for pattern in keep:
+        if not KEEP_PATTERN.match(pattern):
+            problems.append(
+                f"LM_OPS_CLEANUP_KEEP: {pattern!r} isn't a branch name pattern "
+                "(letters, digits, . _ / - and the wildcards * ?)"
+            )
+
     if problems:
         raise ConfigError("Agent settings have problems:\n- " + "\n- ".join(problems))
     assert key_file is not None
@@ -281,6 +298,7 @@ def load_agent_settings(
         digest_hour=digest_hour,
         remind_after_h=remind_after,
         incident_clear_wait_s=clear_wait,
+        cleanup_keep=keep,
     )
 
 

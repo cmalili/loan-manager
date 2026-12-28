@@ -293,6 +293,10 @@ class ApprovalStatus(BaseModel):
     requested_by: str
     requested_at: str | None
     expires_at: str | None
+    branches: list[str] | None = Field(
+        default=None,
+        description="For a cleanup: the branches Christopher was asked about (item 14b)",
+    )
 
 
 class ApprovalList(BaseModel):

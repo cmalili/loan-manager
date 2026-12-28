@@ -50,6 +50,7 @@ DA, OP, RA, IA = (
     "pr-review-agent",
     "incident-agent-staging",
 )
+EX = "metrics-exporter"
 URL = "http://127.0.0.1:18102/mcp"
 VERSIONS = "backend/alembic/versions"
 
@@ -116,6 +117,7 @@ class RepoGitHub:
         days_ago: float = 0,
         message: str = "change",
         parents: list[str] | None = None,
+        sha: str | None = None,  # a commit another fake already knows (item 14b)
     ) -> str:
         files = dict(self.commits[parent]["files"]) if parent else {}
         for path, content in changes.items():
@@ -123,7 +125,7 @@ class RepoGitHub:
                 files.pop(path, None)
             else:
                 files[path] = content
-        sha, tree = self.sha(), self.sha()
+        sha, tree = sha or self.sha(), self.sha()
         self.trees[tree] = files
         self.commits[sha] = {
             "parents": parents if parents is not None else ([parent] if parent else []),
@@ -240,6 +242,7 @@ class RepoGitHub:
             },
             "labels": [{"name": name} for name in labels],
             "mergeable": mergeable,
+            "created_at": iso(self.clock()),
             "updated_at": iso(self.clock()),
             "html_url": f"https://github.com/{REPO}/pull/{number}",
             "changed_files": 1,
@@ -272,6 +275,7 @@ class RepoGitHub:
 
     def approve(self, run_id: int, request_id: str, subject: Subject) -> None:
         self.runs[run_id] = {
+            **self.runs.get(run_id, {}),
             "id": run_id,
             "path": ".github/workflows/approval.yml",
             "event": "workflow_dispatch",
@@ -379,11 +383,16 @@ class RepoGitHub:
             return ok({"sha": sha}, 201)
         if parts[:2] == ["git", "tags"] and method == "POST":
             sha = self.sha()
-            self.tag_objects[sha] = body
+            self.tag_objects[sha] = {**body, "date": iso(self.clock())}
             return ok({"sha": sha}, 201)
         if parts[:2] == ["git", "tags"] and method == "GET":
             tag = self.tag_objects.get(parts[2])
-            return ok({"object": {"sha": tag["object"]}}) if tag else missing
+            self.tag_reads = getattr(self, "tag_reads", 0) + 1
+            return (
+                ok({"object": {"sha": tag["object"]}, "tagger": {"date": tag["date"]}})
+                if tag
+                else missing
+            )
         if parts[0] == "compare":
             base, head = parts[1].split("...")
             found = self.compare(base, head)
@@ -420,6 +429,15 @@ class RepoGitHub:
                     for name in names[(page - 1) * per_page : page * per_page]
                 ]
             )
+        if parts == ["commits"]:  # a branch's history, newest first (item 14b)
+            head = self.resolve(params.get("sha") or "master")
+            since = params.get("since") or ""
+            listed = [
+                {"sha": s, "commit": {"committer": {"date": self.commits[s]["date"]}}}
+                for s in self.ancestors(head)
+                if self.commits[s]["date"] >= since
+            ]
+            return ok(listed[: int(params.get("per_page", 30))])
         if parts[0] == "commits" and len(parts) == 2:
             commit = self.commits.get(parts[1])
             if commit is None:
@@ -472,7 +490,22 @@ class RepoGitHub:
             return ok(self.runs[run_id])
         if parts[:3] == ["actions", "workflows", "approval.yml"] and method == "POST":
             run_id = 70000 + len(self.runs)
-            self.runs[run_id] = {"id": run_id, "inputs": body["inputs"]}
+            inputs = body["inputs"]
+            subject = Subject(inputs["action"], inputs["target"], inputs["fingerprint"])
+            # Waiting for Christopher in the staging-approval environment.
+            self.runs[run_id] = {
+                "id": run_id,
+                "inputs": inputs,
+                "path": ".github/workflows/approval.yml",
+                "event": "workflow_dispatch",
+                "head_branch": "master",
+                "actor": {"login": "lm-ops-cicd[bot]"},
+                "display_title": title(inputs["request_id"], subject),
+                "status": "waiting",
+                "conclusion": None,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "html_url": f"https://github.com/{REPO}/actions/runs/{run_id}",
+            }
             return ok(
                 {
                     "workflow_run_id": run_id,
@@ -512,7 +545,7 @@ class GitOperationTests(StoreTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         tmp = Path(self._tmp.name)
-        self.keys = write_identities(tmp, [DA, OP, RA, IA])
+        self.keys = write_identities(tmp, [DA, OP, RA, IA, EX])
         self.clock = Clock(NOW)
         self.github = RepoGitHub(self.clock)
         http = httpx2.AsyncClient(transport=httpx2.MockTransport(self.github))
@@ -1092,3 +1125,116 @@ class GitOperationTests(StoreTestCase):
             self.assertTrue(
                 {"check_conflicts", "list_stale_branches"} <= seen[who], who
             )
+
+    # ---- repository health (item 14b) ----------------------------------------------------
+
+    async def test_repo_health_sums_up_pull_requests_merges_branches_and_releases(
+        self,
+    ) -> None:
+        g, hour, day = self.github, 3600, 86400
+        master = g.refs["heads/master"]
+        for days_ago in (3, 1):  # master moves twice this week
+            master = g.commit(master, {f"m{days_ago}.py": "m\n"}, days_ago=days_ago)
+        g.refs["heads/master"] = master
+        # Merged: 3 h and 10 h from opening this week, 1 h the week before.
+        for number, branch, merged_days, took in (
+            (91, "feat/shipped", 1, 3 * hour),
+            (92, "fix/quick", 2, 10 * hour),
+            (93, "docs/old", 10, hour),
+        ):
+            g.branch(branch, {f"{number}.py": "x\n"}, days_ago=merged_days + 1)
+            g.open(number, branch)
+            merged_at = NOW - merged_days * day
+            g.pulls[number].update(
+                state="closed",
+                merged=True,
+                merged_at=iso(merged_at),
+                created_at=iso(merged_at - took),
+            )
+        del g.refs["heads/fix/quick"]  # deleted when it merged
+        # Open: ready, draft, and flagged with a conflict.
+        g.branch("feat/open", {"o.py": "o\n"})
+        g.open(94, "feat/open")
+        g.pulls[94]["created_at"] = iso(NOW - 5 * day)
+        g.branch("docs/draft", {"d.md": "d\n"})
+        g.open(95, "docs/draft", draft=True)
+        g.branch("fix/flagged", {"f.py": "f\n"})
+        g.open(96, "fix/flagged", labels=("ai-flagged",), mergeable=False)
+        g.branch("test/ci-lint", {"x.py": "x\n"}, days_ago=13)
+        g.branch("codex/frontend-redesign", {"y.py": "y\n"}, days_ago=45)
+        # A release on master's head, then one more commit on master.
+        deployment = await deployments.start(
+            self.store,
+            kind="deploy",
+            sha=master,
+            previous_sha=None,
+            requested_by=DA,
+            correlation_id=None,
+            approval_run_id=None,
+        )
+        assert deployment is not None
+        await deployments.finish(self.store, deployment, "succeeded", None)
+        tagged = await self.ok(DA, "create_release_tag", sha=master, reason="deployed")
+        g.refs["heads/master"] = g.commit(master, {"after.py": "a\n"})
+
+        health = await self.ok(OP, "get_repo_health")
+        self.assertEqual(health["open_count"], 3)
+        self.assertEqual(health["draft_count"], 1)
+        self.assertEqual(health["flagged"], [96])
+        self.assertEqual(health["conflicting"], [96])
+        self.assertEqual(health["oldest_open_age_s"], 5 * day)
+        self.assertEqual(
+            [p["number"] for p in health["open_pull_requests"]], [94, 95, 96]
+        )
+        draft = health["open_pull_requests"][1]
+        self.assertIsNone(draft["conflicts"])  # drafts aren't test-merged
+        self.assertEqual(
+            (health["merged_7d"], health["merged_prev_7d"], health["merged_30d"]),
+            (2, 1, 3),
+        )
+        self.assertEqual(health["time_to_merge_s"], {"p50": 3 * hour, "p90": 10 * hour})
+        self.assertEqual(health["master_commits_7d"], 3)  # two this week + after.py
+        # master, feat/shipped, docs/old, feat/open, docs/draft, fix/flagged,
+        # test/ci-lint, codex/frontend-redesign
+        self.assertEqual(health["branches"], 8)
+        self.assertEqual(health["stale"], {"merged": 2, "demo": 1, "quiet": 1})
+        self.assertEqual(health["quiet_unmerged"], ["codex/frontend-redesign"])
+        self.assertEqual(health["release_tags"], 1)
+        self.assertEqual(health["last_release"], tagged["tag"])
+        self.assertEqual(health["last_release_at"], iso(NOW))
+        self.assertEqual(health["commits_since_release"], 1)
+        summary = health["summary"]
+        self.assertIn("3 open PR(s) (1 draft; flagged #96; conflicts in #96)", summary)
+        self.assertIn("2 merged in 7 days (1 the week before)", summary)
+        self.assertIn("8 branch(es): 3 merged or finished demo(s) can go", summary)
+        self.assertIn("1 quiet with unmerged work (codex/frontend-redesign)", summary)
+        self.assertIn(f"Newest release {tagged['tag']}, 1 commit(s)", summary)
+        # Tag objects never change: the second look doesn't fetch it again.
+        reads = g.tag_reads
+        await self.ok(OP, "get_repo_health")
+        self.assertEqual(g.tag_reads, reads)
+
+    async def test_a_quiet_repository_has_a_short_summary(self) -> None:
+        health = await self.ok(IA, "get_repo_health")
+        self.assertEqual(health["open_count"], 0)
+        self.assertIsNone(health["oldest_open_age_s"])
+        self.assertEqual(health["time_to_merge_s"], {})
+        self.assertIsNone(health["last_release"])
+        self.assertIsNone(health["commits_since_release"])
+        self.assertEqual(
+            health["summary"],
+            "No open PRs. 0 merged in 7 days (0 the week before). 1 branch(es): 0 "
+            "merged or finished demo(s) can go. No release tags yet.",
+        )
+
+    async def test_the_exporter_reads_repo_health_and_nothing_else(self) -> None:
+        async with running_app(self.server) as app:
+            _, tools = await run(
+                URL,
+                self.keys[EX],
+                "tools",
+                None,
+                {},
+                transport=httpx2.ASGITransport(app=app),
+            )
+        self.assertEqual(sorted(tools), ["get_repo_health"])
