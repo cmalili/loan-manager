@@ -36,7 +36,9 @@ flowchart LR
 
 The read tools `assess_change_risk` and `check_approval` (item 8) go to the deployer by name and to the monitor and the operator through `@read`; `list_approvals` (item 12b) goes to the monitor and the operator through `@read` only. So does `get_ci_metrics` (item 11b, [`pipeline-metrics.md`](pipeline-metrics.md)) to the monitor and the operator; the metrics exporter gets it by name.
 
-On `git` (item 6): `pr-review-agent` gets the five read tools plus `post_review_comment` and `flag_pr`; the monitor, the incident agent and the operator get the read tools (`@read`); the deployer gets nothing yet. Details in [`pr-review.md`](pr-review.md). `event-poller` gets `list_pull_requests` only (item 7, [`events.md`](events.md)).
+On `git` (item 6): `pr-review-agent` gets the five read tools plus `post_review_comment` and `flag_pr`; the monitor, the incident agent and the operator get the read tools (`@read`). Details in [`pr-review.md`](pr-review.md). `event-poller` gets `list_pull_requests` only (item 7, [`events.md`](events.md)).
+
+Item 14a ([`git-operations.md`](git-operations.md)) adds the Git operations. The deployer gets `create_branch`, `commit_files`, `open_pr`, `merge_pr` (plain: the server asks for an approval when the risk score reaches 3), `create_release_tag`, the reads it needs, and `delete_branches` with `approval: required`. The operator gets `merge_pr` and `delete_branches`, both with `approval: required`, so even a low-risk merge from the console waits for Christopher. The PR review agent gets `check_conflicts`. The deployer's budget goes from 6 to 12 writes an hour.
 
 On `containers` (item 10a, [`containers.md`](containers.md)):
 
@@ -62,7 +64,7 @@ On `monitoring` (item 12a, [`monitoring-server.md`](monitoring-server.md)):
 | `deployment-agent-staging` | `get_incidents` only (item 13b) | no | no | yes, for the rollbacks incidents ask for (item 13b) | no |
 | everyone else | no | no | no | no | no |
 
-Item 13b gives the deployer `get_incidents` and `update_incident`: before a rollback an incident asked for, it checks that the incident is still open, and it writes the approval request and the outcome to the incident's timeline, which wakes the incident agent ([`staging-incidents.md`](staging-incidents.md#rollbacks)). Its writes there count against its budget of 6 an hour.
+Item 13b gives the deployer `get_incidents` and `update_incident`: before a rollback an incident asked for, it checks that the incident is still open, and it writes the approval request and the outcome to the incident's timeline, which wakes the incident agent ([`staging-incidents.md`](staging-incidents.md#rollbacks)). Its writes there count against its budget (12 an hour since item 14a).
 
 The monitor and the operator both build on `observer`, which holds every read grant (`@read` on each server, the docs and rules, the `triage-alerts` prompt). The operator used to inherit the monitor; it doesn't anymore, because inheritance passes on writes too and a plain grant wins over `approval: required`, so the console would have gained `send_alert` and `create_incident` (design D60). Its `log_audit_event`, which came from the monitor, is now its own grant.
 

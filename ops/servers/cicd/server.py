@@ -370,6 +370,7 @@ def build_server(
                 "cancel_pipeline",
                 "deploy",
                 "rollback",
+                "cleanup",
             ],
             Field(description="What Christopher is asked to allow"),
         ],
@@ -381,10 +382,19 @@ def build_server(
                 pattern=r"^[A-Za-z0-9._/:-]+$",
                 description="pr:<number> for merge, a branch for trigger_pipeline, "
                 "run:<run id> for rerun_failed_jobs and cancel_pipeline, "
-                "commit:<40-character SHA> for deploy and rollback (staging)",
+                "commit:<40-character SHA> for deploy and rollback (staging), "
+                "branches:<how many> for cleanup",
             ),
         ],
         reason: Reason,
+        branches: Annotated[
+            list[BranchName] | None,
+            Field(
+                max_length=50,
+                description="For cleanup only: the exact branches to delete "
+                "(list_stale_branches on the git server)",
+            ),
+        ] = None,
     ) -> ApprovalRequestResult:
         """Ask Christopher to approve one action on one exact target, in GitHub.
 
@@ -402,6 +412,7 @@ def build_server(
             reason=reason,
             requested_by=caller() or "anonymous",
             correlation_id=errors.correlation_id.get(),
+            branches=branches,
         )
 
     @server.tool(

@@ -91,9 +91,11 @@ roles:
           - update_incident
 
   deployer:
-    description: Deploys green builds to staging; needs the images a commit produced
+    description: Deploys green builds to staging, and does the Git operations around them
     inherits: [ci-reader]
-    limits: { writes_per_hour: 6 }
+    # 6 until item 14a; a pull request alone is three writes (branch, commit,
+    # open), and every call counts, refused or not.
+    limits: { writes_per_hour: 12 }
     grants:
       cicd:
         tools:
@@ -126,6 +128,25 @@ roles:
         tools:
           - get_incidents
           - update_incident
+      # Item 14a: Git operations. Branches, commits and pull requests only on
+      # the branches it created (the server checks, D78); merges by the
+      # branch type's strategy, with an approval when risky (the server
+      # decides, D79); branch deletions always with an approval of the exact
+      # list (D80); release tags on deployed commits (D81).
+      git:
+        tools:
+          - list_pull_requests
+          - list_pr_files
+          - get_commit_history
+          - check_conflicts
+          - list_stale_branches
+          - create_branch
+          - commit_files
+          - open_pr
+          - merge_pr
+          - { name: delete_branches, approval: required }
+          - create_release_tag
+        resources: ["git://docs/*", "git://rules"]
 
   incident:
     description: Diagnoses pipeline failures and staging incidents
@@ -187,6 +208,7 @@ roles:
           - get_file_content
           - get_commit_history
           - analyze_pr_security
+          - check_conflicts # item 14a: two Alembic heads are worth a note
           # Writes: one COMMENT review per head commit (never an approval), and
           # the ai-flagged label. No tool removes the label.
           - post_review_comment
@@ -214,6 +236,11 @@ roles:
           - { name: cancel_pipeline, approval: required }
         prompts: [triage-pipeline-failure]
       git:
+        # Item 14a: merging and deleting branches from the console, each with
+        # Christopher's approval of the exact head commit or branch list.
+        tools:
+          - { name: merge_pr, approval: required }
+          - { name: delete_branches, approval: required }
         prompts: [review-pull-request]
       containers:
         tools:

@@ -23,6 +23,7 @@ human-first and AI-first patterns, audit of who approved what).
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 from contextvars import ContextVar
@@ -37,9 +38,8 @@ from ops.common.store import Store, StoreError
 WORKFLOW = ".github/workflows/approval.yml"
 WORKFLOW_FILE = "approval.yml"
 
-# What each action's fingerprint is. Later items add deploy and rollback (the
-# commit, item 10), apply (the saved plan's hash, 15), cleanup (the hash of
-# the exact branch list, 14) and restore (the backup ID, 18).
+# What each action's fingerprint is. Later items add apply (the saved plan's
+# hash, 15) and restore (the backup ID, 18).
 ACTIONS: dict[str, str] = {
     "merge": "the pull request's head commit",
     "trigger_pipeline": "the branch's head commit",
@@ -48,7 +48,21 @@ ACTIONS: dict[str, str] = {
     # Item 10: staging deploys and rollbacks; the target is commit:<sha>.
     "deploy": "the commit deployed to staging",
     "rollback": "the commit staging goes back to",
+    # Item 14a: deleting branches; the target is branches:<how many>.
+    "cleanup": "the exact list of branches and the commit each points at",
 }
+MAX_CLEANUP = 50  # branches in one cleanup
+
+
+def branch_list_fingerprint(branches: dict[str, str]) -> str:
+    """A cleanup's fingerprint: the exact branches and their commits (D80).
+
+    40 hex characters, like a commit's, from a SHA-256 over `name@sha` lines
+    in name order. A branch that moves, or one more or one fewer, changes it.
+    """
+    lines = "\n".join(f"{name}@{sha}" for name, sha in sorted(branches.items()))
+    return hashlib.sha256(lines.encode()).hexdigest()[:40]
+
 
 _REQUEST_ID = re.compile(r"^apr-[0-9a-f]{12}$")
 _TITLE = re.compile(

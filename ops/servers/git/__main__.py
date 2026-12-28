@@ -54,6 +54,29 @@ async def check(settings: GitSettings) -> int:
                     file=sys.stderr,
                 )
                 return 1
+            missing = 0
+            for scope, what in (
+                (
+                    "operations",
+                    "Contents: Read and write (branches, commits, merges, tags)",
+                ),
+                ("approvals", "Actions: Read-only (Christopher's approval runs)"),
+            ):
+                try:
+                    await service.github.verify_scope(scope)
+                    print(f"Git operations, {what}: OK.")
+                except OpsError as err:
+                    missing += 1
+                    print(
+                        f"Git operations, {what}: MISSING. {err.message}\nFix: give "
+                        "lm-ops-git that permission "
+                        "(https://github.com/settings/apps/lm-ops-git/permissions), then "
+                        "accept it on the installation "
+                        "(https://github.com/settings/installations, Configure).",
+                        file=sys.stderr,
+                    )
+            if missing:
+                return 1
         return 0
     except OpsError as err:
         print(
@@ -66,7 +89,11 @@ async def check(settings: GitSettings) -> int:
 
 
 def build(settings: GitSettings, **access: object) -> object:
-    return build_server(make_service(settings), **access)
+    return build_server(
+        make_service(settings),
+        approval_app_slug=settings.approval_app_slug,
+        **access,  # type: ignore[arg-type]
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

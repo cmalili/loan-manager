@@ -22,11 +22,13 @@ from urllib.parse import quote
 from ops.common import deployments
 from ops.common.approvals import (
     ACTIONS,
+    MAX_CLEANUP,
     WORKFLOW_FILE,
     ApprovalGate,
     ApprovalVerifier,
     Request,
     Subject,
+    branch_list_fingerprint,
     get_request,
     latest_request,
     new_request_id,
@@ -98,12 +100,26 @@ class ApprovalService:
 
     # ---- fingerprints: always worked out here -------------------------------------
 
-    async def subject(self, action: str, target: str) -> Subject:
+    async def subject(
+        self, action: str, target: str, branches: list[str] | None = None
+    ) -> Subject:
         if action not in ACTIONS:
             raise OpsError(
                 ErrorCode.INVALID_INPUT,
                 f"No approvals for {action!r} yet.",
                 context={"actions": sorted(ACTIONS)},
+            )
+        if action == "cleanup":
+            shas = await self.branch_shas(branches or [])
+            if target != f"branches:{len(shas)}":
+                raise OpsError(
+                    ErrorCode.INVALID_INPUT,
+                    f"For cleanup, target is branches:{len(shas)} (how many branches).",
+                )
+            return Subject(action, target, branch_list_fingerprint(shas))
+        if branches:
+            raise OpsError(
+                ErrorCode.INVALID_INPUT, "branches is only for the cleanup action."
             )
         # GitHub's own answers (404 and the rest) arrive as OpsErrors already.
         if action in ("deploy", "rollback"):
@@ -147,6 +163,29 @@ class ApprovalService:
             )
         run = await self.github.get_json(f"/repos/{self.repo}/actions/runs/{match[1]}")
         return Subject(action, target, f"{match[1]}:{run.get('run_attempt') or 1}")
+
+    async def branch_shas(self, branches: list[str]) -> dict[str, str]:
+        """The commit each branch to delete points at now (item 14a, D80)."""
+        if not 1 <= len(branches) <= MAX_CLEANUP or len(set(branches)) != len(branches):
+            raise OpsError(
+                ErrorCode.INVALID_INPUT,
+                f"For cleanup, give 1 to {MAX_CLEANUP} different branch names.",
+            )
+        shas: dict[str, str] = {}
+        for name in branches:
+            try:
+                if not _BRANCH.match(name):
+                    raise ValueError("not a valid git branch name")
+                _check_branch(name)
+            except ValueError as err:
+                raise OpsError(ErrorCode.INVALID_INPUT, f"{name!r}: {err}") from err
+            if name == self.default_branch:
+                raise OpsError(ErrorCode.PERMISSION_DENIED, f"{name} is never deleted.")
+            ref = await self.github.get_json(
+                f"/repos/{self.repo}/git/ref/heads/{quote(name, safe='/')}"
+            )
+            shas[name] = ref["object"]["sha"]
+        return shas
 
     async def subject_for_tool(self, tool: str, arguments: dict[str, Any]) -> Subject:
         """The subject of a call that needs an approval (the gate's question)."""
@@ -374,9 +413,10 @@ class ApprovalService:
         reason: str,
         requested_by: str,
         correlation_id: str | None,
+        branches: list[str] | None = None,
     ) -> ApprovalRequestResult:
         store = self._need_store()
-        subject = await self.subject(action, target)
+        subject = await self.subject(action, target, branches)
         settings = self._policy().approvals
         try:
             await store.require_schema()
@@ -421,6 +461,19 @@ class ApprovalService:
                 )
             elif action in ("deploy", "rollback"):
                 risk, extra = await self._deploy_risk(store, subject.fingerprint)
+            elif action == "cleanup":
+                shas = await self.branch_shas(branches or [])
+                extra = [
+                    "",
+                    "### Branches to delete",
+                    "",
+                    "| Branch | Commit |",
+                    "|---|---|",
+                ]
+                extra += [
+                    f"| {_cell(code(name))} | {code(sha[:12])} |"
+                    for name, sha in sorted(shas.items())
+                ]
             request_id = new_request_id()
             inputs = {
                 "request_id": request_id,

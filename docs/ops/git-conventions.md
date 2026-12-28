@@ -16,6 +16,8 @@ How changes reach `master` in this repository. The `git` MCP server serves this 
 
 Shared branches are never rebased or force-pushed after someone else has built on them. Start each branch from an up-to-date `master`, after the previous pull request has merged.
 
+Agents work through the `git` server's Git operations ([`git-operations.md`](git-operations.md), item 14a), which keep these rules for them: branch names are checked, an agent writes only to the branches it created, never to the merge gate's files, and `merge_pr` picks the strategy in the table (`test/` branches are never merged). Deleting branches needs Christopher's approval of the exact list.
+
 ## Commits
 
 Conventional Commits, as the history shows: `type(scope): summary`, for example `feat(ops): ...`, `fix(ops): ...`, `docs(ops): ...`, `ci: ...`, `test(ci): ...`. Say why in the body when it isn't obvious. A squash merge keeps the pull request's title, with its number, as the commit on `master`.
