@@ -134,7 +134,9 @@ class DeploymentStep(BaseModel):
 
 class DeploymentInfo(BaseModel):
     id: int
-    kind: str = Field(description="deploy, rollback or restart (item 13a)")
+    kind: str = Field(
+        description="deploy, rollback, restart (item 13a) or apply (item 15a)"
+    )
     sha: str
     previous_sha: str | None
     status: str = Field(

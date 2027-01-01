@@ -72,6 +72,9 @@ roles:
         tools: ["@read"]
         resources: ["monitoring://*"]
         prompts: [triage-alerts]
+      iac: # item 15: drift and what Terraform manages. Named one by one: making
+        # a plan is a read too, but only for those who can ask for its approval.
+        tools: [check_drift, get_plan_status, get_state_summary]
 
   monitor:
     description: Watches CI, staging and alerts; changes nothing but alerts and incidents
@@ -147,6 +150,16 @@ roles:
           - { name: delete_branches, approval: required }
           - create_release_tag
         resources: ["git://docs/*", "git://rules"]
+      # Item 15a: Terraform's platform configuration. Every apply needs
+      # Christopher's approval of that exact saved plan (D88). Governance has
+      # no apply at all (D9).
+      iac:
+        tools:
+          - plan_changes
+          - get_plan_status
+          - check_drift
+          - get_state_summary
+          - { name: apply_changes, approval: required }
 
   incident:
     description: Diagnoses pipeline failures and staging incidents
@@ -193,6 +206,8 @@ roles:
           - resolve_incident
         resources: ["monitoring://*"]
         prompts: [triage-alerts]
+      iac: # item 15: is the database container gone, or changed by hand?
+        tools: [check_drift, get_plan_status, get_state_summary]
 
   reviewer:
     description: Reviews pull requests; reads their CI results and logs
@@ -246,6 +261,10 @@ roles:
         tools:
           - { name: deploy_application, approval: required }
           - { name: rollback_application, approval: required }
+      iac: # item 15a
+        tools:
+          - plan_changes
+          - { name: apply_changes, approval: required }
 
   poller:
     description: The event system's poller; lists recent CI runs and open pull requests

@@ -215,6 +215,29 @@ SCHEMA: list[tuple[int, str]] = [
         ALTER TABLE approval_requests ADD COLUMN branches text[];
         """,
     ),
+    (
+        8,
+        """
+        -- Item 15a: Terraform plans of the platform that the iac server saved.
+        -- The plan itself is a file only that server reads; this row has its
+        -- SHA-256 (what an approval is bound to, D88) and what Christopher is
+        -- shown: addresses, actions and harmless values (D89). `content` is a
+        -- hash of the changes alone, so two plans for the same changes match.
+        -- An apply is a deployment of kind 'apply' (D90).
+        CREATE TABLE platform_plans (
+            id             bigserial   PRIMARY KEY,
+            sha256         text        NOT NULL,
+            content        text        NOT NULL,
+            commit_sha     text        NOT NULL,
+            details        jsonb       NOT NULL,
+            requested_by   text        NOT NULL,
+            correlation_id text,
+            created_at     timestamptz NOT NULL DEFAULT now(),
+            deployment_id  bigint
+        );
+        CREATE INDEX platform_plans_recent ON platform_plans (created_at DESC);
+        """,
+    ),
 ]
 LATEST = SCHEMA[-1][0]
 

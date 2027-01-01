@@ -38,8 +38,8 @@ from ops.common.store import Store, StoreError
 WORKFLOW = ".github/workflows/approval.yml"
 WORKFLOW_FILE = "approval.yml"
 
-# What each action's fingerprint is. Later items add apply (the saved plan's
-# hash, 15) and restore (the backup ID, 18).
+# What each action's fingerprint is. Item 18 adds restore (the backup ID).
+# .github/workflows/approval.yml lists the same actions (a test compares them).
 ACTIONS: dict[str, str] = {
     "merge": "the pull request's head commit",
     "trigger_pipeline": "the branch's head commit",
@@ -50,6 +50,8 @@ ACTIONS: dict[str, str] = {
     "rollback": "the commit staging goes back to",
     # Item 14a: deleting branches; the target is branches:<how many>.
     "cleanup": "the exact list of branches and the commit each points at",
+    # Item 15a: a Terraform apply; the target is platform:<plan number>.
+    "apply": "the saved Terraform plan",
 }
 MAX_CLEANUP = 50  # branches in one cleanup
 
@@ -326,10 +328,14 @@ async def latest_request(store: Store, subject: Subject, hours: int) -> Request 
 async def superseded_requests(
     store: Store, subject: Subject, *, days: int = 7, limit: int = 5
 ) -> list[Request]:
-    """Recent requests for the same action and target at another fingerprint."""
+    """Recent requests for the same action and target at another fingerprint.
+
+    Every plan has its own number, so for an apply any other plan counts: only
+    the newest plan is worth a decision."""
     async with store.transaction() as cur:
         await cur.execute(
-            "SELECT * FROM approval_requests WHERE action = %s AND target = %s"
+            "SELECT * FROM approval_requests WHERE action = %s"
+            " AND (target = %s OR action = 'apply')"
             " AND fingerprint <> %s AND run_id IS NOT NULL"
             " AND created_at > now() - make_interval(days => %s)"
             " ORDER BY created_at DESC LIMIT %s",

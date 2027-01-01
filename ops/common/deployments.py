@@ -8,6 +8,11 @@ failed ('interrupted') the next time the server starts deploying.
 Restarts (item 13a, schema 5) are rows of kind 'restart': they take the same
 lock, and their commit is the one already deployed, so they never change
 what staging should run (D67).
+
+Platform applies (item 15a) are rows of kind 'apply', for the same reason: a
+Terraform apply can replace staging's database, so it must not run during a
+deploy, nor a deploy during it (D90). Their commit is the configuration's.
+The iac server runs them, so only it may call one interrupted.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from typing import Any
 from ops.common.store import Store
 
 STATUSES = ("running", "succeeded", "reverted", "failed")
+APPLY = "apply"  # a platform apply (item 15a)
 
 
 @dataclass
@@ -137,7 +143,7 @@ async def current(store: Store) -> Deployment | None:
     async with store.transaction() as cur:
         await cur.execute(
             "SELECT * FROM deployments WHERE status = 'succeeded'"
-            " AND kind <> 'restart' ORDER BY created_at DESC, id DESC LIMIT 1"
+            " AND kind IN ('deploy', 'rollback') ORDER BY created_at DESC, id DESC LIMIT 1"
         )
         row = await cur.fetchone()
     return None if row is None else _row(row)
@@ -148,7 +154,7 @@ async def latest_success(store: Store, sha: str) -> Deployment | None:
     async with store.transaction() as cur:
         await cur.execute(
             "SELECT * FROM deployments WHERE sha = %s AND status = 'succeeded'"
-            " AND kind <> 'restart' ORDER BY created_at DESC, id DESC LIMIT 1",
+            " AND kind IN ('deploy', 'rollback') ORDER BY created_at DESC, id DESC LIMIT 1",
             (sha,),
         )
         row = await cur.fetchone()
@@ -160,7 +166,7 @@ async def succeeded_shas(store: Store, limit: int = 50) -> list[str]:
     async with store.transaction() as cur:
         await cur.execute(
             "SELECT sha FROM deployments WHERE status = 'succeeded'"
-            " AND kind <> 'restart' ORDER BY created_at DESC, id DESC LIMIT %s",
+            " AND kind IN ('deploy', 'rollback') ORDER BY created_at DESC, id DESC LIMIT %s",
             (limit,),
         )
         rows = await cur.fetchall()
@@ -178,7 +184,7 @@ async def rollback_target(store: Store) -> tuple[str | None, str | None]:
     async with store.transaction() as cur:
         await cur.execute(
             "SELECT kind, sha, previous_sha FROM deployments WHERE status = 'succeeded'"
-            " AND kind <> 'restart' ORDER BY created_at DESC, id DESC LIMIT 50"
+            " AND kind IN ('deploy', 'rollback') ORDER BY created_at DESC, id DESC LIMIT 50"
         )
         rows = await cur.fetchall()
     if not rows:
@@ -227,12 +233,29 @@ async def since(store: Store, days: int) -> list[Deployment]:
 
 
 async def interrupt(store: Store) -> list[int]:
-    """Marks deployments left running by a server that stopped; returns their IDs."""
+    """Marks deployments left running by a server that stopped; returns their IDs.
+
+    The containers server's own rows only: an apply that is running belongs to
+    the iac server, which may well be alive (interrupt_apply)."""
     async with store.transaction() as cur:
         await cur.execute(
             "UPDATE deployments SET status = 'failed', finished_at = now(),"
             " error = 'interrupted: the containers server stopped during the deployment;"
-            " check get_service_status' WHERE status = 'running' RETURNING id"
+            " check get_service_status' WHERE status = 'running'"
+            " AND kind <> 'apply' RETURNING id"
+        )
+        rows = await cur.fetchall()
+    return [int(row["id"]) for row in rows]
+
+
+async def interrupt_apply(store: Store) -> list[int]:
+    """The same for applies, called by the iac server when it starts (item 15a)."""
+    async with store.transaction() as cur:
+        await cur.execute(
+            "UPDATE deployments SET status = 'failed', finished_at = now(),"
+            " error = 'interrupted: the iac server stopped during the apply;"
+            " check_drift shows what is left to do' WHERE status = 'running'"
+            " AND kind = 'apply' RETURNING id"
         )
         rows = await cur.fetchall()
     return [int(row["id"]) for row in rows]
