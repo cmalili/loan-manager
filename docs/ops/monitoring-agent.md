@@ -112,10 +112,10 @@ sudo machinectl shell lmops@
    ```
    With nothing firing: `Summary: nothing new (nothing firing)`, or `would: digest (...)` after 8:00.
 6. **The Healthchecks.io check** (browser):
-   1. Open https://healthchecks.io/accounts/signup/ and sign up with your email (the free plan is enough).
-   2. In the default project: **Add Check**. **Name:** `lm-ops monitoring`. **Schedule:** Simple, **Period** 5 minutes, **Grace Time** 10 minutes. **Save**.
-   3. Copy the check's ping URL (`https://hc-ping.com/` and a long ID). Don't paste it into a chat or a note: anyone with it can fake pings.
-   4. **Integrations:** email to your address is on by default. Leave it.
+   1. Open https://healthchecks.io/ and click **Sign Up** (top right). Enter your email, click **Email Me a Link**, and open the link it emails you: it signs you in, with no password. The free plan (20 checks) is enough.
+   2. In the project it opens: **Add Check**. Name the check `lm-ops monitoring` and set its schedule to **Simple**, **Period** 5 minutes, **Grace Time** 10 minutes. If the check appears without asking, open it and change its name and schedule there.
+   3. Copy the check's ping URL from its page (`https://hc-ping.com/` and a long ID). Don't paste it into a chat or a note: anyone with it can fake pings.
+   4. Email notifications to your address are on by default. Leave them.
 
    Back in the `lmops` shell, save the URL without showing it (paste it at the prompt, then Enter):
    ```bash
@@ -154,17 +154,22 @@ INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incid
    ```bash
    docker stop lmops-staging-backend
    ```
-   About 2 minutes later `StagingBackendDown` and `StagingNotReady` fire. Nothing to type: the next run sends one urgent push for both (`Critical: ...`, worded by the model) and opens incident #2; tapping the push opens it. The dispatcher's line ends like `-> monitoring-agent: done (opened incident #2; 1 alert push(es) (2 firing; 1 sent))`.
+   About 2 minutes later `StagingBackendDown` and `StagingNotReady` fire. Nothing to type: the next run sends one urgent push for both (`Critical: ...`, worded by the model) and opens an incident; tapping the push opens it. The dispatcher's line ends like `-> monitoring-agent: done (opened incident #3; 1 alert push(es) (2 firing; 1 sent))`, with the incident's number.
 2. **No repeats:** the runs after it print `nothing new (2 firing)`, and nothing reaches the phone. After 5 minutes the medium `MonitoringTargetDown` (the backend's scrape target) joins: `nothing new (3 firing)`, still no push; it waits for the digest. `$PY -m ops.events log` hides these quiet runs (`--all` shows them).
 3. **Recovery:**
    ```bash
    docker start lmops-staging-backend
    ```
-   The next run after the alerts clear sends `Resolved: ...`, and the incident's timeline gets "Cleared by ...". Then resolve the incident, as the incident agent will from item 13 (`get_delivery_metrics` then counts its time to restore):
+   The next run after the alerts clear sends `Resolved: ...`, and the incident's timeline gets "Cleared by ...". After that push, resolve the incident, as the incident agent will from item 13 (`get_delivery_metrics` then counts its time to restore). Its number is in step 1's dispatcher line, or:
    ```bash
-   $PY -m ops.console.call $INC call resolve_incident '{"number": 2, "summary": "The backend container was stopped for the item 12b demo and started again; /ready passes.", "reason": "alerts cleared"}'
+   $PY -m ops.console.call $INC call get_incidents '{"state": "open"}'
    ```
-   `"state": "resolved"`. If it says `CONFLICT` (`active`), an alert hasn't cleared yet: wait a minute and run it again.
+   Then, with that number:
+   ```bash
+   N=3   # the open incident's number
+   $PY -m ops.console.call $INC call resolve_incident "{\"number\": $N, \"summary\": \"The backend container was stopped for the item 12b demo and started again; /ready passes.\", \"reason\": \"alerts cleared\"}"
+   ```
+   `"state": "resolved"`. If it says `CONFLICT` (`active`), an alert hasn't cleared yet: wait a minute and run it again. `NOT_FOUND` means that number isn't one of the monitoring server's incidents: check the list.
 4. **An approval waiting:** ask for one by hand as the deployment agent (the agent that asks for deploy approvals), for `master`'s commit:
    ```bash
    SHA=$(git -C ~/loan-manager rev-parse origin/master)
