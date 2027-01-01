@@ -27,13 +27,15 @@ on:
         description: What Christopher is asked to allow
         required: true
         type: choice
-        options: [merge, trigger_pipeline, rerun_failed_jobs, cancel_pipeline, deploy, rollback]
+        # Every action in ops/common/approvals.py (ACTIONS): GitHub refuses the
+        # request for one that isn't listed. ops/tests checks that they match.
+        options: [merge, trigger_pipeline, rerun_failed_jobs, cancel_pipeline, deploy, rollback, cleanup]
       target:
-        description: The exact target (pr:11, a branch, run:123, commit:<sha>)
+        description: The exact target (pr:11, a branch, run:123, commit:<sha>, branches:<n>)
         required: true
         type: string
       fingerprint:
-        description: The commit SHA or run:attempt the approval is bound to
+        description: The commit SHA, run:attempt or branch list hash the approval is bound to
         required: true
         type: string
       summary:

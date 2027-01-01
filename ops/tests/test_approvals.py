@@ -7,17 +7,22 @@ flows through MCP need the ops store (LM_OPS_TEST_STORE_DB, see store_support).
 from __future__ import annotations
 
 import json
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import httpx2
+import yaml
 
 from ops.common import deployments
 from ops.common.approvals import (
+    ACTIONS,
+    WORKFLOW,
     ApprovalVerifier,
     Subject,
+    branch_list_fingerprint,
     new_request_id,
     parse_title,
     title,
@@ -157,6 +162,33 @@ class TitleTests(unittest.TestCase):
         ):
             with self.subTest(text=text[:50]):
                 self.assertIsNone(parse_title(text))
+
+
+class WorkflowTests(unittest.TestCase):
+    """approval.yml itself. The fake GitHub takes any input; the real one refuses
+    a choice that isn't listed (HTTP 422), so cleanups could never be asked for."""
+
+    def setUp(self) -> None:
+        text = (Path(__file__).resolve().parents[2] / WORKFLOW).read_text()
+        self.workflow = yaml.safe_load(text)
+
+    def test_every_action_can_be_asked_for(self) -> None:
+        on = self.workflow[True]  # YAML 1.1 reads the key `on` as true
+        options = on["workflow_dispatch"]["inputs"]["action"]["options"]
+        self.assertEqual(sorted(options), sorted(ACTIONS))
+
+    def test_its_input_checks_accept_a_cleanup(self) -> None:
+        checks = self.workflow["jobs"]["summary"]["steps"][0]["run"]
+        patterns = dict(re.findall(r'"\$([A-Z_]+)" =~ (\S+) \]\]', checks))
+        given = {
+            "REQUEST_ID": new_request_id(),
+            "TARGET": "branches:31",
+            "FINGERPRINT": branch_list_fingerprint({"feat/x": HEAD}),
+        }
+        self.assertEqual(set(patterns), set(given))
+        for name, value in given.items():
+            with self.subTest(name=name):
+                self.assertRegex(value, patterns[name])
 
 
 class Reader:
