@@ -184,7 +184,8 @@ async def main() -> None:
     # A reviewed change that replaces the ops store, where the server records
     # what it does: the record must still be complete afterwards.
     config = settings.platform_dir / "ops_store.tf"
-    config.write_text(config.read_text().replace("retries  = 10", "retries  = 11"))
+    user = '"POSTGRES_USER=lmops_ops",'
+    config.write_text(config.read_text().replace(user, f'{user} "TZ=UTC",'))
     plan = await ask(service.plan(requested_by="rehearsal", correlation_id=None))
     need(
         plan.blockers
@@ -192,7 +193,7 @@ async def main() -> None:
         "Uncommitted files should block the plan",
         plan.blockers,
     )
-    commit("rehearsal: another healthcheck for the ops store")
+    commit("rehearsal: another variable for the ops store")
     plan = await ask(service.plan(requested_by="rehearsal", correlation_id=None))
     need(
         [(c.address, c.action) for c in plan.changes]
