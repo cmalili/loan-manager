@@ -66,7 +66,7 @@ On `monitoring` (item 12a, [`monitoring-server.md`](monitoring-server.md)):
 | `deployment-agent-staging` | `get_incidents` only (item 13b) | no | no | yes, for the rollbacks incidents ask for (item 13b) | no |
 | everyone else | no | no | no | no | no |
 
-Item 13b gives the deployer `get_incidents` and `update_incident`: before a rollback an incident asked for, it checks that the incident is still open, and it writes the approval request and the outcome to the incident's timeline, which wakes the incident agent ([`staging-incidents.md`](staging-incidents.md#rollbacks)). Its writes there count against its budget (12 an hour since item 14a).
+Item 13b gives the deployer `get_incidents` and `update_incident`: before a rollback an incident asked for, it checks that the incident is still open, and it writes the approval request and the outcome to the incident's timeline, which wakes the incident agent ([`staging-incidents.md`](staging-incidents.md#rollbacks)). Its writes there count against its budget (20 an hour since item 15a).
 
 On `iac` (item 15a, [`iac-server.md`](iac-server.md)): `check_drift`, `get_plan_status` and `get_state_summary` go by name to the monitor, the incident agent, the deployer and the operator; `plan_changes` and `apply_changes` (`approval: required`) to the deployer and the operator; nothing to the others. The server also refuses `apply_changes` without an approval if a grant ever forgets to ask for one.
 

@@ -151,4 +151,4 @@ Tomorrow's digest (after 8:00) carries the repository line.
 
 - **Agents don't open or merge pull requests on their own.** Nothing in this system needs automated code changes yet. The tools from 14a are there for when something does.
 - **The newest 100 closed pull requests** feed the merge counts and the merged-branch check, and only the 20 oldest open ones are test-merged for conflicts.
-- **A missed tag stays missed.** If the git server is down when a deploy finishes, that commit gets no tag; the next deploy is tagged as usual.
+- **A missed tag stays missed.** If the git server is down when a deploy finishes, or the hourly write budget is used up, that commit gets no tag; the event log says `no release tag` with the reason, and the next deploy is tagged as usual.

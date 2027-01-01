@@ -180,6 +180,7 @@ class Report:
     error: str | None = None
     notes: list[str] = field(default_factory=list)
     tag: str | None = None  # the release tag of a commit it deployed (item 14b)
+    untagged: str | None = None  # or the error code why it has none
     cleanup: dict[str, Any] | None = None  # a stale-branch cleanup (item 14b)
     summary: str = ""
 
@@ -376,6 +377,7 @@ async def _tag_release(
                 },
             )
     except SessionError as err:
+        report.untagged = str(err.code)
         report.notes.append(f"No release tag: {err.code}: {err.message}")
         return
     report.actions.append(
@@ -384,6 +386,7 @@ async def _tag_release(
     if tagged.ok:
         report.tag = str(tagged.data.get("tag"))
     else:
+        report.untagged = str(tagged.error_code)
         report.notes.append(
             f"No release tag: {tagged.error_code}: {tagged.data.get('message')}"
         )
@@ -1088,6 +1091,8 @@ def summarize(report: Report) -> str:
         d = report.deployment
         verb = "rolled back to" if report.kind == "rollback" else "deployed"
         tagged = f"; tagged {report.tag}" if report.tag else ""
+        if report.untagged:  # the event log is where a missing tag gets noticed
+            tagged = f"; no release tag ({report.untagged})"
         return (
             f"{verb} {short(report.sha)}: deployment #{d['id']} {d['status']}{tagged}"
         )

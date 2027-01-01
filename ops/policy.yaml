@@ -96,9 +96,11 @@ roles:
   deployer:
     description: Deploys green builds to staging, and does the Git operations around them
     inherits: [ci-reader]
-    # 6 until item 14a; a pull request alone is three writes (branch, commit,
-    # open), and every call counts, refused or not.
-    limits: { writes_per_hour: 12 }
+    # A release is three writes (approval request, deploy, tag), a pull request
+    # three (branch, commit, open), a cleanup or a platform apply two, and a
+    # call that fails counts too. 12 was too few for an evening with three
+    # releases and a cleanup: the last release got no tag.
+    limits: { writes_per_hour: 20 }
     grants:
       cicd:
         tools:
