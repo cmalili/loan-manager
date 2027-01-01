@@ -322,6 +322,31 @@ class DeploymentAgentTests(StoreTestCase):
 
     # ---- routine deploys ------------------------------------------------------------
 
+    async def test_a_deploy_without_its_tag_says_so_in_the_event_log(self) -> None:
+        """Dec 31: the deploy was the last write the hourly budget allowed, and
+        the log said only that it succeeded."""
+        await self.deployed(A)
+        self.change(A, B, ["frontend/app/loans/page.tsx"], "A small change")
+        limit = Policy.from_file(POLICY_FILE).writes_per_hour(
+            "deployment-agent-staging"
+        )
+        async with self.store.transaction() as cur:
+            await cur.execute(
+                "INSERT INTO writes (identity, server, tool)"
+                " SELECT 'deployment-agent-staging', 'cicd', 'request_approval'"
+                " FROM generate_series(1, %s)",
+                (limit - 1,),
+            )
+        report = await self.agent(FakeModel(check("deploy")), sha=B)
+        self.assertIsNone(report.error, report)
+        self.assertEqual(report.deployment["status"], "succeeded")
+        self.assertIsNone(report.tag)
+        self.assertEqual(
+            report.summary,
+            f"deployed {B[:12]}: deployment #2 succeeded; "
+            "no release tag (BUDGET_EXHAUSTED)",
+        )
+
     async def test_a_routine_master_commit_is_checked_by_the_model_then_deployed(
         self,
     ) -> None:

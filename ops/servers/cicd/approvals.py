@@ -19,7 +19,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
-from ops.common import deployments
+from ops.common import deployments, plans
 from ops.common.approvals import (
     ACTIONS,
     MAX_CLEANUP,
@@ -59,10 +59,19 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
 MAX_FILES = 300
 SUMMARY_CHARS = 6000
+PLAN_CHANGES_SHOWN = 25
 
 
 def _cell(text: str) -> str:
     return text.replace("\n", " ").replace("|", "\\|")
+
+
+def _counts(counts: dict[str, Any]) -> str:
+    imported = counts.get("import") or 0
+    return (f"{imported} to import, " if imported else "") + (
+        f"{counts.get('add', 0)} to add, {counts.get('change', 0)} to change, "
+        f"{counts.get('destroy', 0)} to destroy"
+    )
 
 
 class ApprovalService:
@@ -121,6 +130,9 @@ class ApprovalService:
             raise OpsError(
                 ErrorCode.INVALID_INPUT, "branches is only for the cleanup action."
             )
+        if action == "apply":
+            plan = await self.platform_plan(target)
+            return Subject(action, plan.target, plan.fingerprint)
         # GitHub's own answers (404 and the rest) arrive as OpsErrors already.
         if action in ("deploy", "rollback"):
             match = _COMMIT.match(target)
@@ -163,6 +175,59 @@ class ApprovalService:
             )
         run = await self.github.get_json(f"/repos/{self.repo}/actions/runs/{match[1]}")
         return Subject(action, target, f"{match[1]}:{run.get('run_attempt') or 1}")
+
+    async def platform_plan(self, target: str) -> plans.Plan:
+        """The saved plan an apply request names, if it can still be applied
+        (item 15a). The iac server wrote the record; before it applies, it
+        hashes the plan file again, so this is a lookup, not trust (D88)."""
+        store = self._need_store()
+        try:
+            await store.require_schema()
+            plan = await plans.by_target(store, target)
+        except StoreError as err:
+            raise OpsError(ErrorCode.UPSTREAM_UNAVAILABLE, f"Ops store: {err}") from err
+        if problem := plan.problem(self._policy().approvals.expire_hours):
+            raise OpsError(
+                ErrorCode.CONFLICT,
+                f"Nothing to approve: {problem}.",
+                remediation="Call plan_changes on the iac server for a new plan.",
+            )
+        return plan
+
+    def _plan_page(self, plan: plans.Plan) -> tuple[list[str], list[str]]:
+        """What Christopher reads before he approves an apply: rows, then sections."""
+        details = plan.details
+        counts = details.get("counts") or {}
+        rows = [
+            f"| Plan | {_cell(prose(_counts(counts), 200))} |",
+            f"| Configuration | {code('infra/terraform/platform')} at "
+            f"{code(plan.commit_sha[:12])} on {code(self.default_branch)} |",
+        ]
+        sections = ["", "### What Terraform will do", ""]
+        sections += ["| Resource | Action | What changes |", "|---|---|---|"]
+        changes = details.get("changes") or []
+        for change in changes[:PLAN_CHANGES_SHOWN]:
+            what = ", ".join(
+                code(a["name"])
+                + (
+                    f": {code(str(a['before']))} → {code(str(a['after']))}"
+                    if a.get("after") is not None
+                    else ""
+                )
+                for a in change.get("attributes") or []
+            )
+            sections.append(
+                f"| {_cell(code(change['address']))} | {_cell(code(change['action']))} "
+                f"| {_cell(what) or '-'} |"
+            )
+        if not changes:
+            sections.append("| none | - | only outputs change |")
+        if len(changes) > PLAN_CHANGES_SHOWN:
+            sections.append(f"| and {len(changes) - PLAN_CHANGES_SHOWN} more | | |")
+        if effects := details.get("effects"):
+            sections += ["", "### Effects", ""]
+            sections += [f"- {prose(str(effect), 300)}" for effect in effects]
+        return rows, sections
 
     async def branch_shas(self, branches: list[str]) -> dict[str, str]:
         """The commit each branch to delete points at now (item 14a, D80)."""
@@ -295,6 +360,7 @@ class ApprovalService:
         reason: str,
         risk: RiskAssessment | None,
         extra: list[str] | None = None,
+        details: list[str] | None = None,
     ) -> str:
         settings = self._policy().approvals
         lines = [
@@ -329,6 +395,7 @@ class ApprovalService:
             lines.append(
                 "| Risk | not scored: this action always needs an approval for this caller |"
             )
+        lines += details or []
         lines += [
             "",
             "### Deciding",
@@ -336,7 +403,7 @@ class ApprovalService:
             f"Approve in **Review deployments** below only if you want exactly this: "
             f"{code(subject.action)} on {_cell(code(subject.target))} at "
             f"{code(subject.fingerprint[:12])}. The server checks this run again before "
-            "acting, uses the approval once, and ignores it after a new commit. "
+            "acting, uses the approval once, and ignores it once the target changes. "
             "Reject if anything looks wrong.",
         ]
         return "\n".join(lines)[:SUMMARY_CHARS]
@@ -455,6 +522,7 @@ class ApprovalService:
                     )
             risk = None
             extra: list[str] = []
+            details: list[str] = []
             if action == "merge":
                 risk = await self.assess(
                     pr=int(subject.target.split(":")[1]), commit=None
@@ -463,17 +531,19 @@ class ApprovalService:
                 risk, extra = await self._deploy_risk(store, subject.fingerprint)
             elif action == "cleanup":
                 shas = await self.branch_shas(branches or [])
-                extra = [
+                details = [
                     "",
                     "### Branches to delete",
                     "",
                     "| Branch | Commit |",
                     "|---|---|",
                 ]
-                extra += [
+                details += [
                     f"| {_cell(code(name))} | {code(sha[:12])} |"
                     for name, sha in sorted(shas.items())
                 ]
+            elif action == "apply":
+                extra, details = self._plan_page(await self.platform_plan(target))
             request_id = new_request_id()
             inputs = {
                 "request_id": request_id,
@@ -481,7 +551,7 @@ class ApprovalService:
                 "target": subject.target,
                 "fingerprint": subject.fingerprint,
                 "summary": self._summary(
-                    request_id, subject, requested_by, reason, risk, extra
+                    request_id, subject, requested_by, reason, risk, extra, details
                 ),
             }
             try:

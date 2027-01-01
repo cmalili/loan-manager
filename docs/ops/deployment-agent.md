@@ -29,7 +29,7 @@ flowchart TD
 - **Commits stay in order.** A `master_green` event for an older commit than staging runs is "superseded"; the plan refuses to go back (that's a rollback, which only Christopher starts for now).
 - **Its Git work (item 14b, [`repo-health.md`](repo-health.md)).** Each commit it deploys successfully gets a release tag (`create_release_tag`, `staging-YYYY.MM.DD.N`); the event log's line ends `; tagged staging-...`. Once a week (`clean_branches`, `--cleanup`) it asks Christopher to approve deleting the merged branches and finished `test/` demos as one list, and deletes exactly that list when he approves (`--cleanup --request-id`).
 
-Its writes: `deploy_application`, `request_approval`, `log_audit_event`, and since item 14b `create_release_tag` and `delete_branches`. They count against the deployer's budget, 12 writes an hour since item 14a, and stop when the freeze switch is on.
+Its writes: `deploy_application`, `request_approval`, `log_audit_event`, and since item 14b `create_release_tag` and `delete_branches`. They count against the deployer's budget, 20 writes an hour since item 15a, and stop when the freeze switch is on.
 
 ### Its events
 

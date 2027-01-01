@@ -371,6 +371,7 @@ def build_server(
                 "deploy",
                 "rollback",
                 "cleanup",
+                "apply",
             ],
             Field(description="What Christopher is asked to allow"),
         ],
@@ -383,7 +384,8 @@ def build_server(
                 description="pr:<number> for merge, a branch for trigger_pipeline, "
                 "run:<run id> for rerun_failed_jobs and cancel_pipeline, "
                 "commit:<40-character SHA> for deploy and rollback (staging), "
-                "branches:<how many> for cleanup",
+                "branches:<how many> for cleanup, platform:<plan number> for apply "
+                "(plan_changes on the iac server)",
             ),
         ],
         reason: Reason,
@@ -399,7 +401,8 @@ def build_server(
         """Ask Christopher to approve one action on one exact target, in GitHub.
 
         The server works out the target's fingerprint (the pull request's or
-        branch's head commit, or the run's attempt) and starts the approval
+        branch's head commit, the run's attempt, or the saved Terraform plan's
+        hash) and starts the approval
         workflow, which shows him the action, target, fingerprint and risk and
         waits for him in the staging-approval environment. The approval covers
         that fingerprint only: a new commit or attempt needs a new one. Asking

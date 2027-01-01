@@ -29,13 +29,13 @@ on:
         type: choice
         # Every action in ops/common/approvals.py (ACTIONS): GitHub refuses the
         # request for one that isn't listed. ops/tests checks that they match.
-        options: [merge, trigger_pipeline, rerun_failed_jobs, cancel_pipeline, deploy, rollback, cleanup]
+        options: [merge, trigger_pipeline, rerun_failed_jobs, cancel_pipeline, deploy, rollback, cleanup, apply]
       target:
-        description: The exact target (pr:11, a branch, run:123, commit:<sha>, branches:<n>)
+        description: The exact target (pr:11, a branch, run:123, commit:<sha>, branches:<n>, platform:<plan>)
         required: true
         type: string
       fingerprint:
-        description: The commit SHA, run:attempt or branch list hash the approval is bound to
+        description: The commit SHA, run:attempt, branch list hash or plan hash the approval is bound to
         required: true
         type: string
       summary:

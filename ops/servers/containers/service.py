@@ -594,7 +594,10 @@ class ContainersService:
         if freeze.frozen:
             blockers.append(f"writes are frozen: {freeze.reason}")
         if active is not None:
-            blockers.append(f"deployment #{active.id} is running")
+            blockers.append(
+                f"{'platform apply' if active.kind == deployments.APPLY else 'deployment'}"
+                f" #{active.id} is running"
+            )
         if kind == "deploy" and self.incidents is not None:
             # Design 5.3: deploys wait during an incident; rollbacks don't (D69).
             try:
@@ -853,6 +856,33 @@ class ContainersService:
             return
         await self._finish_quietly(store, deployment_id, "succeeded", "")
 
+    def _apply_info(
+        self, d: deployments.Deployment, steps: list[DeploymentStep]
+    ) -> DeploymentInfo:
+        """A platform apply by the iac server (item 15a): same lock, no app change."""
+        what = f"Platform apply #{d.id} ({d.service})"
+        return DeploymentInfo(
+            id=d.id,
+            kind=d.kind,
+            sha=d.sha,
+            previous_sha=d.previous_sha,
+            status=d.status,
+            requested_by=d.requested_by,
+            approval_run_id=d.approval_run_id,
+            steps=steps,
+            error=d.error or None,
+            created_at=d.created_at.isoformat(timespec="seconds"),
+            finished_at=d.finished_at.isoformat(timespec="seconds")
+            if d.finished_at
+            else None,
+            summary={
+                "running": f"{what} is running.",
+                "succeeded": f"{what} succeeded.",
+            }.get(d.status, f"{what} failed: {d.error}"),
+            incident=d.incident,
+            service=d.service,
+        )
+
     def _restart_info(
         self, d: deployments.Deployment, steps: list[DeploymentStep]
     ) -> DeploymentInfo:
@@ -974,6 +1004,8 @@ class ContainersService:
         last = steps[-1] if steps else None
         if d.kind == "restart":
             return self._restart_info(d, steps)
+        if d.kind == deployments.APPLY:
+            return self._apply_info(d, steps)
         summary = {
             "running": f"Deployment #{d.id} of {short(d.sha)} is running"
             + (f" ({last.name})" if last else "")

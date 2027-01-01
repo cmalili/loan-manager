@@ -155,6 +155,11 @@ class GitHubClient:
         """Get a token for `scope` now, to find missing App permissions at startup."""
         await self.auth.token(self._http, scope)
 
+    async def token(self, scope: str = "read") -> str:
+        """A short-lived token of one scope, for a child process that signs in
+        itself (item 15a: Terraform's read-only look at the GitHub settings)."""
+        return await self.auth.token(self._http, scope)
+
     async def get_json(
         self, path: str, params: Mapping[str, Any] | None = None, *, scope: str = "read"
     ) -> Any:

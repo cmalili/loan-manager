@@ -241,12 +241,16 @@ jobs:
   # are formatted and validated against their committed provider lock files;
   # the platform is then applied to this runner's own Docker, rehearsing the
   # laptop's steps and checking the result (tests/rehearse.sh). Governance is
-  # only validated here: no credential that could change GitHub settings ever
-  # reaches CI.
+  # validated and compared with the real settings, never applied: no
+  # credential that could change GitHub settings ever reaches CI.
   terraform:
     name: Terraform checks and platform rehearsal
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Read-only: actions, to read the staging-approval environment (item 15a).
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -256,6 +260,16 @@ jobs:
         with:
           terraform_version: 1.17.3
           terraform_wrapper: false
+
+      # The iac server's code runs in the rehearsal, with the laptop's Python.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: ops/requirements.txt
+
+      - name: Install the ops dependencies
+        run: python -m pip install --require-hashes -r ops/requirements.txt
 
       - name: Format check (terraform fmt)
         run: terraform fmt -check -recursive -diff infra/terraform
@@ -292,7 +306,11 @@ jobs:
       - name: Check the monitoring configuration
         run: infra/monitoring/check.sh
 
+      # The job's token can only read: it shows that lm-ops-reader's kind of
+      # token is enough to compare the GitHub settings (item 15a).
       - name: Rehearse the platform on this runner's Docker
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: infra/terraform/platform/tests/rehearse.sh
 
       - name: Lock files must be committed

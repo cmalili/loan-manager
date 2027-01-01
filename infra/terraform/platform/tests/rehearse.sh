@@ -15,6 +15,10 @@
 #     serves the metric files the exporter writes (and a rewritten file shows
 #     at the next scrape), Grafana serves the dashboards to its admin only; a
 #     changed rule file replaces Prometheus and keeps its data.
+#  6. The iac server (item 15a): its own code finds changes made by hand,
+#     plans and applies the fix, and survives replacing the ops store
+#     (iac_rehearsal.py). With a read-only GITHUB_TOKEN it also compares the
+#     real GitHub settings with the governance configuration.
 #
 # It creates and deletes containers with the real names, so it refuses to
 # run anywhere but GitHub Actions.
@@ -278,6 +282,18 @@ curl -fsS "$prom/-/ready" > /dev/null || fail "The new Prometheus isn't ready"
 (( kept >= 1 && $(samples) >= kept )) ||
   fail "The new Prometheus lost the old samples: $kept before, $(samples) after"
 ok "a changed rule file replaces Prometheus, which keeps its data"
+echo "::endgroup::"
+
+echo "::group::6. The iac server"
+root="$(cd "$config/../../.." && pwd)"
+terraform -chdir="$root/infra/terraform/governance" init -input=false -no-color -reconfigure \
+  -lockfile=readonly -backend-config="path=$work/state/governance-compare.tfstate" > /dev/null
+(
+  cd "$root"
+  REHEARSAL_STATE="$state" REHEARSAL_PASSED="$work/iac-passed.txt" PYTHONPATH="$root" \
+    python infra/terraform/platform/tests/iac_rehearsal.py
+)
+while IFS= read -r line; do passed+=("$line"); done < "$work/iac-passed.txt"
 echo "::endgroup::"
 
 {

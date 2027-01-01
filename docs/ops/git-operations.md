@@ -143,7 +143,7 @@ CI="--url http://127.0.0.1:18101/mcp --key-file $HOME/.config/lm-ops/keys/deploy
 | `INVALID_INPUT: ... doesn't follow the branch conventions` | Lowercase, and one of the seven prefixes |
 | `APPROVAL_REQUIRED` from `merge_pr` | The risk score is 3 or more: `request_approval` action `merge`, target `pr:N`, then approve |
 | `APPROVAL_REQUIRED` from `delete_branches` after you approved | The list or a branch changed since: list again, ask again |
-| `BUDGET_EXHAUSTED` | The deployer's 12 writes an hour are used up (refused calls count too) |
+| `BUDGET_EXHAUSTED` | The deployer's 20 writes an hour are used up (12 until item 15a; a call that fails counts too) |
 
 ## How this maps to the lesson
 

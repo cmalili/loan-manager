@@ -34,8 +34,9 @@ sequenceDiagram
 | `rerun_failed_jobs`, `cancel_pipeline` | `run:51` | The run and its attempt (`51:2`) |
 | `deploy`, `rollback` (item 10) | `commit:<sha>` | The commit |
 | `cleanup` (item 14a) | `branches:<how many>`, with `branches` listing the names | A hash over each branch and the commit it points at ([`git-operations.md`](git-operations.md)); the request keeps the names, which `check_approval` returns (item 14b) |
+| `apply` (item 15a) | `platform:<plan number>`, from `plan_changes` on the `iac` server | The SHA-256 of the saved plan file ([`iac-server.md`](iac-server.md)) |
 
-A new commit, or a new run attempt, means a new fingerprint and a new approval. A new request cancels the older ones for the same target that are still waiting. Later items add Terraform applies (15) and restores (18), each with its own fingerprint.
+A new commit, or a new run attempt, means a new fingerprint and a new approval. A new request cancels the older ones for the same target that are still waiting. Every Terraform plan is a new target, so a request for a newer plan cancels the waiting ones for older plans. Item 18 adds restores.
 
 **The request.** `request_approval` starts `.github/workflows/approval.yml` on `master` with the GitHub App `lm-ops-cicd`. The run's title is the whole request: `Approval apr-1a2b3c4d5e6f: merge pr:11 @ 276c2068...`. Its first job writes a summary: action, target, fingerprint, who asked and why, when it expires, and for merges the risk score and its reasons. Its second job waits in the `staging-approval` environment until Christopher approves or rejects. The workflow has no permissions and approves nothing by itself. Asking again while a request is open returns it instead of starting another. A rejection stands for that commit or attempt: asking again returns it, so an agent can't wear Christopher down; a new commit (or 24 hours) allows a new request.
 
@@ -57,7 +58,7 @@ The ops store keeps which run holds which request, and which approvals were used
 | Caller | Needs an approval for |
 |---|---|
 | `operator-console` (the Claude app) | Every write: `trigger_pipeline`, `rerun_failed_jobs`, `cancel_pipeline` (`approval: required` in `ops/policy.yaml`). Asking (`request_approval`) is the one write it makes freely |
-| `deployment-agent-staging` | Deploys and merges scoring 3 or more (items 10 and 14a), every rollback, every branch cleanup (its weekly one too, item 14b); starting CI doesn't |
+| `deployment-agent-staging` | Deploys and merges scoring 3 or more (items 10 and 14a), every rollback, every branch cleanup (its weekly one too, item 14b), every Terraform apply (item 15a); starting CI doesn't |
 | `incident-agent-staging` | Nothing yet: reruns stay within the retry budget, and escalations are issues |
 
 The console runs a general model on whatever it reads, so it's the easiest to steer with a planted instruction; its writes wait for Christopher (D33). The agents' routine writes are narrow, budgeted and checked by the server.
