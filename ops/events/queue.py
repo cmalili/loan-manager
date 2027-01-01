@@ -229,8 +229,8 @@ async def recent(
     hide_quiet_polls: bool = False,
 ) -> list[Event]:
     """Newest first. hide_quiet_polls leaves out polls that queued nothing,
-    metric exports that worked (a failed one says "failed: ...") and
-    monitoring runs with nothing new."""
+    metric exports that worked (a failed one says "failed: ..."), monitoring
+    and drift runs with nothing new, and platform runs with nothing to do."""
     async with store.transaction() as cur:
         await cur.execute(
             "SELECT * FROM events"
@@ -238,7 +238,9 @@ async def recent(
             " AND NOT (%(hide)s AND status = 'done' AND ("
             "(type = 'poll_github' AND right(coalesce(outcome, ''), %(n)s) = %(ending)s)"
             " OR (type = 'export_metrics' AND coalesce(outcome, '') NOT LIKE 'failed:%%')"
-            " OR (type = 'monitor_staging' AND coalesce(outcome, '') LIKE 'nothing new%%')))"
+            " OR (type IN ('monitor_staging', 'check_drift')"
+            " AND coalesce(outcome, '') LIKE 'nothing new%%')"
+            " OR (type = 'plan_platform' AND coalesce(outcome, '') LIKE 'nothing to do%%')))"
             " ORDER BY id DESC LIMIT %(limit)s",
             {
                 "status": status,

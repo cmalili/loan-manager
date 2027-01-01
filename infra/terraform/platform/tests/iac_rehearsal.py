@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ops.common import plans
 from ops.common.errors import OpsError
 from ops.common.github import GitHubClient, StaticTokenAuth
 from ops.common.policy import Policy
@@ -203,6 +204,18 @@ async def main() -> None:
         plan.model_dump_json(indent=2),
     )
     assert plan.plan is not None
+    # The agents tell "the same change" from a new one by this hash (item 15b).
+    # With the real Terraform it must not move from one plan to the next.
+    again = await service.plan(requested_by="rehearsal", correlation_id=None)
+    assert again.plan is not None
+    first, second = [await plans.get(store, n) for n in (plan.plan, again.plan)]
+    assert first is not None and second is not None
+    need(
+        first.content == second.content and first.sha256 != second.sha256,
+        "Planning the same change twice should give the same content hash",
+        (first.content, second.content),
+    )
+    ok("iac: the same change planned twice is recognised as the same change")
     before = sh("docker", "inspect", "-f", "{{.Id}}", "lmops-ops-store")
     status = await ask(apply(service, plan.plan))
     after = sh("docker", "inspect", "-f", "{{.Id}}", "lmops-ops-store")
@@ -213,6 +226,21 @@ async def main() -> None:
         status,
     )
     ok("iac: an apply that replaces the ops store itself is recorded completely")
+
+    # The same restart policy changed by hand once more: the server finds the
+    # earlier plan, and that its apply had worked (so an agent asks again).
+    sh("docker", "update", "--restart=no", "lmops-grafana")
+    sh("docker", "stop", "lmops-blackbox")
+    report = await ask(service.drift("platform"))
+    earlier = report.platform.earlier
+    need(
+        earlier is not None and (earlier.status, earlier.worked) == ("applied", True),
+        "A change that came back should be matched with its earlier plan",
+        report.platform.model_dump_json(indent=2),
+    )
+    sh("docker", "update", "--restart=unless-stopped", "lmops-grafana")
+    sh("docker", "start", "lmops-blackbox")
+    ok("iac: a change that comes back is matched with the plan that undid it before")
 
     summary = await ask(service.state())
     protected = {r.address for r in summary.resources if r.protected}

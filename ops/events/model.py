@@ -76,6 +76,11 @@ TYPES: dict[str, EventType] = {
         # Once a week the deployment agent asks to delete merged branches and
         # finished demos (item 14b, D84): maintenance, so it goes last.
         EventType("clean_branches", 5, "deployment-agent", frozenset({TIMER})),
+        # Every hour (item 15b): did anyone change the platform or the GitHub
+        # settings by hand (the monitoring agent tells Christopher), and is
+        # there something Terraform should change (the deployment agent asks)?
+        EventType("check_drift", 4, "monitoring-agent", frozenset({TIMER})),
+        EventType("plan_platform", 5, "deployment-agent", frozenset({TIMER})),
     )
 }
 # Item 12b's monitoring agent runs on a timer and works out what changed

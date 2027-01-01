@@ -8,6 +8,8 @@ and rolls staging back when an incident asks (item 13b).
   python -m ops.agents.deployment --env-file ... --rollback-to SHA --request-id apr-...
   python -m ops.agents.deployment --env-file ... --cleanup     (stale branches, item 14b)
   python -m ops.agents.deployment --env-file ... --cleanup --request-id apr-...
+  python -m ops.agents.deployment --env-file ... --platform    (Terraform, item 15b)
+  python -m ops.agents.deployment --env-file ... --platform --request-id apr-...
       --dry-run   decide, but neither deploy nor ask for an approval
       --no-ai     the servers' rules only, no model call
       --json      print the report as JSON
@@ -43,8 +45,11 @@ are never proposed (the monitoring agent's digest names them). When he
 approves, it deletes exactly that list (--cleanup --request-id); the git server
 checks every branch's commit again first.
 
+The platform (item 15b, ops/agents/platform.py): every hour it asks for an
+approval of what Terraform would change, and applies what Christopher approved.
+
 Started by the dispatcher on master_green, approval_decided,
-rollback_requested and clean_branches events.
+rollback_requested, clean_branches and plan_platform events.
 """
 
 from __future__ import annotations
@@ -74,6 +79,8 @@ from ops.agents.mcp import (
     correlation_id,
 )
 from ops.agents.model import function_tool
+from ops.agents.platform import NEEDED_IAC_TOOLS, handle_platform
+from ops.agents.platform import render as render_platform
 from ops.agents.runtime import Limits, run_tool_loop
 from ops.agents.spend import SpendLedger, usd
 from ops.common.approvals import MAX_CLEANUP
@@ -1243,6 +1250,22 @@ async def check(
         f"Server {settings.git_url}: OK (release tags and the weekly cleanup; "
         f"LM_OPS_CLEANUP_KEEP keeps {keep})."
     )
+    async with McpSession(
+        settings.iac_url,
+        key,
+        identity=settings.identity,
+        correlation_id=correlation_id(settings.identity, "check"),
+        transport=transport,
+    ) as iac:
+        names = {tool.name for tool in await iac.tools()}
+    missing = NEEDED_IAC_TOOLS - names
+    if missing:
+        print(
+            f"MISSING tools on {settings.iac_url}: {', '.join(sorted(missing))}. "
+            f"Check the role of {settings.identity} in ops/policy.yaml (item 15a)."
+        )
+        return 1
+    print(f"Server {settings.iac_url}: OK (platform plans and approved applies).")
     return 0
 
 
@@ -1264,10 +1287,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="ask to delete merged branches and finished demos (item 14b)",
     )
+    target.add_argument(
+        "--platform",
+        action="store_true",
+        help="ask to apply what Terraform would change on the platform (item 15b)",
+    )
     parser.add_argument(
         "--request-id",
-        help="an approval Christopher decided (apr-...), with --sha, --rollback-to "
-        "or --cleanup",
+        help="an approval Christopher decided (apr-...), with --sha, --rollback-to, "
+        "--cleanup or --platform",
     )
     parser.add_argument(
         "--incident", type=int, help="with --rollback-to: the incident that asked"
@@ -1289,20 +1317,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if not args.check and not (
-        args.sha or args.master or args.rollback_to or args.cleanup
+        args.sha or args.master or args.rollback_to or args.cleanup or args.platform
     ):
-        parser.error("give --sha, --master, --rollback-to or --cleanup (or --check)")
+        parser.error(
+            "give --sha, --master, --rollback-to, --cleanup or --platform (or --check)"
+        )
     if args.sha and not SHA.match(args.sha):
         parser.error("--sha: a full 40-character commit SHA")
     if args.rollback_to and not SHA.match(args.rollback_to):
         parser.error("--rollback-to: a full 40-character commit SHA")
     if args.request_id and not (
-        (args.sha or args.rollback_to or args.cleanup)
+        (args.sha or args.rollback_to or args.cleanup or args.platform)
         and REQUEST_ID.match(args.request_id)
     ):
         parser.error(
             "--request-id: apr- and 12 hex characters, together with --sha, "
-            "--rollback-to or --cleanup"
+            "--rollback-to, --cleanup or --platform"
         )
     if args.incident is not None and not (
         args.rollback_to and 1 <= args.incident <= 10_000_000
@@ -1317,6 +1347,21 @@ def main(argv: list[str] | None = None) -> int:
         settings = load_agent_settings(load_env(args.env_file, os.environ))
         if args.check:
             return asyncio.run(check(settings, call_model=args.check_model))
+        if args.platform:
+            platform = asyncio.run(
+                handle_platform(
+                    settings,
+                    request_id=args.request_id,
+                    dry_run=args.dry_run,
+                    cid=args.correlation_id,
+                )
+            )
+            print(
+                json.dumps(asdict(platform), indent=2, default=str)
+                if args.json
+                else render_platform(platform)
+            )
+            return 1 if (platform.error or platform.retry) else 0
         if args.cleanup:
             report = asyncio.run(
                 handle_cleanup(

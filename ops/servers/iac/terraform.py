@@ -92,6 +92,9 @@ class Change:
     action: str  # import, create, update, replace, destroy, forget
     attributes: tuple[AttributeChange, ...] = ()
     replaces_because: tuple[str, ...] = ()
+    # Over every value that differs, the ones that aren't shown included: two
+    # different changes to a hidden attribute must not look like the same one.
+    digest: str = ""
 
 
 @dataclass
@@ -131,11 +134,7 @@ class PlanContents:
         """The same for two plans that would do the same thing."""
         text = json.dumps(
             [
-                [
-                    c.address,
-                    c.action,
-                    [[a.name, a.before, a.after] for a in c.attributes],
-                ]
+                [c.address, c.action, c.digest]
                 for c in sorted(self.changes, key=lambda c: c.address)
             ]
         )
@@ -241,6 +240,21 @@ def attribute_changes(change: dict[str, Any]) -> tuple[AttributeChange, ...]:
     return tuple(found[:ATTRIBUTES_SHOWN])
 
 
+def _digest(change: dict[str, Any]) -> str:
+    """Names and values that differ, hashed. What the provider fills in (IDs,
+    addresses) is left out, so planning the same change twice gives the same."""
+    before = change.get("before") if isinstance(change.get("before"), dict) else {}
+    after = change.get("after") if isinstance(change.get("after"), dict) else {}
+    unknown = change.get("after_unknown") or {}
+    differs = {
+        name: [before.get(name), after.get(name)]
+        for name in sorted({*before, *after})
+        if _at(unknown, name) is not True and before.get(name) != after.get(name)
+    }
+    text = json.dumps(differs, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def _names(values: Any, block: str, key: str) -> set[str]:
     items = values.get(block) if isinstance(values, dict) else None
     return {
@@ -294,6 +308,8 @@ def read_plan(data: dict[str, Any]) -> PlanContents:
                         }
                     )
                 ),
+                # A removal is the same removal whatever the thing looked like.
+                digest=_digest(change) if change.get("after") else "",
             )
         )
     for item in data.get("resource_drift") or []:
