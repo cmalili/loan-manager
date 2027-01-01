@@ -40,6 +40,8 @@ flowchart LR
 | `incident_updated` | the `monitoring` server, when anyone but the incident agent adds a timeline entry, such as the monitoring agent's "Cleared by …" or the deployment agent's rollback (item 13a, [guide](incident-powers.md)) | 1 | the incident agent, `--incident N` (item 13b) |
 | `rollback_requested` | the `containers` server, when the incident agent calls `request_rollback` during an incident (item 13a); nothing else may publish it | 1 | the deployment agent, `--rollback-to SHA --incident N`: it asks Christopher to approve the rollback (item 13b) |
 | `clean_branches` | the dispatcher's timer, once a week (`LM_OPS_EVENTS_CLEANUP_EVERY_S`); the week's key is looked up in the store, so a restart doesn't queue it twice; none while frozen | 5 | the deployment agent, `--cleanup`: it asks Christopher to approve deleting merged branches and finished demos (item 14b, [guide](repo-health.md)) |
+| `check_drift` | the dispatcher's timer, every hour (`LM_OPS_EVENTS_DRIFT_EVERY_S`); the hour's key is looked up in the store; none while frozen | 4 | the monitoring agent, `--drift` ([guide](platform-agents.md)) |
+| `plan_platform` | the same timer | 5 | the deployment agent, `--platform`: it asks for an approval of what Terraform would change ([guide](platform-agents.md)) |
 
 - Only `ci.yml` runs become `run_failed` and `master_green` events (`LM_OPS_EVENTS_WORKFLOWS`). Runs of `approval.yml` become `approval_decided`, never `run_failed`, even when a rejection ends them as failed. The `PR flags` workflow fails on purpose while a PR is flagged, and the incident agent shouldn't handle that. Runs from forks are left out too; forks' pull requests still get the review agent.
 - Draft pull requests wait until they're ready for review.
@@ -209,7 +211,7 @@ For the report: the `log` table, and the frozen refusal with its audit line.
 | Command | What it does |
 |---|---|
 | `python -m ops.events status` | Store, freeze switch, events by status, writes in the last hour per identity |
-| `python -m ops.events log [--status parked] [--limit N]` | Recent events and where each went; polls that queued nothing (item 8), metric exports that worked (item 11b) and monitoring runs with nothing new (item 12b) are hidden |
+| `python -m ops.events log [--status parked] [--limit N]` | Recent events and where each went; polls that queued nothing (item 8), metric exports that worked (item 11b) monitoring runs with nothing new (item 12b), and hourly drift and platform runs with nothing to say (item 15b) are hidden |
 | `python -m ops.events log --all` | The same, with every poll, export and monitoring run |
 | `python -m ops.events log --ids` | Their correlation IDs |
 | `python -m ops.events freeze on --reason "..."` / `off` / `status` | The freeze switch and its history |

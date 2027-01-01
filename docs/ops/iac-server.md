@@ -2,7 +2,7 @@
 
 The fifth MCP server wraps Terraform. An agent can look at the platform, plan a change and ask for it; the server applies only the exact plan Christopher approved. It also answers whether anyone changed the platform, or the GitHub settings that hold the agents in, by hand.
 
-Lesson: Infrastructure as Code with MCP Integration. Design: [section 4.6](design.md#46-iac-configuration-management), decisions D88 to D93. The two configurations are in [`platform.md`](platform.md). Item 15b has the agents use this server on their own.
+Lesson: Infrastructure as Code with MCP Integration. Design: [section 4.6](design.md#46-iac-configuration-management), decisions D88 to D93. The two configurations are in [`platform.md`](platform.md). Since item 15b the agents use this server on their own ([`platform-agents.md`](platform-agents.md)).
 
 ## Tools
 
@@ -182,7 +182,7 @@ CI="--url http://127.0.0.1:18101/mcp --key-file $KEY"
 
 ## Limits
 
-- **Nobody runs this on its own yet.** Item 15b adds the daily check, the alerts, and the deployment agent asking for and applying plans.
+- **The agents use it every hour** since item 15b: drift alerts, and platform applies the deployment agent proposes ([`platform-agents.md`](platform-agents.md)).
 - **What was created by hand isn't found.** Terraform knows only the resources in its configuration: an extra container nobody declared isn't drift.
 - **Stopping the server during an apply** doesn't stop Terraform, but the result isn't recorded: the plan is marked failed at the next start, and `check_drift` shows the truth.
 - **State on one disk**, with its backups beside it, until item 18.
