@@ -14,6 +14,9 @@
   LM_OPS_EVENTS_EXPORT_EVERY_S             default 300 (60 to 3600)
   LM_OPS_EVENTS_MONITORING_AGENT_ENV       env file the monitoring agent runs with
   LM_OPS_EVENTS_MONITOR_EVERY_S            default 300 (60 to 3600)
+  LM_OPS_EVENTS_CLEANUP_EVERY_S            default 604800, once a week (3600 to
+                                           2592000): the deployment agent's
+                                           stale-branch cleanup (item 14b)
   LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE      Healthchecks.io ping URL (mode 600):
                                            each monitoring run reports its exit
                                            status there; unset = no heartbeat
@@ -67,6 +70,7 @@ class EventsSettings:
     store: StoreSettings
     export_every_s: int = 300
     monitor_every_s: int = 300
+    cleanup_every_s: int = 7 * 86400
     healthchecks_url_file: Path | None = None
 
     @property
@@ -174,6 +178,9 @@ def load_events_settings(env: Mapping[str, str]) -> EventsSettings:
         ),
         monitor_every_s=_number(
             env, "LM_OPS_EVENTS_MONITOR_EVERY_S", 300, 60, 3600, problems
+        ),
+        cleanup_every_s=_number(
+            env, "LM_OPS_EVENTS_CLEANUP_EVERY_S", 7 * 86400, 3600, 30 * 86400, problems
         ),
         healthchecks_url_file=_ping_file(env, problems),
         audit_dir=path("LM_OPS_AUDIT_DIR", "~/.local/state/lm-ops/audit") or Path(),

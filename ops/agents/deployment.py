@@ -6,6 +6,8 @@ and rolls staging back when an incident asks (item 13b).
   python -m ops.agents.deployment --env-file ... --master     (master's newest green commit)
   python -m ops.agents.deployment --env-file ... --rollback-to SHA --incident N
   python -m ops.agents.deployment --env-file ... --rollback-to SHA --request-id apr-...
+  python -m ops.agents.deployment --env-file ... --cleanup     (stale branches, item 14b)
+  python -m ops.agents.deployment --env-file ... --cleanup --request-id apr-...
       --dry-run   decide, but neither deploy nor ask for an approval
       --no-ai     the servers' rules only, no model call
       --json      print the report as JSON
@@ -32,14 +34,24 @@ agent writes each step to the incident's timeline (which wakes the incident
 agent), skips a rollback whose incident was resolved in the meantime, and
 writes "No rollback: ..." when one won't happen.
 
-Started by the dispatcher on master_green, approval_decided and
-rollback_requested events.
+Its Git work (item 14b): every commit it deploys successfully gets a release
+tag (create_release_tag on the git server, D83; a tag that can't be made is a
+note, not a failed run). Once a week (--cleanup, D84) it asks Christopher to
+approve deleting the merged branches and finished test/ demos that
+list_stale_branches finds, as one exact list; quiet branches with unmerged work
+are never proposed (the monitoring agent's digest names them). When he
+approves, it deletes exactly that list (--cleanup --request-id); the git server
+checks every branch's commit again first.
+
+Started by the dispatcher on master_green, approval_decided,
+rollback_requested and clean_branches events.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import fnmatch
 import json
 import logging
 import os
@@ -64,6 +76,7 @@ from ops.agents.mcp import (
 from ops.agents.model import function_tool
 from ops.agents.runtime import Limits, run_tool_loop
 from ops.agents.spend import SpendLedger, usd
+from ops.common.approvals import MAX_CLEANUP
 from ops.common.keys import read_key_file
 from ops.common.settings import ConfigError, load_env
 
@@ -75,6 +88,8 @@ NEEDED_CICD_TOOLS = {
     "log_audit_event",
 }
 NEEDED_MONITORING_TOOLS = {"get_incidents", "update_incident"}  # item 13b
+NEEDED_GIT_TOOLS = {"create_release_tag", "list_stale_branches", "delete_branches"}
+STALE_DAYS = 30  # what list_stale_branches calls quiet (test/ demos: a week)
 SHA = re.compile(r"^[0-9a-f]{40}$")
 REQUEST_ID = re.compile(r"^apr-[0-9a-f]{12}$")
 # Blockers that clear by themselves: try again later.
@@ -164,6 +179,8 @@ class Report:
     retry: bool = False  # blocked for now: the dispatcher should try again
     error: str | None = None
     notes: list[str] = field(default_factory=list)
+    tag: str | None = None  # the release tag of a commit it deployed (item 14b)
+    cleanup: dict[str, Any] | None = None  # a stale-branch cleanup (item 14b)
     summary: str = ""
 
 
@@ -335,8 +352,41 @@ async def handle(
             sleep=sleep,
             poll_s=poll_s,
         )
+    if (report.deployment or {}).get("status") == "succeeded":
+        await _tag_release(report, settings, key, common)
     report.summary = summarize(report)
     return report
+
+
+async def _tag_release(
+    report: Report, settings: AgentSettings, key: str, common: dict[str, Any]
+) -> None:
+    """Tags the commit it just deployed (item 14b, D83). The deploy happened
+    either way, so a tag that can't be made is a note, not an error."""
+    deployment = report.deployment or {}
+    try:
+        async with McpSession(
+            settings.git_url, key, read_timeout_s=settings.git_timeout_s, **common
+        ) as git:
+            tagged = await git.call(
+                "create_release_tag",
+                {
+                    "sha": report.sha,
+                    "reason": f"Deployment #{deployment.get('id')} succeeded",
+                },
+            )
+    except SessionError as err:
+        report.notes.append(f"No release tag: {err.code}: {err.message}")
+        return
+    report.actions.append(
+        {"tool": "create_release_tag", "ok": tagged.ok, "result": tagged.data}
+    )
+    if tagged.ok:
+        report.tag = str(tagged.data.get("tag"))
+    else:
+        report.notes.append(
+            f"No release tag: {tagged.error_code}: {tagged.data.get('message')}"
+        )
 
 
 async def _decide_and_act(
@@ -846,6 +896,190 @@ async def _ask_rollback(
         )
 
 
+# ---- the weekly branch cleanup (item 14b, D84) ------------------------------------
+
+
+def pick_cleanup(
+    branches: list[dict[str, Any]], keep: tuple[str, ...]
+) -> tuple[list[str], list[str], list[str]]:
+    """Of list_stale_branches' answer: (what to propose, quiet branches with
+    unmerged work, what LM_OPS_CLEANUP_KEEP leaves out).
+
+    Only branches whose work is already on master (merged) and test/ demos are
+    proposed. Deleting unmerged work is a person's call, so quiet branches are
+    only reported.
+    """
+    propose: list[str] = []
+    quiet: list[str] = []
+    kept: list[str] = []
+    for branch in branches:
+        name, reason = str(branch["name"]), str(branch.get("reason") or "")
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in keep):
+            kept.append(name)
+        elif reason.startswith("merged") or name.startswith("test/"):
+            propose.append(name)
+        else:
+            quiet.append(name)
+    return propose[:MAX_CLEANUP], quiet, kept
+
+
+async def handle_cleanup(
+    settings: AgentSettings,
+    *,
+    request_id: str | None = None,
+    dry_run: bool = False,
+    transport: Any = None,
+    cid: str | None = None,
+) -> Report:
+    """--cleanup: ask to delete stale branches; with --request-id: delete them."""
+    key = read_key_file(settings.key_file)
+    cid = cid or correlation_id(settings.identity, "cleanup")
+    report = Report(
+        identity=settings.identity,
+        correlation_id=cid,
+        dry_run=dry_run,
+        kind="cleanup",
+        request_id=request_id,
+    )
+    common = {
+        "identity": settings.identity,
+        "correlation_id": cid,
+        "transport": transport,
+    }
+    async with (
+        McpSession(
+            settings.cicd_url, key, read_timeout_s=settings.cicd_timeout_s, **common
+        ) as cicd,
+        McpSession(
+            settings.git_url, key, read_timeout_s=settings.git_timeout_s, **common
+        ) as git,
+    ):
+        if request_id:
+            await _delete_approved(report, cicd, git, request_id)
+        else:
+            await _propose_cleanup(report, settings, cicd, git)
+    report.summary = summarize(report)
+    return report
+
+
+async def _propose_cleanup(
+    report: Report, settings: AgentSettings, cicd: McpSession, git: McpSession
+) -> None:
+    stale = await git.call("list_stale_branches", {"days": STALE_DAYS})
+    if not stale.ok:
+        report.error = _failed("list_stale_branches", stale)
+        return
+    names, quiet, kept = pick_cleanup(
+        list(stale.data.get("branches") or []), settings.cleanup_keep
+    )
+    report.cleanup = {"branches": names, "quiet": quiet, "kept": kept}
+    if quiet:
+        report.notes.append(
+            f"Not proposed, quiet with unmerged work (Christopher's call): "
+            f"{', '.join(quiet[:10])}{', ...' if len(quiet) > 10 else ''}."
+        )
+    if kept:
+        report.notes.append(f"Left out by LM_OPS_CLEANUP_KEEP: {', '.join(kept)}.")
+    if not names:
+        report.decision = "none"
+        report.why = "no merged branches or finished test/ demos to delete"
+        return
+    report.why = f"delete {len(names)} merged branch(es) and finished demo(s)"
+    if report.dry_run:
+        report.decision = "ask"
+        return
+    asked = await cicd.call(
+        "request_approval",
+        {
+            "action": "cleanup",
+            "target": f"branches:{len(names)}",
+            "branches": names,
+            "reason": f"Weekly cleanup by {report.identity}: {len(names)} branch(es) "
+            "whose work is on master or whose demo is done.",
+        },
+    )
+    report.actions.append(
+        {"tool": "request_approval", "ok": asked.ok, "result": asked.data}
+    )
+    if not asked.ok:
+        report.error = _failed("request_approval", asked)
+        return
+    request_id, status = str(asked.data["request_id"]), str(asked.data["status"])
+    report.request_id = request_id
+    if asked.data.get("performed"):
+        report.decision = "ask"
+    elif status == "approved":
+        # Approved, but its approval_decided event never came: finish it now.
+        await _delete_approved(report, cicd, git, request_id)
+    elif status == "rejected":
+        report.decision = "none"
+        report.why = (
+            f"Christopher said no to this exact list ({request_id}); it isn't "
+            "asked again until the list changes"
+        )
+    else:
+        report.decision = "none"
+        report.why = f"{request_id} already asks about this list ({status})"
+
+
+async def _delete_approved(
+    report: Report, cicd: McpSession, git: McpSession, request_id: str
+) -> None:
+    found = await cicd.call("check_approval", {"request_id": request_id})
+    if not found.ok:
+        report.error = _failed("check_approval", found)
+        return
+    approval = found.data
+    report.approval = {
+        k: approval.get(k) for k in ("status", "requested_by", "action", "target")
+    }
+    if approval.get("action") != "cleanup":
+        report.decision = "none"
+        report.why = f"{request_id} is for {approval.get('action')}, not a cleanup"
+        return
+    if approval.get("requested_by") != report.identity:
+        # Christopher's own cleanups from the console stay his (D45).
+        report.decision = "none"
+        report.why = f"{request_id} was asked for by {approval.get('requested_by')}"
+        return
+    if approval.get("status") != "approved":
+        report.decision = "none"
+        report.why = f"{request_id} is {approval.get('status')}"
+        return
+    names = [str(name) for name in approval.get("branches") or []]
+    if not names:
+        report.error = f"{request_id} doesn't list its branches"
+        return
+    report.cleanup = (report.cleanup or {}) | {"branches": names}
+    report.decision = "delete"
+    report.why = f"Christopher approved deleting {len(names)} branch(es) ({request_id})"
+    if report.dry_run:
+        return
+    deleted = await git.call(
+        "delete_branches",
+        {"branches": names, "reason": f"Approved cleanup {request_id}"},
+    )
+    report.actions.append(
+        {"tool": "delete_branches", "ok": deleted.ok, "result": deleted.data}
+    )
+    if deleted.ok:
+        report.cleanup["deleted"] = list(deleted.data.get("deleted") or [])
+        report.why = (
+            f"deleted {len(report.cleanup['deleted'])} of {len(names)} branch(es) "
+            f"Christopher approved ({request_id})"
+        )
+    elif deleted.error_code in ("APPROVAL_REQUIRED", "CONFLICT", "NOT_FOUND"):
+        # A branch moved, got a pull request or went since he approved: the
+        # approval no longer covers what is there. Next week's run asks again.
+        report.decision = "none"
+        report.why = (
+            f"the branches changed since {request_id} was approved, so nothing was "
+            f"deleted ({deleted.data.get('message')})"
+        )[:300]
+    else:
+        report.error = _failed("delete_branches", deleted)
+
+
 def summarize(report: Report) -> str:
     """One line for the event log (the dispatcher shows it)."""
     if report.error:
@@ -853,7 +1087,12 @@ def summarize(report: Report) -> str:
     if report.deployment:
         d = report.deployment
         verb = "rolled back to" if report.kind == "rollback" else "deployed"
-        return f"{verb} {short(report.sha)}: deployment #{d['id']} {d['status']}"
+        tagged = f"; tagged {report.tag}" if report.tag else ""
+        return (
+            f"{verb} {short(report.sha)}: deployment #{d['id']} {d['status']}{tagged}"
+        )
+    if report.kind == "cleanup" and report.decision == "delete":
+        return (f"would {report.why}" if report.dry_run else report.why)[:300]
     if report.decision == "ask":
         verb = "would ask" if report.dry_run else f"asked for {report.request_id}"
         return f"{verb}: {report.why}"[:300]
@@ -918,6 +1157,14 @@ def _lines(report: Report) -> list[str]:
         steps = ", ".join(f"{s['name']} {s['status']}" for s in d["steps"])
         out.append(f"Deployment #{d['id']}: {d['status']}. {d.get('summary') or ''}")
         out.append(f"  steps: {steps}")
+    if report.tag:
+        out.append(f"Release tag: {report.tag}")
+    if report.cleanup:
+        branches = report.cleanup.get("branches") or []
+        if "deleted" in report.cleanup:
+            out.append(f"Deleted: {', '.join(report.cleanup['deleted']) or 'none'}")
+        elif branches:
+            out.append(f"Branches: {', '.join(branches)}")
     for note in report.notes:
         out.append(f"Note: {note}")
     if report.error:
@@ -970,6 +1217,27 @@ async def check(
         )
         return 1
     print(f"Server {settings.monitoring_url}: OK (incident timelines, for rollbacks).")
+    async with McpSession(
+        settings.git_url,
+        key,
+        identity=settings.identity,
+        correlation_id=correlation_id(settings.identity, "check"),
+        transport=transport,
+    ) as git:
+        names = {tool.name for tool in await git.tools()}
+    missing = NEEDED_GIT_TOOLS - names
+    if missing:
+        print(
+            f"MISSING tools on {settings.git_url}: {', '.join(sorted(missing))}. "
+            f"Check the role of {settings.identity} in ops/policy.yaml and that the "
+            "git server runs item 14a's code."
+        )
+        return 1
+    keep = ", ".join(settings.cleanup_keep) or "nothing"
+    print(
+        f"Server {settings.git_url}: OK (release tags and the weekly cleanup; "
+        f"LM_OPS_CLEANUP_KEEP keeps {keep})."
+    )
     return 0
 
 
@@ -986,9 +1254,15 @@ def main(argv: list[str] | None = None) -> int:
     target.add_argument(
         "--rollback-to", help="roll staging back to this commit (40 hex characters)"
     )
+    target.add_argument(
+        "--cleanup",
+        action="store_true",
+        help="ask to delete merged branches and finished demos (item 14b)",
+    )
     parser.add_argument(
         "--request-id",
-        help="an approval Christopher decided (apr-...), with --sha or --rollback-to",
+        help="an approval Christopher decided (apr-...), with --sha, --rollback-to "
+        "or --cleanup",
     )
     parser.add_argument(
         "--incident", type=int, help="with --rollback-to: the incident that asked"
@@ -1009,17 +1283,21 @@ def main(argv: list[str] | None = None) -> int:
         help="with --check: make one small model call",
     )
     args = parser.parse_args(argv)
-    if not args.check and not (args.sha or args.master or args.rollback_to):
-        parser.error("give --sha, --master or --rollback-to (or --check)")
+    if not args.check and not (
+        args.sha or args.master or args.rollback_to or args.cleanup
+    ):
+        parser.error("give --sha, --master, --rollback-to or --cleanup (or --check)")
     if args.sha and not SHA.match(args.sha):
         parser.error("--sha: a full 40-character commit SHA")
     if args.rollback_to and not SHA.match(args.rollback_to):
         parser.error("--rollback-to: a full 40-character commit SHA")
     if args.request_id and not (
-        (args.sha or args.rollback_to) and REQUEST_ID.match(args.request_id)
+        (args.sha or args.rollback_to or args.cleanup)
+        and REQUEST_ID.match(args.request_id)
     ):
         parser.error(
-            "--request-id: apr- and 12 hex characters, together with --sha or --rollback-to"
+            "--request-id: apr- and 12 hex characters, together with --sha, "
+            "--rollback-to or --cleanup"
         )
     if args.incident is not None and not (
         args.rollback_to and 1 <= args.incident <= 10_000_000
@@ -1034,6 +1312,21 @@ def main(argv: list[str] | None = None) -> int:
         settings = load_agent_settings(load_env(args.env_file, os.environ))
         if args.check:
             return asyncio.run(check(settings, call_model=args.check_model))
+        if args.cleanup:
+            report = asyncio.run(
+                handle_cleanup(
+                    settings,
+                    request_id=args.request_id,
+                    dry_run=args.dry_run,
+                    cid=args.correlation_id,
+                )
+            )
+            print(
+                json.dumps(asdict(report), indent=2, default=str)
+                if args.json
+                else render(report)
+            )
+            return 1 if report.error else 0
         if args.rollback_to:
             report = asyncio.run(
                 handle_rollback(

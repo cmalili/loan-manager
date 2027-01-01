@@ -14,6 +14,7 @@ The ops layer of Loan Manager: MCP servers, agents and tools that operate CI and
 | `agents/` | The agent runtime (settings, MCP sessions, model calls, spending cap), `incident-agent-staging` (pipeline failures, [guide](../docs/ops/incident-agent.md); staging incidents in `incident_staging.py`, [guide](../docs/ops/staging-incidents.md)), `pr-review-agent` ([guide](../docs/ops/pr-review.md)), `deployment-agent-staging` (deploys and the rollbacks incidents ask for, [guide](../docs/ops/deployment-agent.md)) and `monitoring-agent-staging` ([guide](../docs/ops/monitoring-agent.md)) |
 | `events/` | The event system: queue, webhook receiver, poller, dispatcher with its timers and the monitoring heartbeat, freeze command ([guide](../docs/ops/events.md)) |
 | `../docs/ops/git-operations.md` | Branches, commits, pull requests, conflict checks, merges, branch cleanup and release tags on the `git` server (item 14a) |
+| `../docs/ops/repo-health.md` | The agents' release tags and weekly branch cleanup, repository health on the dashboard and in the digest (item 14b) |
 | `../docs/ops/runbooks/` | Staging runbooks, served by the containers server for incidents ([incident powers](../docs/ops/incident-powers.md)); the incident agent works incidents with them ([staging incidents](../docs/ops/staging-incidents.md)) |
 | `metrics/` | The metrics exporter: CI and delivery metrics written as files for Prometheus ([guide](../docs/ops/pipeline-metrics.md)) |
 | `console/bridge.py` | Connects the Claude desktop app (the operator console) to a server |

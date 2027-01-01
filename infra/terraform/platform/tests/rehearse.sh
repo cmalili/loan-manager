@@ -197,9 +197,9 @@ promql() { # instant query; prints the JSON result list
 curl -fsS "$prom/-/ready" > /dev/null || fail "Prometheus isn't ready on 127.0.0.1:19090"
 rules="$(curl -fsS "$prom/api/v1/rules" |
   python3 -c 'import json, sys; print(" ".join(sorted(r["name"] for g in json.load(sys.stdin)["data"]["groups"] for r in g["rules"])))')"
-[[ "$rules" == "CIQueueSlow MasterRed MonitoringTargetDown OpsMetricsStale PipelineSuccessLow SlowBuilds StagingBackendDown StagingDeployFailed StagingFrontendDown StagingHighErrorRate StagingNotReady StagingRolledBack StagingSlowResponses" ]] ||
+[[ "$rules" == "CIQueueSlow FlaggedPullRequestOpen MasterRed MonitoringTargetDown OpsMetricsStale PipelineSuccessLow SlowBuilds StagingBackendDown StagingDeployFailed StagingFrontendDown StagingHighErrorRate StagingNotReady StagingRolledBack StagingSlowResponses UnreleasedCommits" ]] ||
   fail "Prometheus loaded these alert rules instead: $rules"
-ok "Prometheus is ready and loaded the 13 alert rules"
+ok "Prometheus is ready and loaded the 15 alert rules"
 
 # Scrapes run every 30 s, each target at its own offset within the interval,
 # so wait for each series rather than for any one target.
@@ -245,13 +245,13 @@ wrong_password="$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -u "admin:$wrong_password" "$grafana/api/search")" == "401" ]] ||
   fail "Grafana accepted a wrong password"
 dashboards="$(curl -fsS -u "admin:$grafana_password" "$grafana/api/search?type=dash-db")"
-for uid in lm-ops-staging lm-ops-pipeline lm-ops-delivery; do
+for uid in lm-ops-staging lm-ops-pipeline lm-ops-delivery lm-ops-repo; do
   [[ "$dashboards" == *"\"uid\":\"$uid\""* ]] ||
     fail "Grafana doesn't list the provisioned dashboard $uid: $dashboards"
 done
 [[ "$(curl -fsS -u "admin:$grafana_password" "$grafana/api/datasources/uid/prometheus/health")" == *'"status":"OK"'* ]] ||
   fail "Grafana can't query Prometheus: $(curl -sS -u "admin:$grafana_password" "$grafana/api/datasources/uid/prometheus/health")"
-ok "Grafana: the admin password logs in, no login or a wrong one doesn't; the Staging, Pipeline and Delivery dashboards and the Prometheus datasource work"
+ok "Grafana: the admin password logs in, no login or a wrong one doesn't; the Staging, Pipeline, Delivery and Repository dashboards and the Prometheus datasource work"
 
 [[ "$(docker port lmops-prometheus 9090/tcp)" == "127.0.0.1:19090" && "$(docker port lmops-grafana 3000/tcp)" == "127.0.0.1:13001" && -z "$(docker port lmops-blackbox)" && -z "$(docker port lmops-ops-metrics)" ]] ||
   fail "Ports: Prometheus and Grafana on 127.0.0.1 only, the blackbox exporter and node_exporter not published"

@@ -33,7 +33,7 @@ sequenceDiagram
 | `trigger_pipeline` | a branch | The branch's head commit |
 | `rerun_failed_jobs`, `cancel_pipeline` | `run:51` | The run and its attempt (`51:2`) |
 | `deploy`, `rollback` (item 10) | `commit:<sha>` | The commit |
-| `cleanup` (item 14a) | `branches:<how many>`, with `branches` listing the names | A hash over each branch and the commit it points at ([`git-operations.md`](git-operations.md)) |
+| `cleanup` (item 14a) | `branches:<how many>`, with `branches` listing the names | A hash over each branch and the commit it points at ([`git-operations.md`](git-operations.md)); the request keeps the names, which `check_approval` returns (item 14b) |
 
 A new commit, or a new run attempt, means a new fingerprint and a new approval. A new request cancels the older ones for the same target that are still waiting. Later items add Terraform applies (15) and restores (18), each with its own fingerprint.
 
@@ -57,7 +57,7 @@ The ops store keeps which run holds which request, and which approvals were used
 | Caller | Needs an approval for |
 |---|---|
 | `operator-console` (the Claude app) | Every write: `trigger_pipeline`, `rerun_failed_jobs`, `cancel_pipeline` (`approval: required` in `ops/policy.yaml`). Asking (`request_approval`) is the one write it makes freely |
-| `deployment-agent-staging` | Deploys and merges scoring 3 or more (items 10 and 14a), every rollback, every branch cleanup; starting CI doesn't |
+| `deployment-agent-staging` | Deploys and merges scoring 3 or more (items 10 and 14a), every rollback, every branch cleanup (its weekly one too, item 14b); starting CI doesn't |
 | `incident-agent-staging` | Nothing yet: reruns stay within the retry budget, and escalations are issues |
 
 The console runs a general model on whatever it reads, so it's the easiest to steer with a planted instruction; its writes wait for Christopher (D33). The agents' routine writes are narrow, budgeted and checked by the server.

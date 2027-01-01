@@ -1,0 +1,71 @@
+# Unit tests for rules/repo.yml (item 14b). CI runs them with promtool
+# (infra/monitoring/check.sh). Series carry the job and instance labels
+# Prometheus adds when it scrapes ops-metrics; samples are 5 minutes apart, as
+# the exporter writes them.
+
+rule_files:
+  - ../rules/repo.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: a flagged pull request open for half an hour goes to the digest
+    interval: 5m
+    input_series:
+      - series: 'lmops_repo_flagged_pull_requests{job="ops-metrics", instance="ops-metrics:9100"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: FlaggedPullRequestOpen
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: FlaggedPullRequestOpen
+        exp_alerts:
+          - exp_labels:
+              severity: medium
+              job: ops-metrics
+              instance: ops-metrics:9100
+            exp_annotations:
+              summary: A pull request the review agent flagged is still open
+              description: "1 open pull request(s) carry the ai-flagged label, so they can't be merged. Read the review, then fix the change, close the pull request, or remove the label."
+
+  - name: no flagged pull requests, nothing fires
+    interval: 5m
+    input_series:
+      - series: 'lmops_repo_flagged_pull_requests{job="ops-metrics", instance="ops-metrics:9100"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FlaggedPullRequestOpen
+        exp_alerts: []
+
+  - name: commits on master after the newest release for a day
+    interval: 5m
+    input_series:
+      - series: 'lmops_repo_commits_since_release{job="ops-metrics", instance="ops-metrics:9100"}'
+        values: "2x300"
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: UnreleasedCommits
+        exp_alerts: []
+      - eval_time: 24h5m
+        alertname: UnreleasedCommits
+        exp_alerts:
+          - exp_labels:
+              severity: low
+              job: ops-metrics
+              instance: ops-metrics:9100
+            exp_annotations:
+              summary: Master has commits that staging hasn't run for a day
+              description: "2 commit(s) on master came after the newest release tag. Look for an approval waiting, an open incident or a red master."
+
+  - name: a deploy that tags master's head resets the clock
+    interval: 5m
+    input_series:
+      # Behind for 20 hours, then tagged (0), then behind again.
+      - series: 'lmops_repo_commits_since_release{job="ops-metrics", instance="ops-metrics:9100"}'
+        values: "1x240 0 1x60"
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: UnreleasedCommits
+        exp_alerts: []

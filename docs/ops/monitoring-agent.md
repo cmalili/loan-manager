@@ -26,6 +26,7 @@ flowchart LR
 | A critical alert started firing | The first run after it fires | An urgent push (priority 5) and an incident, or the push joins the open incident that covers it; tapping the push opens the incident |
 | A high alert started firing | The first run after it fires | A push (priority 4); an incident only if the model judges the impact serious and lasting |
 | Medium alerts firing | The daily digest | One line in the digest |
+| The repository's health (item 14b, [guide](repo-health.md)) | The daily digest | One line from the git server's `get_repo_health`: open and flagged pull requests, branches that can go, quiet branches with unmerged work by name, the newest release |
 | Low alerts | Never pushed | The Grafana dashboards |
 | Every alert of a push has stopped | The first run after | A `Resolved:` push (at most priority 3), and a status entry on the incident: "Cleared by 08:41 UTC". The incident stays open; resolving it is the incident agent's job (item 13b, [guide](staging-incidents.md)) or Christopher's |
 | An agent asked for an approval | The first run after the request | `Approval needed: Deploy of commit abc1234 waits for you` (priority 4); tapping it opens the approval run in GitHub. One reminder if it still waits after 4 hours. His own console's requests get none: he made them |

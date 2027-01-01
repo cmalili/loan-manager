@@ -1,6 +1,6 @@
 # Git operations (item 14a)
 
-The `git` server gains the Git operations from the plan: branches, commits and pull requests that follow the [conventions](git-conventions.md), conflict checks that know about Alembic, merges with the strategy each branch type sets, cleanup of stale branches with an approval of the exact list, and release tags on commits that deployed to staging. These are the server side. The agents that use the tools on their own come in item 14b; until then you call them with the deployment agent's key.
+The `git` server gains the Git operations from the plan: branches, commits and pull requests that follow the [conventions](git-conventions.md), conflict checks that know about Alembic, merges with the strategy each branch type sets, cleanup of stale branches with an approval of the exact list, and release tags on commits that deployed to staging. These are the server side; item 14b has the agents use them on their own ([`repo-health.md`](repo-health.md)). Called by hand, they take the deployment agent's key.
 
 Lesson: Automated Git Operations via MCP. Design: [`design.md`](design.md), section 4.3, decisions D78 to D82.
 
@@ -159,7 +159,7 @@ CI="--url http://127.0.0.1:18101/mcp --key-file $HOME/.config/lm-ops/keys/deploy
 
 ## Limits
 
-- **By hand until item 14b.** No agent merges, tags or cleans up on its own yet.
+- **Item 14b** ([`repo-health.md`](repo-health.md)) has the deployment agent tag its deploys and propose a weekly cleanup; no agent merges or opens pull requests on its own.
 - **Agents' commits are whole-file writes** (up to 20 text files of 100 KB), not patches: a file changed on `master` meanwhile is caught by `check_conflicts` and GitHub, not merged line by line.
 - **Stale means merged, quiet, or a finished demo.** A branch merged by squash and then updated looks unmerged; it shows up once it's quiet for the threshold. Only the 100 most recently updated closed pull requests are looked at.
-- **Repository health on the dashboard** (open pull requests, stale branches, time to merge) comes with item 14b.
+- **Repository health** (open pull requests, stale branches, time to merge) is on the Repository dashboard since item 14b.

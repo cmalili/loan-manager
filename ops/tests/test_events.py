@@ -865,11 +865,33 @@ class DispatcherTests(StoreTestCase):
                 "webhook",
                 {**deploy, "sha": "$(reboot)"},
             ),
+            # Item 14b: a branch cleanup Christopher decided.
+            NewEvent(
+                "approval_decided",
+                "approval:10",
+                "webhook",
+                {
+                    **deploy,
+                    "request_id": "apr-00000000000a",
+                    "action": "cleanup",
+                    "target": "branches:3",
+                    "fingerprint": "f" * 40,
+                    "sha": None,
+                },
+            ),
+            NewEvent(
+                "approval_decided",
+                "approval:11",
+                "webhook",
+                {**deploy, "action": "cleanup", "request_id": "apr-$(reboot)"},
+            ),
         ):
             await queue.enqueue(self.store, event)
         while await dispatcher.step():
             pass
-        green, approved = dispatcher.commands
+        # The weekly clean_branches timer started with the dispatcher, last
+        # in line (maintenance).
+        green, approved, cleanup, weekly = dispatcher.commands
         self.assertEqual(green[1:3], ["-m", "ops.agents.deployment"])
         self.assertEqual(green[green.index("--sha") + 1], SHA)
         self.assertNotIn("--request-id", green)
@@ -877,12 +899,57 @@ class DispatcherTests(StoreTestCase):
         self.assertEqual(
             approved[approved.index("--request-id") + 1], "apr-0123456789ab"
         )
+        self.assertIn("--cleanup", cleanup)
+        self.assertEqual(cleanup[cleanup.index("--request-id") + 1], "apr-00000000000a")
+        self.assertNotIn("--sha", cleanup)
+        self.assertIn("--cleanup", weekly)
+        self.assertNotIn("--request-id", weekly)
         outcomes = {
             e.key: (e.status, e.outcome) for e in await queue.recent(self.store)
         }
         self.assertEqual(outcomes["approval:8"][0], "skipped")
         self.assertIn("nothing for the deployment agent", outcomes["approval:8"][1])
         self.assertEqual(outcomes["approval:9"][0], "skipped")
+        self.assertEqual(outcomes["approval:11"][0], "skipped")
+
+    async def test_the_weekly_cleanup_timer_queues_once_a_week_across_restarts(
+        self,
+    ) -> None:
+        """Item 14b: clean_branches once per weekly slot, even if the
+        dispatcher restarts in between; nothing while frozen."""
+        (self.dir / "deployment.env").write_text("LM_OPS_AGENT_IDENTITY=x\n")
+        env = settings(
+            self.dir,
+            LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV=str(self.dir / "deployment.env"),
+        )
+        self.assertEqual(env.cleanup_every_s, 7 * 86400)
+        self.now = 2920 * 7 * 86400 + 3600  # an hour into a weekly slot
+
+        def dispatcher() -> FakeDispatcher:
+            made = FakeDispatcher(env, self.store, self.audit, clock=lambda: self.now)
+            made.commands = []
+            return made
+
+        first = dispatcher()
+        while await first.step():
+            pass
+        self.now += 3 * 86400  # same week, a new dispatcher
+        second = dispatcher()
+        while await second.step():
+            pass
+        self.assertEqual(len(first.commands), 1)
+        self.assertEqual(second.commands, [])
+        await self.store.set_freeze(True, "demo", "christopher")
+        self.now += 7 * 86400  # next week, frozen: nothing queued
+        while await second.step():
+            pass
+        await self.store.set_freeze(False, "over", "christopher")
+        cleanups = [
+            e for e in await queue.recent(self.store) if e.type == "clean_branches"
+        ]
+        self.assertEqual(len(cleanups), 1)
+        self.assertEqual(cleanups[0].payload, {"cleanup": True})
+        self.assertEqual(cleanups[0].priority, 5)
 
     async def test_failures_are_retried_then_parked(self) -> None:
         self.dispatcher.script = "import sys; print('post_review_comment failed', file=sys.stderr); sys.exit(1)"

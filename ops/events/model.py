@@ -73,6 +73,9 @@ TYPES: dict[str, EventType] = {
             "deployment-agent",
             frozenset({SERVER_CONTAINERS}),
         ),
+        # Once a week the deployment agent asks to delete merged branches and
+        # finished demos (item 14b, D84): maintenance, so it goes last.
+        EventType("clean_branches", 5, "deployment-agent", frozenset({TIMER})),
     )
 }
 # Item 12b's monitoring agent runs on a timer and works out what changed

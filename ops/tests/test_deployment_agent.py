@@ -2,7 +2,9 @@
 
 Both servers run in-process on one ops store: the containers server with a
 fake Docker daemon, GitHub and staging web (test_containers), the cicd server
-with the scenario GitHub (support). The model is scripted.
+with the scenario GitHub (support). The model is scripted. Item 14b adds the
+git server (test_git_operations' GitHub), for the release tag of each
+successful deploy.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import re
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from decimal import Decimal
@@ -26,6 +29,7 @@ from ops.common import deployments
 from ops.common.approvals import Subject
 from ops.common.audit import AuditLog
 from ops.common.auth import KeyVerifier, load_identities
+from ops.common.cache import TTLCache
 from ops.common.docker import DockerClient
 from ops.common.github import GitHubClient, StaticTokenAuth
 from ops.common.guard import WriteGuard
@@ -35,6 +39,9 @@ from ops.servers.cicd.approvals import ApprovalService
 from ops.servers.cicd.server import build_server as build_cicd
 from ops.servers.containers.server import build_server as build_containers
 from ops.servers.containers.service import ContainersService
+from ops.servers.git.operations import GitOperations
+from ops.servers.git.server import build_server as build_git
+from ops.servers.git.service import GitService
 from ops.tests.store_support import StoreTestCase, needs_store
 from ops.tests.support import (
     POLICY_FILE,
@@ -53,10 +60,12 @@ from ops.tests.test_containers import (
     FakeWeb,
     settings_for,
 )
+from ops.tests.test_git_operations import RepoGitHub
 from ops.tests.test_monitoring_server import monitoring_stack
 
 A, B, M, BRANCH = "a" * 40, "b" * 40, "e" * 40, "d" * 40
-CICD, MONITORING, CONTAINERS = 18101, 18103, 18104
+CICD, GIT, MONITORING, CONTAINERS = 18101, 18102, 18103, 18104
+TAG = re.compile(r"^staging-\d{4}\.\d{2}\.\d{2}\.1$")
 
 
 class Router(httpx2.AsyncBaseTransport):
@@ -177,10 +186,38 @@ class DeploymentAgentTests(StoreTestCase):
             ),
         )
 
+        # The git server (item 14b): master is A, B, M there too.
+        git_clock = Clock()
+        self.repo = RepoGitHub(git_clock)
+        head = self.repo.refs["heads/master"]
+        for sha in (A, B, M):
+            head = self.repo.commit(head, {f"{sha[:4]}.py": "x\n"}, sha=sha)
+        self.repo.refs["heads/master"] = head
+        self.git_service = GitService(
+            GitHubClient(
+                REPO,
+                StaticTokenAuth("test-token"),
+                http=httpx2.AsyncClient(transport=httpx2.MockTransport(self.repo)),
+            ),
+            default_branch="master",
+            cache=TTLCache(clock=git_clock),
+            clock=git_clock,
+        )
+        self.git = build_git(
+            self.git_service,
+            operations=GitOperations(
+                self.git_service, store=self.store, clock=git_clock
+            ),
+            verifier=verifier,
+            policy=lambda: policy,
+            guard=WriteGuard(self.store, "git", lambda: policy),
+        )
+
     async def asyncTearDown(self) -> None:
         await self.containers_service.wait_idle()
         self.audit.close()
         await self.cicd_service.github.aclose()
+        await self.git_service.github.aclose()
         await super().asyncTearDown()
 
     # ---- helpers ------------------------------------------------------------------
@@ -221,11 +258,12 @@ class DeploymentAgentTests(StoreTestCase):
         async with (
             running_app(self.cicd) as cicd,
             running_app(self.containers) as containers,
+            running_app(self.git) as git,
         ):
             report = await handle(
                 self.settings,
                 ledger=kwargs.pop("ledger", self.ledger),
-                transport=Router({CICD: cicd, CONTAINERS: containers}),
+                transport=Router({CICD: cicd, CONTAINERS: containers, GIT: git}),
                 model_transport=httpx2.MockTransport(model or FakeModel()),
                 sleep=no_sleep,
                 poll_s=1,
@@ -300,7 +338,14 @@ class DeploymentAgentTests(StoreTestCase):
         self.assertEqual(report.decision, "deploy")
         self.assertEqual(report.deployment["status"], "succeeded")
         self.assertEqual(self.docker.sha("backend"), B)
-        self.assertEqual(report.summary, f"deployed {B[:12]}: deployment #2 succeeded")
+        # Item 14b: the deployed commit gets its release tag.
+        self.assertRegex(report.tag or "", TAG)
+        self.assertEqual(
+            report.summary,
+            f"deployed {B[:12]}: deployment #2 succeeded; tagged {report.tag}",
+        )
+        tag_object = self.repo.refs[f"tags/{report.tag}"]
+        self.assertEqual(self.repo.tag_objects[tag_object]["object"], B)
         # The model saw the commit as untrusted data, and no tools at all.
         [request] = model.requests
         prompt = request["input"][0]["content"]
@@ -457,8 +502,9 @@ class DeploymentAgentTests(StoreTestCase):
         async with (
             running_app(self.cicd) as cicd,
             running_app(self.containers) as containers,
+            running_app(self.git) as git,
         ):
-            router = Router({CICD: cicd, CONTAINERS: containers})
+            router = Router({CICD: cicd, CONTAINERS: containers, GIT: git})
             first = asyncio.create_task(
                 handle(
                     self.settings,
@@ -490,6 +536,8 @@ class DeploymentAgentTests(StoreTestCase):
         report = await self.agent(sha=B, use_ai=False)
         self.assertEqual(report.deployment["status"], "reverted")
         self.assertEqual(report.summary, f"deployed {B[:12]}: deployment #2 reverted")
+        self.assertIsNone(report.tag)  # only good deploys are tagged
+        self.assertFalse([t for t in self.repo.refs if t.startswith("tags/")])
         self.assertEqual(self.docker.sha("backend"), A)
         [note] = [a for a in report.actions if a["tool"] == "log_audit_event"]
         self.assertTrue(note["ok"], note)
@@ -497,8 +545,9 @@ class DeploymentAgentTests(StoreTestCase):
         self.assertEqual(line["arguments"]["kind"], "handoff")
         self.assertIn("reverted", line["arguments"]["summary"])
 
-    async def test_check_lists_the_three_servers(self) -> None:
+    async def test_check_lists_the_four_servers(self) -> None:
         # Item 13b: a rollback writes to its incident, on the monitoring server.
+        # Item 14b: release tags and the weekly cleanup, on the git server.
         stack = monitoring_stack(
             self.tmp,
             self.store,
@@ -512,13 +561,19 @@ class DeploymentAgentTests(StoreTestCase):
                 running_app(self.cicd) as cicd,
                 running_app(self.containers) as containers,
                 running_app(stack.server) as monitoring,
+                running_app(self.git) as git,
             ):
                 with redirect_stdout(out):
                     code = await check_agent(
                         self.settings,
                         call_model=False,
                         transport=Router(
-                            {CICD: cicd, CONTAINERS: containers, MONITORING: monitoring}
+                            {
+                                CICD: cicd,
+                                CONTAINERS: containers,
+                                MONITORING: monitoring,
+                                GIT: git,
+                            }
                         ),
                     )
         finally:
@@ -527,6 +582,10 @@ class DeploymentAgentTests(StoreTestCase):
         self.assertIn("deploy_application", out.getvalue())
         self.assertIn("(approvals and audit notes)", out.getvalue())
         self.assertIn("(incident timelines, for rollbacks)", out.getvalue())
+        self.assertIn(
+            "(release tags and the weekly cleanup; LM_OPS_CLEANUP_KEEP keeps nothing)",
+            out.getvalue(),
+        )
 
     async def test_master_mode_takes_masters_newest_green_commit(self) -> None:
         await self.deployed(A)

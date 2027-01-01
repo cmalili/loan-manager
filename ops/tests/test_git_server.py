@@ -423,9 +423,10 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
             sorted(reads + ["check_conflicts", "flag_pr", "post_review_comment"]),
         )
         # @read also covers list_pull_requests, which the reviewer doesn't need,
-        # and item 14a's two reads.
+        # item 14a's two reads and item 14b's repository health.
         observed = reads + [
             "check_conflicts",
+            "get_repo_health",
             "list_pull_requests",
             "list_stale_branches",
         ]

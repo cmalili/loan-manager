@@ -27,8 +27,9 @@ flowchart TD
 - **The release check.** For a routine deploy (no approval needed), the model reads the plan: the commits that would ship (their titles, as untrusted text), the files, the risk factors. It answers `deploy` or `ask_human`, with reasons. It can make the agent ask Christopher; it can't make a blocked or unapproved deploy happen, because the servers refuse those whatever it says. It gets no tools. If it can't answer (no key, budget spent, an error), the servers' rules decide alone, and the deploy goes ahead.
 - **Following the deployment.** The deploy runs in the background on the server; the agent checks `get_deployment_status` every 5 seconds, for up to 7 minutes (`LM_OPS_DEPLOY_WAIT_S`). A deploy that failed or reverted itself is handed to a person with `log_audit_event` (kind `handoff`). Incidents arrive with items 12 and 13.
 - **Commits stay in order.** A `master_green` event for an older commit than staging runs is "superseded"; the plan refuses to go back (that's a rollback, which only Christopher starts for now).
+- **Its Git work (item 14b, [`repo-health.md`](repo-health.md)).** Each commit it deploys successfully gets a release tag (`create_release_tag`, `staging-YYYY.MM.DD.N`); the event log's line ends `; tagged staging-...`. Once a week (`clean_branches`, `--cleanup`) it asks Christopher to approve deleting the merged branches and finished `test/` demos as one list, and deletes exactly that list when he approves (`--cleanup --request-id`).
 
-Its writes: `deploy_application`, `request_approval`, `log_audit_event`. They count against the deployer's budget, 6 writes an hour, and stop when the freeze switch is on.
+Its writes: `deploy_application`, `request_approval`, `log_audit_event`, and since item 14b `create_release_tag` and `delete_branches`. They count against the deployer's budget, 12 writes an hour since item 14a, and stop when the freeze switch is on.
 
 ### Its events
 
