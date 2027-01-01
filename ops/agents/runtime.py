@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from ops.agents.mcp import McpSession, SessionGroup
+from ops.agents.mcp import McpSession, SessionError, SessionGroup
 from ops.agents.model import ModelClient, ModelError, estimate_tokens, function_tool
 from ops.agents.spend import BudgetExceeded, Prices, SpendLedger, usd
 
@@ -194,8 +194,19 @@ async def run_tool_loop(
                 if not isinstance(arguments, dict):
                     output = {"error": "Arguments must be a JSON object."}
                 else:
-                    outcome = await session.call(call.name, arguments)
-                    output = outcome.data if outcome.ok else {"error": outcome.data}
+                    try:
+                        outcome = await session.call(call.name, arguments)
+                        output = outcome.data if outcome.ok else {"error": outcome.data}
+                    except SessionError as err:
+                        # One server gone: the model decides with what it has.
+                        output = {
+                            "error": {
+                                "code": err.code,
+                                "message": err.message,
+                                "remediation": "Don't call it again in this job: "
+                                "answer with what you know, and say what's missing.",
+                            }
+                        }
             outputs.append(
                 {
                     "type": "function_call_output",

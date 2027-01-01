@@ -500,7 +500,7 @@ async def fetch_ci_metrics(
         key,
         identity=settings.identity,
         correlation_id=cid,
-        timeout_s=settings.cicd_timeout_s,
+        read_timeout_s=settings.cicd_timeout_s,
         transport=transport,
     ) as cicd:
         outcome = await cicd.call("get_ci_metrics", {"workflow": workflow})
@@ -526,7 +526,7 @@ async def fetch_repo_health(
         key,
         identity=settings.identity,
         correlation_id=cid,
-        timeout_s=settings.git_timeout_s,
+        read_timeout_s=settings.git_timeout_s,
         transport=transport,
     ) as git:
         outcome = await git.call("get_repo_health", {})

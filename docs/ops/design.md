@@ -433,7 +433,7 @@ The permissions listed are planned minimums. Exact permission names are confirme
 - **Duplicates are dropped:** same key within 10 minutes. Keys name what the event is about (`pr:11:<head sha>`, `run:<id>:<attempt>`), so a webhook and the poller seeing the same commit make one event.
 - **Priority:** incidents first, then deploys, then reviews, then maintenance.
 - **IDs:** each event has an idempotency key and a correlation ID. The correlation ID travels through every agent step, server call and GitHub request.
-- **Failed handling:** retried at most twice, then parked for Christopher.
+- **Failed handling:** retried at most twice, then parked for Christopher. An event whose server is down is held instead, for up to a day, without counting the attempt (item 16a, D101).
 - **No keys in the dispatcher:** it starts agents, but each agent loads its own key, so the dispatcher can't act as any of them.
 - **Agents publish only their own event types.** The incident agent may publish `rollback_requested`; no agent can publish GitHub or Prometheus events.
 - **Locks** (such as the deploy lock), budgets and rate-limit counters live in the ops store, not in server memory, so two copies of a server share them.
@@ -447,6 +447,8 @@ Budgets, set in item 7 as `limits` in `ops/policy.yaml` and counted by the serve
 | Incident agent | 10 |
 | PR review agent | 20 (reviews, comments, flags) |
 | All agents together | 50 |
+
+When a server is slow or gone ([`resilience.md`](resilience.md), item 16a): reads are repeated with growing random waits, writes only if nothing was sent (D99); a circuit breaker per server, shared by all agents, refuses calls at once while the server keeps failing (D100); and Christopher gets a push after 10 minutes (D102).
 
 There's also a cap on model spending (item 5): $3 over any 7 days for all agents together, and $0.50 per job; each call's worst case is reserved before it is made. The freeze switch, one command (`python -m ops.events freeze on`), stops every agent's writes at once: every server refuses every write tool with `FROZEN` before the budgets are even checked, and the dispatcher holds agent events until it's off. Guide: [`events.md`](events.md).
 
@@ -691,6 +693,12 @@ Item 19 adds a test for each mitigation that can be tested.
 | D95 | The deployment agent asks about a change once. A hash over every value that differs, the hidden ones included, says whether it is the same change; the iac server finds the last plan with that hash and its request. A "no" stands until the hash is another one | Every plan has a new number and file hash, so without this the agent would replace its own open request every hour, and ask again after a "no" | Comparing the values that are shown (two changes of a hidden setting would look alike); a list of refused changes kept by the agent |
 | D96 | No model in platform work | Every apply needs Christopher's approval whatever a model thinks, and the approval page shows the plan itself | A release check as for deploys (D46), which decides only whether to ask |
 | D97 | The drift watch is stateless, like the 5-minute runs (D62): the key of the newest notification says what Christopher knows, and names the ruleset edit that message covered | An edit made while a check runs is still reported next time; a time of sending would hide it | Comparing the edit date with the time of the last message |
+| D98 | Each connection lives in a task of its own, apart from the agent's job | When a connection breaks, the MCP library cancels the task that opened it. That was the job itself, so no agent could react to a server that stopped | Catching the cancellation in every agent |
+| D99 | A read is repeated whatever went wrong; a write only when the connection was refused, so nothing was sent. The server's own `read_only_hint` tells which is which, and a tool it doesn't list counts as a write | A write whose answer was lost may have run: a second deploy or a second comment is worse than an error. The agent's next run looks at the real state | Repeating writes with idempotency keys on every tool |
+| D100 | One circuit breaker per server in a small file that all processes of `lmops` share; after a pause, `/healthz` decides whether calls may go out | Every job is a new process, so a breaker in memory would always start closed. The file needs no server and no store, either of which may be what's down | In memory; in the ops store |
+| D101 | An event whose server is unavailable (the agent's exit code 75) is held for up to a day and its attempts don't count | Three tries in six minutes gave up on work only because a server was being updated | More attempts for every failure, also those that will never work |
+| D102 | The monitoring agent checks every server every 5 minutes and pushes once when one hasn't worked for 10 | Held work must not wait unseen, and nobody calls some servers for hours. A restart isn't worth a push | An alert rule in Prometheus (the servers have no metrics until item 17) |
+| D103 | The tool list isn't kept between jobs | Measured: listing takes 8 ms, starting an agent about 600. A stale list would hide new tools and check answers against old schemas | A file cache with a time limit |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -711,7 +719,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 13. Incident agent for staging incidents (reported as 13a, the incident-only powers on the servers, and 13b, the agent)
 14. Git operations
 15. `iac` server: plan, apply, drift (reported as 15a, the server, and 15b, the agents that use it)
-16. Resilience and performance
+16. Resilience and performance (reported as 16a, the agents when a server fails, and 16b, the servers under load)
 17. Servers as production services
 18. Disaster recovery
 19. Testing and validation
@@ -723,7 +731,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 | Understanding MCP Architecture in DevOps Context | Sections 2 and 10; item 1 |
 | MCP Server Design Patterns for Infrastructure | Sections 4.1 and 4.5; items 3, 10 |
 | Security and Access Control in MCP | Sections 5, 6, 7; items 4, 13 |
-| MCP Client Configuration and Connection Management | Section 8; items 7, 16 |
+| MCP Client Configuration and Connection Management | Section 8; items 7, 16a ([`resilience.md`](resilience.md)) |
 | Approval Workflows and Human-AI Collaboration | Sections 3 and 5.4; items 8, 10b |
 | MCP Integration with CI/CD Platforms | Section 4.2; items 2, 5 |
 | Building Intelligent PR Review Agents | Section 4.3; item 6 |

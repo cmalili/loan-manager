@@ -7,6 +7,8 @@
     python -m ops.events [--env-file F] freeze off           allow writes again
     python -m ops.events [--env-file F] freeze status        the switch and its history
     python -m ops.events [--env-file F] requeue ID           give a parked event three more tries
+    python -m ops.events [--env-file F] manual --server S --did "..." --why "..."
+                                                         record work done by hand while a server was down
     python -m ops.events secret --out FILE                   make a webhook secret file
     python -m ops.events --env-file F receiver               the webhook receiver (127.0.0.1:18110)
     python -m ops.events --env-file F dispatcher             the dispatcher
@@ -27,7 +29,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from ops.agents.resilience import PORTS
 from ops.common.audit import AuditLog, SecurityMonitor
+from ops.common.redact import redact
 from ops.common.settings import ConfigError, load_env
 from ops.common.store import LATEST, Store, StoreError, os_user, status_line
 from ops.events.config import EventsSettings, load_events_settings
@@ -146,6 +150,27 @@ async def cmd_freeze(store: Store, action: str, reason: str | None) -> int:
     return 0
 
 
+def cmd_manual(settings: EventsSettings, server: str, did: str, why: str) -> int:
+    """The record for work done by hand while a server was down (item 16a)."""
+    did, why = (redact(" ".join(text.split()))[0][:500] for text in (did, why))
+    if len(did) < 3 or len(why) < 3:
+        print("Say what you did (--did) and why (--why).", file=sys.stderr)
+        return 2
+    audit = AuditLog(settings.audit_dir, "manual")
+    audit.write(
+        {
+            "event": "manual_action",
+            "identity": os_user(),
+            "server": server,
+            "did": did,
+            "why": why,
+        }
+    )
+    audit.close()
+    print(f"Recorded in {audit.path}: {os_user()} did by hand, for {server}: {did}")
+    return 0
+
+
 def cmd_secret(out: Path) -> int:
     path = out.expanduser()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -243,6 +268,12 @@ def main(argv: list[str] | None = None) -> int:
     freeze.add_argument("--reason", help="why (required to freeze)")
     again = sub.add_parser("requeue", help="give a parked event three more tries")
     again.add_argument("event_id", type=int)
+    manual = sub.add_parser(
+        "manual", help="record what you did by hand while a server was down"
+    )
+    manual.add_argument("--server", required=True, choices=sorted(PORTS.values()))
+    manual.add_argument("--did", required=True, help="what you did")
+    manual.add_argument("--why", required=True, help="why it couldn't wait")
     secret = sub.add_parser("secret", help="make a webhook secret file")
     secret.add_argument("--out", type=Path, required=True)
     sub.add_parser("receiver", help="run the webhook receiver")
@@ -263,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     if args.command == "receiver":
         return cmd_receiver(settings)
+    if args.command == "manual":
+        return cmd_manual(settings, args.server, args.did, args.why)
     store = _store(settings, f"cli-{args.command}")
     try:
         if args.command == "init":

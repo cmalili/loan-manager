@@ -5,6 +5,8 @@
 - Priority: lower numbers first, then oldest first.
 - Failed handling is retried twice (after 1 and 5 minutes), then parked for
   Christopher (`python -m ops.events log --status parked`, then `requeue`).
+- An event whose server is down isn't given up: it's held, without counting
+  the attempt, for up to a day (`hold`, item 16a).
 - Claiming uses FOR UPDATE SKIP LOCKED, so two dispatchers never take the same
   event.
 """
@@ -22,6 +24,7 @@ from ops.events.model import TYPES, NewEvent
 DEDUPE_MINUTES = 10
 MAX_ATTEMPTS = 3  # the first try and two retries
 BACKOFF_S = (60, 300)
+HOLD_HOURS = 24
 OUTCOME_CHARS = 500
 
 
@@ -175,6 +178,25 @@ async def release(store: Store, event_id: int, outcome: str) -> None:
             " outcome = %s WHERE id = %s",
             (outcome[:OUTCOME_CHARS], event_id),
         )
+
+
+async def hold(store: Store, event_id: int, outcome: str) -> str:
+    """A server the event needs is down: try again later without counting the
+    attempt. The waits grow with the event's age (a quarter of it, from 30
+    seconds to 2 minutes). After a day it's an ordinary failure, which ends in
+    `parked`. Returns the new status."""
+    async with store.transaction() as cur:
+        await cur.execute(
+            "UPDATE events SET status = 'queued', attempts = greatest(attempts - 1, 0),"
+            " outcome = %s, available_at = now() + make_interval(secs => least(120,"
+            " greatest(30, extract(epoch FROM now() - received_at)::float8 / 4)))"
+            " WHERE id = %s AND received_at > now() - make_interval(hours => %s)"
+            " RETURNING id",
+            (outcome[:OUTCOME_CHARS], event_id, HOLD_HOURS),
+        )
+        if await cur.fetchone():
+            return "queued"
+    return await fail(store, event_id, outcome)
 
 
 async def recover(store: Store) -> list[int]:

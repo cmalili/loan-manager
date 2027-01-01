@@ -21,7 +21,11 @@ The dispatcher starts it every 5 minutes (event monitor_staging). Each run:
    reminder after LM_OPS_MONITOR_REMIND_AFTER_H hours. His own console's
    requests don't: he made them.
 4. Security alerts in the audit logs (bursts of refusals or rejected keys).
-5. Once a day, at the first run after LM_OPS_MONITOR_DIGEST_HOUR (local
+5. The servers themselves (item 16a): one that hasn't worked for 10 minutes
+   gets a push, and another when it's back. This agent needs the monitoring
+   server to say anything; when that one is down, the run fails and
+   Healthchecks.io tells Christopher.
+6. Once a day, at the first run after LM_OPS_MONITOR_DIGEST_HOUR (local
    time), a digest: medium and low alerts, open incidents, approvals waiting,
    what was sent, delivery numbers, and the repository's health from the git
    server (open and flagged pull requests, branches that can go and quiet ones
@@ -48,7 +52,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -59,6 +63,7 @@ from ops.agents.common import check_agent, model_client, printable
 from ops.agents.config import AgentSettings, load_agent_settings
 from ops.agents.drift import NEEDED_IAC_TOOLS, handle_drift, read_drift_line
 from ops.agents.drift import render as render_drift
+from ops.agents.health import ServerState, look_at
 from ops.agents.mcp import (
     VALID_CORRELATION_ID,
     McpSession,
@@ -67,6 +72,7 @@ from ops.agents.mcp import (
     correlation_id,
 )
 from ops.agents.model import function_tool
+from ops.agents.resilience import connections_dir
 from ops.agents.runtime import Limits, run_tool_loop
 from ops.agents.spend import SpendLedger, usd
 from ops.common.keys import read_key_file
@@ -88,6 +94,7 @@ RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 WEEK_MIN = 7 * 24 * 60  # a key covering an alert or an approval is sent once
 MAX_KEY = 200  # send_alert's key length
 MAX_RESOLVED = 5  # per run
+SERVER_DOWN_AFTER_S = 600  # a restart or an update isn't worth a push
 MAX_SECURITY = 3  # per run; the rest come next run
 CONSOLE = "operator-console"
 _PREFIX = re.compile(r"^(Critical|High|Medium|Low|Resolved|Security|Digest|Test): ")
@@ -240,6 +247,7 @@ class Report:
     late_incidents: list[int] = field(default_factory=list)
     approvals: list[str] = field(default_factory=list)
     security: list[str] = field(default_factory=list)
+    servers: list[str] = field(default_factory=list)
     digest: str | None = None
     actions: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
@@ -275,6 +283,7 @@ class Cycle:
         *,
         open_git: Callable[[], McpSession] | None = None,
         open_iac: Callable[[], McpSession] | None = None,
+        look: Callable[[], Awaitable[list[ServerState]]] | None = None,
         use_ai: bool,
         ledger: SpendLedger,
         model_transport: Any,
@@ -286,6 +295,7 @@ class Cycle:
         self.open_cicd = open_cicd
         self.open_git = open_git
         self.open_iac = open_iac
+        self.look = look
         self.use_ai = use_ai
         self.ledger = ledger
         self.model_transport = model_transport
@@ -296,6 +306,7 @@ class Cycle:
         self.open_incidents: list[dict[str, Any]] | None = None
         self.incidents_unknown = False
         self.pending_approvals: list[dict[str, Any]] = []
+        self.server_states: list[ServerState] = []
 
     # -- helpers --
 
@@ -374,6 +385,7 @@ class Cycle:
             await self.cleared_alerts()
         await self.approvals()
         await self.security_alerts()
+        await self.servers()
         await self.digest()
 
     async def new_alerts(self) -> None:
@@ -683,6 +695,51 @@ class Cycle:
                 reason="security alert in an audit log",
             )
 
+    async def servers(self) -> None:
+        """A push for a server that hasn't worked for 10 minutes, once per
+        outage, and one when it's back."""
+        if self.look is None:
+            return
+        self.server_states = await self.look()
+        now = self.clock()
+        for state in self.server_states:
+            failing = state.down_for(now)
+            name, prefix = state.name, f"server-down:{state.name}@"
+            if failing is not None and failing >= SERVER_DOWN_AFTER_S:
+                key = f"{prefix}{int(state.circuit.down_since or 0)}"
+                if key in self.keys:
+                    continue
+                self.report.servers.append(f"{name} down")
+                await self.notify(
+                    severity="high",
+                    kind="alert",
+                    title=f"The {name} server isn't working",
+                    message=(
+                        f"It has failed for {_ago(failing)} ({state.circuit.error}). "
+                        "Work that needs it waits in the event queue for up to a day, "
+                        "and runs when it's back.\n\n"
+                        "Look at its terminal, and start it again there "
+                        f"(python -m ops.servers.{name} ...). What to do by hand "
+                        "meanwhile: docs/ops/resilience.md."
+                    ),
+                    key=key,
+                    reason=f"the {name} server hasn't worked for 10 minutes",
+                )
+            elif failing is None and state.health.ok:
+                for key in sorted(k for k in self.keys if k.startswith(prefix)):
+                    back = key.replace("server-down:", "server-back:", 1)
+                    if back in self.keys:
+                        continue
+                    self.report.servers.append(f"{name} back")
+                    await self.notify(
+                        severity="high",
+                        kind="resolved",
+                        title=f"The {name} server works again",
+                        message="The work that waited for it runs now.",
+                        key=back,
+                        reason=f"the {name} server works again",
+                    )
+
     async def digest(self) -> None:
         local = datetime.fromtimestamp(self.clock()).astimezone()
         if local.hour < self.settings.digest_hour:
@@ -739,6 +796,17 @@ class Cycle:
         delivery = await self.mon.call("get_delivery_metrics", {"window": "7d"})
         if delivery.ok:
             lines.append(delivery.data["summary"])
+        down = [
+            f"{s.name} ({_ago(s.down_for(self.clock()))})"
+            for s in self.server_states
+            if s.down_for(self.clock()) is not None
+        ]
+        if self.server_states:
+            lines.append(
+                f"Servers failing: {', '.join(down)}."
+                if down
+                else f"All {len(self.server_states)} servers answer."
+            )
         if self.open_git is not None:
             lines.append(await self.repo_line())
         if self.open_iac is not None:
@@ -896,7 +964,9 @@ async def handle(
     model_transport: Any = None,
     cid: str | None = None,
     clock: Callable[[], float] = time.time,
+    connections: Path | None = None,
 ) -> Report:
+    """`connections`: the circuit breakers' folder (tests give their own)."""
     key = read_key_file(settings.key_file)
     cid = cid or correlation_id(settings.identity, "cycle")
     report = Report(identity=settings.identity, correlation_id=cid, dry_run=dry_run)
@@ -921,6 +991,23 @@ async def handle(
             settings.iac_url, key, read_timeout_s=settings.iac_timeout_s, **common
         )
 
+    if connections is None and transport is None:
+        connections = connections_dir()
+
+    async def look() -> list[ServerState]:
+        return await look_at(
+            {
+                "cicd": settings.cicd_url,
+                "git": settings.git_url,
+                "monitoring": settings.monitoring_url,
+                "containers": settings.containers_url,
+                "iac": settings.iac_url,
+            },
+            folder=connections,
+            transport=transport,
+            clock=clock,
+        )
+
     async with McpSession(
         settings.monitoring_url,
         key,
@@ -934,6 +1021,7 @@ async def handle(
             open_cicd,
             open_git=open_git,
             open_iac=open_iac,
+            look=look,
             use_ai=use_ai,
             ledger=ledger or SpendLedger(settings.ledger_file, settings.weekly_cap_usd),
             model_transport=model_transport,
@@ -964,6 +1052,8 @@ def summarize(report: Report) -> str:
         did.append(f"approvals: {', '.join(report.approvals)}")
     if report.security:
         did.append(f"{len(report.security)} security")
+    if report.servers:
+        did.append(f"servers: {', '.join(report.servers)}")
     if report.digest:
         did.append("digest")
     sent = [
@@ -1022,6 +1112,8 @@ def render(report: Report) -> str:
         out.append(f"Approval push: {rid}")
     for alert in report.security:
         out.append(f"Security push: {alert}")
+    for server in report.servers:
+        out.append(f"Server push: {server}")
     if report.digest:
         out.append(f"Digest: {report.digest}")
     for action in report.actions:
@@ -1153,7 +1245,7 @@ def main(argv: list[str] | None = None) -> int:
         print(err, file=sys.stderr)
         return 2
     except SessionError as err:
-        print(f"{err.code}: {err.message}\nFix: {err.remediation}", file=sys.stderr)
+        print(f"{err.code}: {err.message} {err.remediation}", file=sys.stderr)
         return 2
     print(
         json.dumps(asdict(report), indent=2, default=str)

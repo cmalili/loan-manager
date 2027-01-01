@@ -11,8 +11,9 @@ dispatcher only knows which configuration to start each agent with:
   command-line arguments (numbers only); nothing from GitHub reaches a shell.
 - It never reads an agent's key or environment file. The handler's
   environment drops every LM_OPS_* variable, so the env file decides.
-- Exit 0 means handled. Anything else is retried after 1 and 5 minutes, then
-  parked for Christopher.
+- Exit 0 means handled. Exit 75 means a server the agent needs is down: the
+  event is held, for up to a day, until it's back (item 16a). Anything else is
+  retried after 1 and 5 minutes, then parked for Christopher.
 - While the freeze switch is on, it starts only read-only handlers (the
   poller): agent events wait in the queue, and the servers would refuse their
   writes anyway. A handler that fails because of a freeze is put back without
@@ -49,6 +50,7 @@ from typing import Any
 import httpx2
 
 import ops
+from ops.agents.resilience import SERVER_UNAVAILABLE_EXIT, connections_dir
 from ops.common.audit import AuditLog
 from ops.common.store import Store, StoreError
 from ops.events.config import HANDLER_SETTINGS, EventsSettings, read_ping_url
@@ -59,6 +61,7 @@ from ops.events.queue import (
     enqueue,
     fail,
     finish,
+    hold,
     recover,
     release,
     seen,
@@ -191,8 +194,10 @@ def summarize(stdout: str, stderr: str, code: int) -> str:
 
 
 def handler_env() -> dict[str, str]:
-    """The dispatcher's environment minus LM_OPS_*: each env file decides."""
-    return {k: v for k, v in os.environ.items() if not k.startswith("LM_OPS_")}
+    """The dispatcher's environment minus LM_OPS_*: each env file decides.
+    Only the circuit breakers' folder is the same for all (item 16a)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LM_OPS_")}
+    return env | {"LM_OPS_CONNECTIONS_DIR": str(connections_dir())}
 
 
 class Dispatcher:
@@ -364,6 +369,9 @@ class Dispatcher:
         elif not handler.retry:
             await finish(self.store, event.id, "done", f"failed: {outcome}")
             status = "done"
+        elif code == SERVER_UNAVAILABLE_EXIT:
+            outcome = f"waiting for a server: {outcome}"
+            status = await hold(self.store, event.id, outcome)
         else:
             status = await fail(self.store, event.id, outcome)
         self._log(status, event, outcome, took=took, code=code)

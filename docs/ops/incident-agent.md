@@ -179,7 +179,7 @@ For the report: the agent's output for `test/ci-flaky` (classification and rerun
 | Server `--check`: `GitHub write access: MISSING` | Step 2, including accepting the new permissions on the installation. Read tools keep working meanwhile. |
 | Agent `--check`: `MISSING tools: ...` | The server is running old code or an old policy: `git pull` as `lmops`, then restart the server. |
 | `AGENT_KEY_REJECTED` | The key's hash isn't in `~/.config/lm-ops/identities.json` (item 4, [`access-control.md`](access-control.md)). |
-| `SERVER_DOWN` | Start the server (step 3) in another `lmops` shell. |
+| `SERVER_DOWN` or `SERVER_UNAVAILABLE` | Start the server (step 3) in another `lmops` shell. `python -m ops.agents.health` shows all servers ([`resilience.md`](resilience.md)). |
 | `Model: FAILED. MODEL_AUTH_FAILED` | The key in `~/.config/lm-ops/openai.key` is wrong or revoked; store it again (step 4). |
 | `MODEL_BAD_REQUEST` mentioning reasoning | Set `LM_OPS_REASONING_EFFORT=default` in the agent's settings. |
 | `Model ...: budget` | The weekly or per-job cap was reached; the rules decided alone. The ledger shows what was spent. Raising `LM_OPS_WEEKLY_CAP_USD` is a deliberate change, not a fix. |

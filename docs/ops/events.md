@@ -48,6 +48,7 @@ flowchart LR
 - **Keys** say what an event is about: `pr:11:<head sha>`, `run:<run id>:<attempt>`, `master:<sha>`, `approval:<run id>`, `incident:<number>`. A key seen in the last 10 minutes is a duplicate: it's dropped, and the first event's `dup` count goes up. So a webhook and the poller seeing the same commit make one event.
 - **Priority**, then age, decides what runs next.
 - **Retries:** a handler that fails is retried after 1 minute, then 5. After the third failure the event is parked for you (`log --status parked`, then `requeue ID`).
+- **Waiting for a server** (item 16a, [guide](resilience.md)): when a server the agent needs is down, the event is held without counting the attempt, for up to a day, and runs when the server is back.
 - **Correlation IDs:** each event gets one (`ev-pr-updated-3f9a…`). The dispatcher passes it to the agent, the agent sends it with every server call, and the servers write it in every audit line. `grep` it across `~/.local/state/lm-ops/audit/` to follow an event end to end.
 - **Publishers:** each type lists who may publish it. Only the receiver and the poller can queue GitHub events, so no agent can claim that master is green.
 
@@ -216,6 +217,7 @@ For the report: the `log` table, and the frozen refusal with its audit line.
 | `python -m ops.events log --ids` | Their correlation IDs |
 | `python -m ops.events freeze on --reason "..."` / `off` / `status` | The freeze switch and its history |
 | `python -m ops.events requeue ID` | A parked event gets three more tries |
+| `python -m ops.events manual --server S --did "..." --why "..."` | Records what you did by hand while a server was down ([guide](resilience.md#by-hand-while-a-server-is-down)) |
 | `python -m ops.events init` | Create or upgrade the store's tables (safe to repeat) |
 
 `--env-file ~/.config/lm-ops/events.env` goes before the command. The short commands don't need it: the store settings default to the ones above.
@@ -229,6 +231,7 @@ For the report: the `log` table, and the frozen refusal with its audit line.
 | `the ops store has schema version 0` | Step 3 (`init`) |
 | Receiver log: `bad or missing signature` | The two secret files differ, or the relay was started without `--secret`. Repeat step 7, restart both |
 | Events show `handler review-agent is off` | Its line is missing from `events.env` (step 6). Restart the dispatcher |
+| An event stays `queued` with `waiting for a server: ...` | That server is down: `python -m ops.agents.health` shows which. Start it, and the event runs at its next try ([guide](resilience.md)) |
 | An event is `parked` | `log --status parked` shows the last error. Fix the cause, then `requeue ID` |
 | The poller says `runs: AGENT_KEY_REJECTED` | Step 5's `--register` didn't happen; `keys.py list --identities-file ~/.config/lm-ops/identities.json` |
 | `BUDGET_EXHAUSTED` with `scope: identity` | That agent used its hourly budget; something may be looping. `status` shows writes per identity |

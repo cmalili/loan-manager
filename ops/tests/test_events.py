@@ -671,6 +671,63 @@ class DispatcherTests(StoreTestCase):
             [e for e in await queue.recent(self.store) if e.type == "poll_github"]
         )
 
+    async def test_an_event_whose_server_is_down_waits_without_losing_attempts(
+        self,
+    ) -> None:
+        """Item 16a: exit 75. Before, three tries in six minutes parked it."""
+        event_id, _ = await queue.enqueue(
+            self.store, pr_event(11, SHA, opened=True, source="webhook")
+        )
+        self.dispatcher.script = (
+            "import sys; print('SERVER_UNAVAILABLE: The git server keeps failing',"
+            " file=sys.stderr); sys.exit(75)"
+        )
+
+        async def try_again() -> queue.Event:
+            async with self.store.transaction() as cur:
+                await cur.execute("UPDATE events SET available_at = now()")
+            while await self.dispatcher.step():
+                pass
+            return {e.id: e for e in await queue.recent(self.store)}[event_id]
+
+        for _ in range(5):
+            event = await try_again()
+            self.assertEqual((event.status, event.attempts), ("queued", 0))
+            self.assertEqual(
+                event.outcome,
+                "waiting for a server: SERVER_UNAVAILABLE: The git server keeps failing",
+            )
+        wait = (event.available_at - event.started_at).total_seconds()
+        self.assertAlmostEqual(wait, 30, delta=5)
+        # The older the event, the longer the wait, up to 2 minutes.
+        async with self.store.transaction() as cur:
+            await cur.execute(
+                "UPDATE events SET received_at = now() - interval '3 hours'"
+            )
+        event = await try_again()
+        wait = (event.available_at - event.started_at).total_seconds()
+        self.assertAlmostEqual(wait, 120, delta=5)
+        # The server is back: the event is handled.
+        self.dispatcher.script = 'print(\'{"summary": "reviewed"}\')'
+        event = await try_again()
+        self.assertEqual((event.status, event.outcome), ("done", "reviewed"))
+
+    async def test_after_a_day_a_waiting_event_is_an_ordinary_failure(self) -> None:
+        event_id, _ = await queue.enqueue(
+            self.store, pr_event(11, SHA, opened=True, source="webhook")
+        )
+        async with self.store.transaction() as cur:
+            await cur.execute(
+                "UPDATE events SET received_at = now() - interval '25 hours'"
+            )
+        statuses = []
+        for _ in range(queue.MAX_ATTEMPTS):
+            async with self.store.transaction() as cur:
+                await cur.execute("UPDATE events SET available_at = now()")
+            self.assertIsNotNone(await queue.claim(self.store, types=["pr_opened"]))
+            statuses.append(await queue.hold(self.store, event_id, "still down"))
+        self.assertEqual(statuses, ["queued", "queued", "parked"])
+
     async def test_the_log_hides_exports_that_worked(self) -> None:
         for slot, outcome in ((1, "ci.prom: 40 samples"), (2, "failed: CI: down")):
             event_id, _ = await queue.enqueue(
@@ -1083,6 +1140,11 @@ class DispatcherHelperTests(unittest.TestCase):
             env = handler_env()
         self.assertNotIn("LM_OPS_AGENT_KEY_FILE", env)
         self.assertEqual(env["HOME"], "/home/lmops")
+        # Every agent looks at the same circuit breakers (item 16a).
+        self.assertEqual(
+            env["LM_OPS_CONNECTIONS_DIR"],
+            "/home/lmops/.local/state/lm-ops/connections",
+        )
 
     def test_summaries(self) -> None:
         self.assertEqual(
