@@ -365,6 +365,7 @@ class FakeGitHub:
         self.reviews: dict[int, list[dict[str, Any]]] = {}
         self.cancelled: list[int] = []
         self.policies: list[dict[str, Any]] | None = [{"id": 77, "name": "master"}]
+        self.edited = "2026-12-13T15:07:21-08:00"  # the ruleset
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         if self.down:
@@ -379,9 +380,7 @@ class FakeGitHub:
         if path == "rulesets":
             return httpx2.Response(
                 200,
-                json=[
-                    {"name": "master gate", "updated_at": "2026-12-13T15:07:21-08:00"}
-                ],
+                json=[{"name": "master gate", "updated_at": self.edited}],
             )
         if path.endswith("/deployment-branch-policies"):
             if self.policies is None:
@@ -509,6 +508,56 @@ class Bench:
         lines = log.read_text().splitlines() if log.exists() else []
         found = [json.loads(line) for line in lines]
         return [c for c in found if verb in (None, c["args"][0])]
+
+
+def iac_stack(
+    tmp: Path, store: Any, store_settings: Any, *, policy: Policy
+) -> SimpleNamespace:
+    """The iac server on its fakes, for the agents' tests (item 15b)."""
+    bench, github = Bench(tmp), FakeGitHub()
+    client = GitHubClient(
+        REPO,
+        StaticTokenAuth("reader-token"),
+        http=httpx2.AsyncClient(transport=httpx2.MockTransport(github)),
+    )
+    settings = IacSettings(
+        host="127.0.0.1",
+        port=18105,
+        repo=REPO,
+        default_branch="master",
+        app_id=None,
+        app_key_file=None,
+        token_file=None,
+        identities_file=tmp / "identities.json",
+        policy_file=POLICY_FILE,
+        audit_dir=tmp / "audit",
+        audit_retention_days=90,
+        log_level="info",
+        store=store_settings,
+        checkout=bench.root,
+        terraform=str(bench.binary),
+        state_file=bench.state,
+        plan_timeout_s=30,
+        apply_timeout_s=60,
+    )
+    service = IacService(
+        settings,
+        github=client,
+        store=store,
+        policy=lambda: policy,
+        platform=Terraform(settings.platform_dir, binary=settings.terraform),
+        governance=Terraform(settings.governance_dir, binary=settings.terraform),
+        serving=True,
+    )
+    server = build_server(
+        service,
+        verifier=KeyVerifier(load_identities(settings.identities_file)),
+        policy=lambda: policy,
+        guard=WriteGuard(store, "iac", lambda: policy),
+    )
+    return SimpleNamespace(
+        service=service, server=server, bench=bench, github=github, client=client
+    )
 
 
 class RunnerTests(unittest.IsolatedAsyncioTestCase):

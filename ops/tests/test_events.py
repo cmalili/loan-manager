@@ -828,7 +828,11 @@ class DispatcherTests(StoreTestCase):
         dispatcher.script = 'print(\'{"summary": "nothing new (nothing firing)"}\')'
         while await dispatcher.step():
             pass
-        self.assertEqual(len(dispatcher.commands), 1)
+        # Its 5-minute run and its hourly drift check (item 15b): no heartbeat.
+        self.assertEqual(
+            sorted("--drift" in command for command in dispatcher.commands),
+            [False, True],
+        )
 
     async def test_deployment_agent_commands(self) -> None:
         (self.dir / "deployment.env").write_text("LM_OPS_AGENT_IDENTITY=x\n")
@@ -889,9 +893,10 @@ class DispatcherTests(StoreTestCase):
             await queue.enqueue(self.store, event)
         while await dispatcher.step():
             pass
-        # The weekly clean_branches timer started with the dispatcher, last
-        # in line (maintenance).
-        green, approved, cleanup, weekly = dispatcher.commands
+        # The weekly clean_branches and the hourly plan_platform (item 15b)
+        # timers started with the dispatcher, last in line (maintenance).
+        green, approved, cleanup, weekly, hourly = dispatcher.commands
+        self.assertIn("--platform", hourly)
         self.assertEqual(green[1:3], ["-m", "ops.agents.deployment"])
         self.assertEqual(green[green.index("--sha") + 1], SHA)
         self.assertNotIn("--request-id", green)
@@ -937,8 +942,8 @@ class DispatcherTests(StoreTestCase):
         second = dispatcher()
         while await second.step():
             pass
-        self.assertEqual(len(first.commands), 1)
-        self.assertEqual(second.commands, [])
+        self.assertEqual(len([c for c in first.commands if "--cleanup" in c]), 1)
+        self.assertEqual([c for c in second.commands if "--cleanup" in c], [])
         await self.store.set_freeze(True, "demo", "christopher")
         self.now += 7 * 86400  # next week, frozen: nothing queued
         while await second.step():
@@ -950,6 +955,39 @@ class DispatcherTests(StoreTestCase):
         self.assertEqual(len(cleanups), 1)
         self.assertEqual(cleanups[0].payload, {"cleanup": True})
         self.assertEqual(cleanups[0].priority, 5)
+
+    async def test_the_drift_timers_run_hourly_and_not_while_frozen(self) -> None:
+        """Item 15b: both jobs once an hour, a restart included."""
+        for name in ("deployment", "monitoring"):
+            (self.dir / f"{name}.env").write_text("LM_OPS_AGENT_IDENTITY=x\n")
+        env = settings(
+            self.dir,
+            LM_OPS_EVENTS_DEPLOYMENT_AGENT_ENV=str(self.dir / "deployment.env"),
+            LM_OPS_EVENTS_MONITORING_AGENT_ENV=str(self.dir / "monitoring.env"),
+        )
+        self.now = 490_000 * 3600 + 60
+
+        async def jobs() -> list[str]:
+            """What a dispatcher that starts now runs, of these two jobs."""
+            made = FakeDispatcher(env, self.store, self.audit, clock=lambda: self.now)
+            made.commands = []
+            while await made.step():
+                pass
+            return sorted(
+                flag
+                for command in made.commands
+                for flag in ("--drift", "--platform")
+                if flag in command
+            )
+
+        self.assertEqual(await jobs(), ["--drift", "--platform"])
+        self.now += 1800
+        self.assertEqual(await jobs(), [])
+        self.now += 1800
+        await self.store.set_freeze(True, "demo", "christopher")
+        self.assertEqual(await jobs(), [])
+        await self.store.set_freeze(False, "over", "christopher")
+        self.assertEqual(await jobs(), ["--drift", "--platform"])
 
     async def test_failures_are_retried_then_parked(self) -> None:
         self.dispatcher.script = "import sys; print('post_review_comment failed', file=sys.stderr); sys.exit(1)"

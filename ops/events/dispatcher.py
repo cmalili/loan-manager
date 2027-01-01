@@ -95,16 +95,20 @@ def _deploy_args(payload: dict[str, Any]) -> list[str]:
     """master_green: --sha. approval_decided: --sha (or --rollback-to) and
     --request-id, for deploys and rollbacks; --cleanup and --request-id for a
     branch cleanup (item 14b). rollback_requested: --rollback-to and --incident
-    (item 13b). clean_branches: --cleanup."""
+    (item 13b). clean_branches: --cleanup. plan_platform and the approval of a
+    platform plan: --platform (item 15b)."""
     if payload.get("cleanup") is True:  # the weekly timer
         return ["--cleanup"]
+    if payload.get("platform") is True:  # the hourly timer (item 15b)
+        return ["--platform"]
     if "request_id" in payload:
         action = payload.get("action")
-        if action == "cleanup":
+        if action in ("cleanup", "apply"):
             request_id = str(payload["request_id"])
             if not _REQUEST_ID.match(request_id):
                 raise ValueError("event payload has no valid request_id")
-            return ["--cleanup", "--request-id", request_id]
+            mode = "--cleanup" if action == "cleanup" else "--platform"
+            return [mode, "--request-id", request_id]
         if action not in ("deploy", "rollback"):
             raise ValueError(
                 f"an approval for {action}: nothing for the deployment agent"
@@ -147,8 +151,17 @@ HANDLERS: dict[str, Handler] = {
     # Sends notifications, so it stops with the freeze; no retry: the next
     # run, 5 minutes later, covers what this one missed (item 12b).
     "monitoring-agent": Handler(
-        "ops.agents.monitoring", lambda p: [], writes=True, retry=False
+        "ops.agents.monitoring",
+        lambda p: ["--drift"] if p.get("drift") is True else [],
+        writes=True,
+        retry=False,
     ),
+}
+# What a timer's event tells its handler to do, where it has several jobs.
+TIMER_PAYLOADS = {
+    "clean_branches": {"cleanup": True},
+    "check_drift": {"drift": True},
+    "plan_platform": {"platform": True},
 }
 # Handlers that may run while the freeze switch is on.
 READ_ONLY_TYPES = sorted(
@@ -214,6 +227,8 @@ class Dispatcher:
             ("export_metrics", "metrics-exporter", self.settings.export_every_s),
             ("monitor_staging", "monitoring-agent", self.settings.monitor_every_s),
             ("clean_branches", "deployment-agent", self.settings.cleanup_every_s),
+            ("check_drift", "monitoring-agent", self.settings.drift_every_s),
+            ("plan_platform", "deployment-agent", self.settings.drift_every_s),
         ):
             if self.settings.handler_envs.get(handler) is None:
                 continue
@@ -240,7 +255,7 @@ class Dispatcher:
                     event_type,
                     key,
                     TIMER,
-                    {"cleanup": True} if event_type == "clean_branches" else {},
+                    TIMER_PAYLOADS.get(event_type, {}),
                 ),
             )
         if self.clock() - self._last_housekeeping >= HOUSEKEEPING_S:

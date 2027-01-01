@@ -243,3 +243,30 @@ tests:
       - eval_time: 90m
         alertname: StagingRolledBack
         exp_alerts: []
+
+  - name: a failed platform apply notifies for an hour, a good one doesn't
+    interval: 5m
+    input_series:
+      - series: 'lmops_delivery_last_deployment_timestamp_seconds{job="ops-metrics", instance="ops-metrics:9100", kind="apply", status="failed"}'
+        values: "600x30"
+      - series: 'lmops_delivery_last_deployment_timestamp_seconds{job="ops-metrics", instance="ops-metrics:9100", kind="apply", status="succeeded"}'
+        values: "1200x30"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: PlatformApplyFailed
+        exp_alerts:
+          - exp_labels:
+              severity: high
+              job: ops-metrics
+              instance: ops-metrics:9100
+              kind: apply
+              status: failed
+            exp_annotations:
+              summary: A platform apply failed
+              description: "An approved Terraform apply ended in an error within the last hour, and part of it may be done. See get_plan_status and check_drift on the iac server."
+      - eval_time: 75m
+        alertname: PlatformApplyFailed
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: StagingDeployFailed
+        exp_alerts: []

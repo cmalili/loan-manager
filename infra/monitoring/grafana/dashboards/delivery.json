@@ -963,14 +963,14 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "StagingDeployFailed and StagingRolledBack, pending or firing.",
+      "description": "StagingDeployFailed, StagingRolledBack and PlatformApplyFailed, pending or firing.",
       "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "ALERTS{alertname=~\"StagingDeployFailed|StagingRolledBack\"}",
+          "expr": "ALERTS{alertname=~\"StagingDeployFailed|StagingRolledBack|PlatformApplyFailed\"}",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,

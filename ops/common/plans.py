@@ -128,6 +128,37 @@ async def latest(store: Store) -> Plan | None:
     return None if row is None else _plan(row)
 
 
+@dataclass(frozen=True)
+class Earlier:
+    """An earlier plan for the very same change, and what was asked about it."""
+
+    plan: Plan
+    request_id: str | None
+    requested_by: str | None
+
+
+async def same_change(store: Store, content: str, *, days: int = 30) -> Earlier | None:
+    """The newest plan with this content that Christopher was asked about, or
+    that was applied (item 15b). The agents use it so they don't ask twice."""
+    async with store.transaction() as cur:
+        await cur.execute(
+            "SELECT p.*, d.status AS apply_status, r.request_id, r.requested_by AS asked_by"
+            " FROM platform_plans p"
+            " LEFT JOIN deployments d ON d.id = p.deployment_id"
+            " LEFT JOIN LATERAL (SELECT request_id, requested_by FROM approval_requests"
+            "   WHERE action = 'apply' AND target = 'platform:' || p.id"
+            "   ORDER BY created_at DESC LIMIT 1) r ON true"
+            " WHERE p.content = %s AND p.created_at > now() - make_interval(days => %s)"
+            " AND (r.request_id IS NOT NULL OR p.deployment_id IS NOT NULL)"
+            " ORDER BY p.id DESC LIMIT 1",
+            (content, days),
+        )
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    return Earlier(_plan(row), row["request_id"], row["asked_by"])
+
+
 async def link(store: Store, plan_id: int, deployment_id: int) -> bool:
     """Ties the plan to its apply; False if another apply already took it."""
     async with store.transaction() as cur:

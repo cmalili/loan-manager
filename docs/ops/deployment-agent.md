@@ -28,15 +28,17 @@ flowchart TD
 - **Following the deployment.** The deploy runs in the background on the server; the agent checks `get_deployment_status` every 5 seconds, for up to 7 minutes (`LM_OPS_DEPLOY_WAIT_S`). A deploy that failed or reverted itself is handed to a person with `log_audit_event` (kind `handoff`). Incidents arrive with items 12 and 13.
 - **Commits stay in order.** A `master_green` event for an older commit than staging runs is "superseded"; the plan refuses to go back (that's a rollback, which only Christopher starts for now).
 - **Its Git work (item 14b, [`repo-health.md`](repo-health.md)).** Each commit it deploys successfully gets a release tag (`create_release_tag`, `staging-YYYY.MM.DD.N`); the event log's line ends `; tagged staging-...`. Once a week (`clean_branches`, `--cleanup`) it asks Christopher to approve deleting the merged branches and finished `test/` demos as one list, and deletes exactly that list when he approves (`--cleanup --request-id`).
+- **The platform (item 15b, [`platform-agents.md`](platform-agents.md)).** Every hour (`plan_platform`, `--platform`) it asks for an approval of what Terraform would change, once per change, and applies exactly the plan Christopher approved (`--platform --request-id`).
 
-Its writes: `deploy_application`, `request_approval`, `log_audit_event`, and since item 14b `create_release_tag` and `delete_branches`. They count against the deployer's budget, 20 writes an hour since item 15a, and stop when the freeze switch is on.
+Its writes: `deploy_application`, `request_approval`, `log_audit_event`, since item 14b `create_release_tag` and `delete_branches`, and since item 15b `apply_changes`. They count against the deployer's budget, 20 writes an hour since item 15a, and stop when the freeze switch is on.
 
 ### Its events
 
 | Event | Comes from | The agent gets |
 |---|---|---|
 | `master_green` | a `push` run of `ci.yml` on `master` that passed (webhook or poller) | `--sha <commit>` |
-| `approval_decided` | a finished run of `approval.yml` that request_approval started, approved or rejected (webhook or poller) | `--sha <commit> --request-id apr-...` for deploy approvals; `--rollback-to <commit> --request-id apr-...` for rollback approvals (item 13b); others are skipped |
+| `approval_decided` | a finished run of `approval.yml` that request_approval started, approved or rejected (webhook or poller) | `--sha <commit> --request-id apr-...` for deploy approvals; `--rollback-to <commit> --request-id apr-...` for rollback approvals (item 13b); `--cleanup` or `--platform` with the request ID for branch cleanups and platform applies (items 14b and 15b); others are skipped |
+| `plan_platform` | the dispatcher's timer, every hour (item 15b) | `--platform` |
 | `rollback_requested` | the containers server, when the incident agent asks for a rollback during an incident (item 13b) | `--rollback-to <commit> --incident N` |
 
 Approval runs never become `run_failed` events, even when a rejection ends them as failed. The event is only a hint: the agent asks `check_approval`, and the containers server checks the approval with GitHub again before it deploys.

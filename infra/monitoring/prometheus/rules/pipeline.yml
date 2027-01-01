@@ -119,3 +119,18 @@ groups:
           description: >-
             A rollback finished within the last hour: a deployed change was bad
             enough to take back.
+
+      # An approved Terraform apply that failed halfway (item 15b): what is
+      # left differs from both the old and the new configuration.
+      - alert: PlatformApplyFailed
+        expr: |
+          time() - lmops_delivery_last_deployment_timestamp_seconds{kind="apply", status="failed"}
+            < 3600
+        labels:
+          severity: high
+        annotations:
+          summary: A platform apply failed
+          description: >-
+            An approved Terraform apply ended in an error within the last hour,
+            and part of it may be done. See get_plan_status and check_drift on
+            the iac server.

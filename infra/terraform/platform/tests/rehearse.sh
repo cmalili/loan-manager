@@ -201,9 +201,9 @@ promql() { # instant query; prints the JSON result list
 curl -fsS "$prom/-/ready" > /dev/null || fail "Prometheus isn't ready on 127.0.0.1:19090"
 rules="$(curl -fsS "$prom/api/v1/rules" |
   python3 -c 'import json, sys; print(" ".join(sorted(r["name"] for g in json.load(sys.stdin)["data"]["groups"] for r in g["rules"])))')"
-[[ "$rules" == "CIQueueSlow FlaggedPullRequestOpen MasterRed MonitoringTargetDown OpsMetricsStale PipelineSuccessLow SlowBuilds StagingBackendDown StagingDeployFailed StagingFrontendDown StagingHighErrorRate StagingNotReady StagingRolledBack StagingSlowResponses UnreleasedCommits" ]] ||
+[[ "$rules" == "CIQueueSlow FlaggedPullRequestOpen MasterRed MonitoringTargetDown OpsMetricsStale PipelineSuccessLow PlatformApplyFailed SlowBuilds StagingBackendDown StagingDeployFailed StagingFrontendDown StagingHighErrorRate StagingNotReady StagingRolledBack StagingSlowResponses UnreleasedCommits" ]] ||
   fail "Prometheus loaded these alert rules instead: $rules"
-ok "Prometheus is ready and loaded the 15 alert rules"
+ok "Prometheus is ready and loaded the 16 alert rules"
 
 # Scrapes run every 30 s, each target at its own offset within the interval,
 # so wait for each series rather than for any one target.

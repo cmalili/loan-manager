@@ -4,6 +4,7 @@
       --dry-run   decide, but send nothing and open no incident
       --no-ai     the rules only, no model call
       --json      print the report as JSON
+  python -m ops.agents.monitoring --env-file ... --drift    (item 15b: drift.py)
   python -m ops.agents.monitoring --env-file ... --check [--check-model]
 
 The dispatcher starts it every 5 minutes (event monitor_staging). Each run:
@@ -24,7 +25,8 @@ The dispatcher starts it every 5 minutes (event monitor_staging). Each run:
    time), a digest: medium and low alerts, open incidents, approvals waiting,
    what was sent, delivery numbers, and the repository's health from the git
    server (open and flagged pull requests, branches that can go and quiet ones
-   with unmerged work, the newest release; item 14b).
+   with unmerged work, the newest release; item 14b) and whether the platform
+   and the GitHub settings match their configuration (item 15b).
 
 What the agent has already sent is the monitoring server's record
 (get_notifications): each push's key names what it covers, such as
@@ -55,6 +57,8 @@ from typing import Any
 
 from ops.agents.common import check_agent, model_client, printable
 from ops.agents.config import AgentSettings, load_agent_settings
+from ops.agents.drift import NEEDED_IAC_TOOLS, handle_drift, read_drift_line
+from ops.agents.drift import render as render_drift
 from ops.agents.mcp import (
     VALID_CORRELATION_ID,
     McpSession,
@@ -214,6 +218,8 @@ def _short_target(target: str) -> str:
         return f"PR #{rest}"
     if kind == "run":
         return f"run {rest.split(':')[0]}"
+    if kind == "platform":
+        return f"platform plan {rest}"
     return target
 
 
@@ -268,6 +274,7 @@ class Cycle:
         open_cicd: Callable[[], McpSession],
         *,
         open_git: Callable[[], McpSession] | None = None,
+        open_iac: Callable[[], McpSession] | None = None,
         use_ai: bool,
         ledger: SpendLedger,
         model_transport: Any,
@@ -278,6 +285,7 @@ class Cycle:
         self.mon = monitoring
         self.open_cicd = open_cicd
         self.open_git = open_git
+        self.open_iac = open_iac
         self.use_ai = use_ai
         self.ledger = ledger
         self.model_transport = model_transport
@@ -733,6 +741,8 @@ class Cycle:
             lines.append(delivery.data["summary"])
         if self.open_git is not None:
             lines.append(await self.repo_line())
+        if self.open_iac is not None:
+            lines.append(await read_drift_line(self.open_iac))
         self.report.digest = key
         await self.notify(
             severity="medium",
@@ -906,6 +916,11 @@ async def handle(
             settings.git_url, key, read_timeout_s=settings.git_timeout_s, **common
         )
 
+    def open_iac() -> McpSession:
+        return McpSession(
+            settings.iac_url, key, read_timeout_s=settings.iac_timeout_s, **common
+        )
+
     async with McpSession(
         settings.monitoring_url,
         key,
@@ -918,6 +933,7 @@ async def handle(
             monitoring,
             open_cicd,
             open_git=open_git,
+            open_iac=open_iac,
             use_ai=use_ai,
             ledger=ledger or SpendLedger(settings.ledger_file, settings.weekly_cap_usd),
             model_transport=model_transport,
@@ -1056,6 +1072,22 @@ async def check(
         )
         return 1
     print(f"Server {settings.cicd_url}: OK (approvals).")
+    async with McpSession(
+        settings.iac_url,
+        key,
+        identity=settings.identity,
+        correlation_id=correlation_id(settings.identity, "check"),
+        transport=transport,
+    ) as iac:
+        names = {tool.name for tool in await iac.tools()}
+    missing = NEEDED_IAC_TOOLS - names
+    if missing:
+        print(
+            f"MISSING tools on {settings.iac_url}: {', '.join(sorted(missing))}. Check "
+            f"the role of {settings.identity} in ops/policy.yaml (item 15a)."
+        )
+        return 1
+    print(f"Server {settings.iac_url}: OK (drift).")
     local = datetime.now().astimezone()
     print(
         f"Digest: daily at the first run after {settings.digest_hour}:00 "
@@ -1071,6 +1103,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--env-file", type=Path, help="KEY=VALUE settings file")
     parser.add_argument("--dry-run", action="store_true", help="decide, but don't act")
     parser.add_argument("--no-ai", action="store_true", help="rules only")
+    parser.add_argument(
+        "--drift",
+        action="store_true",
+        help="compare the platform and the GitHub settings with their configuration",
+    )
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument(
         "--correlation-id",
@@ -1094,6 +1131,16 @@ def main(argv: list[str] | None = None) -> int:
         settings = load_agent_settings(load_env(args.env_file, os.environ))
         if args.check:
             return asyncio.run(check(settings, call_model=args.check_model))
+        if args.drift:
+            drift = asyncio.run(
+                handle_drift(settings, dry_run=args.dry_run, cid=args.correlation_id)
+            )
+            print(
+                json.dumps(asdict(drift), indent=2, default=str)
+                if args.json
+                else render_drift(drift)
+            )
+            return 1 if drift.errors else 0
         report = asyncio.run(
             handle(
                 settings,

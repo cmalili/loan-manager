@@ -90,7 +90,7 @@ async def cmd_log(
         print("No events yet." if status is None else f"No {status} events.")
         if not everything:
             print(
-                "Quiet polls, metric exports that worked and monitoring runs with nothing new are hidden: add --all to see them."
+                "Quiet polls, metric exports that worked and hourly or 5-minute checks with nothing new are hidden: add --all to see them."
             )
         return 0
     header = f"{'id':>5}  {'received':14}  {'type':12}  {'key':26}  {'source':7}  {'handler':14}  {'status':7}  {'try':>3}  {'dup':>3}  outcome"
@@ -106,7 +106,7 @@ async def cmd_log(
         )
     if not everything:
         print(
-            "Quiet polls, metric exports that worked and monitoring runs with nothing new are hidden: add --all to see them."
+            "Quiet polls, metric exports that worked and hourly or 5-minute checks with nothing new are hidden: add --all to see them."
         )
     print(
         f"Correlation IDs: python -m ops.events log --ids (last: {events[0].correlation_id})"

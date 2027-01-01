@@ -95,7 +95,7 @@ The course names four agent roles: monitoring, deployment and incident response 
 
 | Identity | Job | Starts when | Uses a model to | Never |
 |---|---|---|---|---|
-| `monitoring-agent-staging` | Watch metrics, health, drift and repo health; group, prioritize and send alerts; open incidents for critical alerts | Every 5 minutes; daily drift check; weekly repo-health check | Group related alerts and judge severity, only when something changed | Change anything except alerts and incident records |
+| `monitoring-agent-staging` | Watch metrics, health, drift and repo health; group, prioritize and send alerts; open incidents for critical alerts | Every 5 minutes; hourly drift check (item 15b); repository health in the daily digest | Group related alerts and judge severity, only when something changed | Change anything except alerts and incident records |
 | `deployment-agent-staging` | Deploy green `master` to staging (item 10b, [guide](deployment-agent.md)); merge approved PRs; roll back; apply approved platform changes; branches, tags, cleanup; nightly backups | `master` goes green; Christopher decides an approval it asked for; a rollback is requested; weekly maintenance; nightly backup | Take a second look at a routine deploy (a release check that can only ask Christopher) and write approval summaries | Touch governance settings; merge a PR labelled `ai-flagged`; act without a required approval |
 | `incident-agent-staging` | Pipeline failures: classify, rerun within budget, escalate. Staging incidents: diagnose with runbooks, restart app services, request a rollback, update and resolve the incident, write the post-incident summary | A pipeline run fails; an incident opens | Diagnose failures the rules can't classify, follow runbooks, write summaries | Open incidents; use incident powers when no alert-opened incident is open |
 | `pr-review-agent` | Review each PR against scanner results and the project's rules; post one structured review; add `ai-flagged` when something needs a human | A PR opens or gets new commits | Explain and prioritize findings | Merge; clear a scanner failure; remove `ai-flagged` |
@@ -229,9 +229,10 @@ Starting alert rules and SLOs:
 | Staging `/ready` failing for 2 minutes | Critical | Urgent ntfy push and an incident |
 | `master` red for over 1 hour | High | ntfy push |
 | A deploy was rolled back | High | ntfy push |
-| Governance drift | High | ntfy push to Christopher |
+| Governance drift | High | ntfy push to Christopher, as a security alert (item 15b) |
+| A platform apply failed (item 15b) | High | ntfy push |
 | 7-day pipeline success below 95% | Medium | Daily digest |
-| Platform drift | Medium | Daily digest |
+| Platform drift | Medium | Daily digest, and an approval request by the deployment agent (item 15b); a push when no plan can fix it |
 | p95 build time up 50% week on week | Low | Dashboard |
 
 SLOs: pipeline success at least 95% over 7 days; p95 queue time under 5 minutes; staging time to restore under 30 minutes.
@@ -302,6 +303,8 @@ Wraps Terraform. Credentials: the `lmops` Docker socket (for the Docker provider
 The platform state lives under `lmops`, is locked during runs and is backed up before every apply. The governance state stays in Christopher's own account. Agents never see plans or state unredacted. Item 9 built both configurations ([`platform.md`](platform.md)); passwords reach the databases as files and never enter the state (D34).
 
 As built (item 15a, [`iac-server.md`](iac-server.md)): a plan is a file only this server reads and a row in the ops store with its SHA-256; the approval is for `platform:<plan>` at the first 40 characters of that hash, and the server hashes the file again before it applies it (D88). Answers show addresses, actions and harmless values only (D89). An apply holds the deploy lock as a deployment of kind `apply` (D90), runs in the background and ends with a second plan. Only configuration committed on `master` can be applied (D93). `check_drift` compares `governance` from no state, with the read-only App (D91), and compares container networks itself, which the Docker provider doesn't (D92). CI runs this server's code against the real Terraform and Docker.
+
+Item 15b ([`platform-agents.md`](platform-agents.md)) has the agents use it every hour: the monitoring agent compares both configurations and pushes what Christopher must know (D94, D97), and the deployment agent proposes an apply once per change (D95) and runs it once approved.
 
 ## 5. Access control
 
@@ -422,8 +425,8 @@ The permissions listed are planned minimums. Exact permission names are confirme
 | `incident_opened` | `monitoring` server, after it opened an incident (item 12a); no one else may publish it | Incident agent (item 13b, [guide](staging-incidents.md)) |
 | `incident_updated` | `monitoring` server, when anyone but the incident agent adds a timeline entry (item 13a, D71) | Incident agent (item 13b) |
 | `rollback_requested` | `containers` server, when the incident agent calls `request_rollback` (item 13a, D70) | Deployment agent, which asks Christopher to approve the rollback (item 13b, D77) |
-| `approval_decided` | GitHub (an approval run finished: approved or rejected), webhook or poller | The deployment agent, for deploy, rollback and branch-cleanup approvals it asked for (items 10b, 13b and 14b); later the agents that ask for applies |
-| Timers: every 5 min, daily drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min; item 11b: `export_metrics` every 5 min; item 12b: `monitor_staging` every 5 min; item 14b: `clean_branches` once a week, remembered in the store across restarts); systemd timers from item 17 | The poller, the metrics exporter, the monitoring agent and the deployment agent's weekly cleanup |
+| `approval_decided` | GitHub (an approval run finished: approved or rejected), webhook or poller | The deployment agent, for the deploy, rollback, branch-cleanup and platform-apply approvals it asked for (items 10b, 13b, 14b and 15b) |
+| Timers: every 5 min, hourly drift check, weekly maintenance, nightly backup | The dispatcher's timer (item 7: the poll every 2 min; item 11b: `export_metrics` every 5 min; item 12b: `monitor_staging` every 5 min; item 14b: `clean_branches` once a week, remembered in the store across restarts; item 15b: `check_drift` and `plan_platform` every hour); systemd timers from item 17 | The poller, the metrics exporter, the monitoring agent and the deployment agent's weekly cleanup |
 
 - **One queue.** Events go into one queue in the ops store, a small Postgres database.
 - **Webhooks:** they arrive through a relay (`gh webhook forward`, D25) and are verified by signature. Polling the GitHub API through the servers is the fallback channel when the relay is down. Only `ci.yml` runs and this repository's branches count; the review agent also takes forks' pull requests. Runs of `approval.yml` become `approval_decided`, never `run_failed`.
@@ -684,6 +687,10 @@ Item 19 adds a test for each mitigation that can be tested.
 | D91 | Governance drift is a plan from no state: the import blocks read what GitHub has, signed in as `lm-ops-reader`, and anything but an import is drift. Extra deployment branches are compared by the server | Christopher's state and credentials stay in his account, and the token can't change what it checks. GitHub hides the ruleset's bypass list from it, so the answer gives the ruleset's last edit date instead | Copying the governance state to `lmops`; comparing by hand-written API calls for each setting |
 | D92 | The server compares each container's networks with its configuration itself | The Docker provider records a container's networks but doesn't compare them, so attaching one to staging's network by hand would be invisible | Trusting "No changes" |
 | D93 | Only configuration that is committed, on `master`, and as new as `master`'s can be approved or applied | The containers mount files from the checkout, and an apply should be what was reviewed; pulling stays Christopher's step | Applying whatever the checkout has; the server pulling by itself |
+| D94 | Two hourly timers instead of the daily drift check first planned: the monitoring agent compares and alerts, the deployment agent proposes the fix. Governance drift, and platform drift no plan can fix, are pushed as security alerts; the rest reaches Christopher as an approval request | A weakened merge gate shouldn't go unnoticed for a day, and a comparison costs seconds. Each agent does its own job, without one starting the other | Daily checks; the iac server queueing an event from a read-only tool |
+| D95 | The deployment agent asks about a change once. A hash over every value that differs, the hidden ones included, says whether it is the same change; the iac server finds the last plan with that hash and its request. A "no" stands until the hash is another one | Every plan has a new number and file hash, so without this the agent would replace its own open request every hour, and ask again after a "no" | Comparing the values that are shown (two changes of a hidden setting would look alike); a list of refused changes kept by the agent |
+| D96 | No model in platform work | Every apply needs Christopher's approval whatever a model thinks, and the approval page shows the plan itself | A release check as for deploys (D46), which decides only whether to ask |
+| D97 | The drift watch is stateless, like the 5-minute runs (D62): the key of the newest notification says what Christopher knows, and names the ruleset edit that message covered | An edit made while a check runs is still reported next time; a time of sending would hide it | Comparing the edit date with the time of the last message |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 

@@ -61,6 +61,7 @@ from ops.tests.support import (
     write_identities,
 )
 from ops.tests.test_agents import TERRA, FakeModel, model_turn
+from ops.tests.test_iac_server import iac_stack
 from ops.tests.test_monitoring_server import (
     BOT,
     INCIDENTS,
@@ -73,7 +74,7 @@ from ops.tests.test_monitoring_server import (
     settings_for,
 )
 
-CICD, MONITORING = 18101, 18103
+CICD, MONITORING, IAC = 18101, 18103, 18105
 SHA, BRANCH_SHA = "a" * 40, "d" * 40
 
 
@@ -615,25 +616,33 @@ class MonitoringAgentTests(StoreTestCase):
             digest["message"],
         )
         self.assertIn("(trigger_pipeline feature/x)", digest["message"])
+        # No iac server in this test: the line says so, and the digest goes out.
+        self.assertIn("Drift: unknown (", digest["message"])
         self.assertEqual(first.digest, f"digest:{today.date().isoformat()}")
         self.assertEqual((await self.agent(settings=morning)).digest, None)
         self.assertEqual(len(self.ntfy.messages), 1)
 
     # ---- the command line -------------------------------------------------------------
 
-    async def test_check_reports_both_servers(self) -> None:
+    async def test_check_reports_the_three_servers(self) -> None:
         out = io.StringIO()
+        terraform = iac_stack(  # item 15b: the drift watch
+            self.tmp, self.store, self.store_settings, policy=self.policy
+        )
+        self.addAsyncCleanup(terraform.client.aclose)
         async with (
             running_app(self.cicd) as cicd,
             running_app(self.monitoring) as monitoring,
+            running_app(terraform.server) as iac,
         ):
             with redirect_stdout(out):
                 code = await check(
                     self.settings,
                     call_model=False,
-                    transport=Router({CICD: cicd, MONITORING: monitoring}),
+                    transport=Router({CICD: cicd, MONITORING: monitoring, IAC: iac}),
                 )
         self.assertEqual(code, 0, out.getvalue())
+        self.assertIn(f"Server {self.settings.iac_url}: OK (drift).", out.getvalue())
         self.assertIn(
             f"Server {self.settings.cicd_url}: OK (approvals).", out.getvalue()
         )

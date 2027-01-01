@@ -96,13 +96,43 @@ class DriftItem(BaseModel):
         "configuration is newer than the last apply), or in GitHub"
     )
     attributes: list[AttributeDiff]
+    by_plan: bool = Field(
+        description="True when plan_changes and an approved apply_changes fix it"
+    )
     fix: str
+
+
+class EarlierPlan(BaseModel):
+    plan: int
+    status: str = Field(description="planned, applying, applied or failed")
+    request_id: str | None = Field(
+        description="Its approval request; check_approval on cicd says where it stands"
+    )
+    requested_by: str | None
+    hours: float = Field(description="How long ago it was planned")
+    worked: bool | None = Field(
+        description="Once applied: did the check after it find nothing left to change?"
+    )
 
 
 class ConfigDrift(BaseModel):
     config: str = Field(description="platform or governance")
     status: str = Field(description="in_sync, drift or unknown")
     items: list[DriftItem]
+    fingerprint: str | None = Field(
+        description="The same for the same differences; null when there are none"
+    )
+    earlier: EarlierPlan | None = Field(
+        default=None,
+        description="platform: the newest plan for exactly this change that "
+        "Christopher was already asked about",
+    )
+    edited_at: str | None = Field(
+        default=None, description="governance: when the ruleset was last edited"
+    )
+    link: str | None = Field(
+        default=None, description="governance: where Christopher changes it"
+    )
     notes: list[str]
     summary: str
 

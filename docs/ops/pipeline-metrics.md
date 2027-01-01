@@ -76,6 +76,7 @@ From the ops store's deployments (item 10a), for staging, over 7 and 30 days (D5
 | `OpsMetricsStale` | a metrics file is over 15 minutes old, or node_exporter can't parse one | | medium |
 | `StagingDeployFailed` | a deploy ended reverted or failed within the last hour | | high |
 | `StagingRolledBack` | a rollback finished within the last hour | | high |
+| `PlatformApplyFailed` | an approved Terraform apply failed within the last hour (item 15b) | | high |
 
 The two objectives from the design are 95% of master's runs passing over 7 days, and jobs waiting under 5 minutes for a runner at the 95th percentile. The minimum counts keep one failure among three runs from raising an alert.
 

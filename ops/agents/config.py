@@ -9,10 +9,12 @@ and the model API key live in files only their owner can read.
   LM_OPS_GIT_URL            default http://127.0.0.1:18102/mcp
   LM_OPS_CONTAINERS_URL     default http://127.0.0.1:18104/mcp
   LM_OPS_MONITORING_URL     default http://127.0.0.1:18103/mcp
+  LM_OPS_IAC_URL            default http://127.0.0.1:18105/mcp
   LM_OPS_CICD_TIMEOUT_S     default 120: how long to wait for one answer
   LM_OPS_GIT_TIMEOUT_S      default 120
   LM_OPS_CONTAINERS_TIMEOUT_S  default 120
   LM_OPS_MONITORING_TIMEOUT_S  default 120
+  LM_OPS_IAC_TIMEOUT_S      default 400: one answer can take two Terraform plans
   LM_OPS_DEPLOY_WAIT_S      default 420: how long the deployment agent follows
                             a deployment before reporting it still running
   LM_OPS_MONITOR_DIGEST_HOUR  default 8: the monitoring agent's daily digest
@@ -87,6 +89,8 @@ class AgentSettings:
     remind_after_h: int = 4
     incident_clear_wait_s: int = 90
     cleanup_keep: tuple[str, ...] = ()
+    iac_url: str = "http://127.0.0.1:18105/mcp"
+    iac_timeout_s: int = 400
 
     @property
     def ai_enabled(self) -> bool:
@@ -157,6 +161,7 @@ def load_agent_settings(
     git_url = server_url("LM_OPS_GIT_URL", "http://127.0.0.1:18102/mcp")
     containers_url = server_url("LM_OPS_CONTAINERS_URL", "http://127.0.0.1:18104/mcp")
     monitoring_url = server_url("LM_OPS_MONITORING_URL", "http://127.0.0.1:18103/mcp")
+    iac_url = server_url("LM_OPS_IAC_URL", "http://127.0.0.1:18105/mcp")
 
     model = env.get("LM_OPS_MODEL", DEFAULT_MODEL)
     effort = env.get("LM_OPS_REASONING_EFFORT", "low")
@@ -218,13 +223,19 @@ def load_agent_settings(
     # Client configuration per server: how long to wait for one answer.
     timeouts = {
         server: _int(
-            env.get(f"LM_OPS_{server.upper()}_TIMEOUT_S", "120"),
+            env.get(f"LM_OPS_{server.upper()}_TIMEOUT_S", default),
             f"LM_OPS_{server.upper()}_TIMEOUT_S",
             5,
             600,
             problems,
         )
-        for server in ("cicd", "git", "containers", "monitoring")
+        for server, default in (
+            ("cicd", "120"),
+            ("git", "120"),
+            ("containers", "120"),
+            ("monitoring", "120"),
+            ("iac", "400"),
+        )
     }
     # The dispatcher gives a handler 600 s by default (LM_OPS_EVENTS_HANDLER_TIMEOUT_S).
     deploy_wait = _int(
@@ -299,6 +310,8 @@ def load_agent_settings(
         remind_after_h=remind_after,
         incident_clear_wait_s=clear_wait,
         cleanup_keep=keep,
+        iac_url=iac_url,
+        iac_timeout_s=timeouts["iac"],
     )
 
 

@@ -37,6 +37,7 @@ from ops.servers.iac.models import (
     ConfigDrift,
     DriftItem,
     DriftReport,
+    EarlierPlan,
     PlanCounts,
     PlannedChange,
     PlanStatus,
@@ -61,6 +62,7 @@ RULESET = "master gate"
 POLICY_VARIABLE = "master_deployment_policy_id"
 TURN_WAIT_S = 60  # how long a plan waits for another Terraform run
 STORE_RETRY_S = 300  # an apply may restart the ops store itself
+NOTHING_LEFT = "a new plan has nothing left to change"
 # Replacing these interrupts something people or agents notice.
 EFFECTS = {
     "docker_container.ops_store": "The ops store restarts: for about a minute every "
@@ -116,6 +118,27 @@ def effects(contents: PlanContents) -> list[str]:
         ):
             found.append(f"{change.address} is stopped now; it starts again.")
     return found
+
+
+@dataclass
+class Compared:
+    """What one comparison found."""
+
+    items: list[DriftItem]
+    content: str  # PlanContents.content_hash
+    notes: list[str] = field(default_factory=list)
+    earlier: EarlierPlan | None = None
+    edited_at: str | None = None
+    link: str | None = None
+
+
+def drift_fingerprint(items: list[DriftItem], content: str) -> str | None:
+    """16 hex characters over what differs, so "the same as last time" is exact.
+    `content` is the plan's own hash, which covers values that aren't shown."""
+    if not items:
+        return None
+    text = json.dumps([content, sorted([i.resource, i.what] for i in items)])
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -581,7 +604,7 @@ class IacService:
                     timeout_s=self.settings.plan_timeout_s,
                 )
                 if result.code == 0:
-                    return "a new plan has nothing left to change"
+                    return NOTHING_LEFT
                 left = await self.platform.read(
                     scratch, timeout_s=self.settings.plan_timeout_s
                 )
@@ -695,26 +718,32 @@ class IacService:
     async def _drift(
         self,
         config: str,
-        compare: Callable[[], Awaitable[tuple[list[DriftItem], list[str]]]],
+        compare: Callable[[], Awaitable[Compared]],
     ) -> ConfigDrift:
         """One comparison; an error makes it `unknown`, never `in_sync`."""
         try:
             async with self._turn(config):
-                items, notes = await compare()
+                found = await compare()
         except OpsError as err:
             reason = str(err.context.get("terraform") or err.message)
             return ConfigDrift(
                 config=config,
                 status="unknown",
                 items=[],
+                fingerprint=None,
                 notes=[err.remediation],
                 summary=f"{config.capitalize()}: unknown. {reason}",
             )
+        items = found.items
         return ConfigDrift(
             config=config,
             status="drift" if items else "in_sync",
             items=items,
-            notes=notes,
+            fingerprint=drift_fingerprint(items, found.content),
+            earlier=found.earlier,
+            edited_at=found.edited_at,
+            link=found.link,
+            notes=found.notes,
             summary=f"{config.capitalize()}: "
             + (
                 f"{len(items)} difference(s): "
@@ -725,7 +754,7 @@ class IacService:
             + ".",
         )
 
-    async def _platform_drift(self) -> tuple[list[DriftItem], list[str]]:
+    async def _platform_drift(self) -> Compared:
         scratch = self._scratch("drift")
         try:
             # No lock: looking must not get in the way of an apply by hand.
@@ -746,6 +775,7 @@ class IacService:
                 what=_in_words(c),
                 cause="by hand" if contents.by_hand(c) else "not applied",
                 attributes=_diffs(c),
+                by_plan=True,
                 fix="plan_changes, then an approved apply_changes",
             )
             for c in contents.changes
@@ -756,14 +786,59 @@ class IacService:
                 what=f"is {difference}",
                 cause="by hand",
                 attributes=[],
+                by_plan=False,
                 fix="Terraform doesn't compare networks (D92): undo it with docker "
                 "network connect or disconnect, as lmops",
             )
             for address, difference in sorted(contents.networks.items())
         ]
-        return items, []
+        notes = []
+        checkout = await self.checkout()
+        if checkout.behind:
+            notes.append(
+                f"{self.settings.default_branch} has newer platform files "
+                f"({', '.join(checkout.behind[:5])}): git pull, as lmops, and the next "
+                "check plans them."
+            )
+        return Compared(
+            items,
+            contents.content_hash(),
+            notes,
+            earlier=await self._earlier(contents) if contents.changes else None,
+        )
 
-    async def _governance_drift(self) -> tuple[list[DriftItem], list[str]]:
+    async def _earlier(self, contents: PlanContents) -> EarlierPlan | None:
+        """What became of the last plan for exactly this change (item 15b).
+        Best effort: without the store the comparison itself still stands."""
+        if self.store is None or self.store.setup_problem():
+            return None
+        try:
+            store = await self._ready_store()
+            found = await plans.same_change(store, contents.content_hash())
+            if found is None:
+                return None
+            worked = None
+            if found.plan.deployment_id is not None and found.plan.status == "applied":
+                row = await deployments.get(store, found.plan.deployment_id)
+                last = row.steps[-1] if row and row.steps else {}
+                worked = last.get("detail") == NOTHING_LEFT
+        except (OpsError, StoreError) as err:
+            logger.warning("Couldn't look for an earlier plan: %s", err)
+            return None
+        return EarlierPlan(
+            plan=found.plan.id,
+            status=found.plan.status,
+            request_id=found.request_id,
+            requested_by=found.requested_by,
+            hours=round(
+                (datetime.now(timezone.utc) - found.plan.created_at).total_seconds()
+                / 3600,
+                1,
+            ),
+            worked=worked,
+        )
+
+    async def _governance_drift(self) -> Compared:
         """Terraform's plan from no state at all: the import blocks bring in
         what GitHub has, and anything else than an import is a difference. It
         signs in with this server's read-only token (D91)."""
@@ -794,6 +869,7 @@ class IacService:
                     what=f"also allows {extra}",
                     cause="in GitHub",
                     attributes=[],
+                    by_plan=False,
                     fix=by_hand,
                 )
             )
@@ -815,11 +891,13 @@ class IacService:
                     scratch, timeout_s=self.settings.plan_timeout_s, env=env
                 )
                 changes = [c for c in contents.changes if c.action != "import"]
+                content = contents.content_hash()
             else:  # Terraform stops at an import that isn't there
                 changes = [
                     Change(address, address.split(".")[0], "create")
                     for address in missing_imports(result.err)
                 ]
+                content = ""
         finally:
             scratch.unlink(missing_ok=True)
         items += [
@@ -828,27 +906,36 @@ class IacService:
                 what=_in_words(c),
                 cause="in GitHub",
                 attributes=_diffs(c),
+                by_plan=False,
                 fix=by_hand,
             )
             for c in changes
         ]
-        return items, [await self._ruleset_note()]
+        edited = await self._ruleset_edited()
+        ruleset = any("ruleset" in item.resource for item in items) or not items
+        return Compared(
+            items,
+            content,
+            [
+                f"Ruleset {RULESET} was last edited {edited or 'at an unknown time'}. "
+                "Who may bypass it isn't visible to this server: if that date is new "
+                "to you, look at the bypass list in GitHub."
+            ],
+            edited_at=edited,
+            link=f"https://github.com/{self.repo}/settings/"
+            + ("rules" if ruleset else "environments"),
+        )
 
-    async def _ruleset_note(self) -> str:
+    async def _ruleset_edited(self) -> str | None:
         """GitHub shows who may bypass a ruleset only to its admins, so a new
         bypass can't be seen from here; its edit date can (D91)."""
-        edited = None
         try:
             for ruleset in await self.github.get_json(f"/repos/{self.repo}/rulesets"):
                 if ruleset.get("name") == RULESET:
-                    edited = ruleset.get("updated_at")
-        except OpsError:
-            pass
-        return (
-            f"Ruleset {RULESET} was last edited {edited or 'at an unknown time'}. Who "
-            "may bypass it isn't visible to this server: if that date is new to you, "
-            "look at the bypass list in GitHub."
-        )
+                    return ruleset.get("updated_at")
+        except OpsError as err:
+            logger.warning("Couldn't read the ruleset's edit date: %s", err.message)
+        return None
 
     # ---- state ----------------------------------------------------------------
 

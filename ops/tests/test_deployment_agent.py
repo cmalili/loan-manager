@@ -61,10 +61,11 @@ from ops.tests.test_containers import (
     settings_for,
 )
 from ops.tests.test_git_operations import RepoGitHub
+from ops.tests.test_iac_server import iac_stack
 from ops.tests.test_monitoring_server import monitoring_stack
 
 A, B, M, BRANCH = "a" * 40, "b" * 40, "e" * 40, "d" * 40
-CICD, GIT, MONITORING, CONTAINERS = 18101, 18102, 18103, 18104
+CICD, GIT, MONITORING, CONTAINERS, IAC = 18101, 18102, 18103, 18104, 18105
 TAG = re.compile(r"^staging-\d{4}\.\d{2}\.\d{2}\.1$")
 
 
@@ -570,9 +571,12 @@ class DeploymentAgentTests(StoreTestCase):
         self.assertEqual(line["arguments"]["kind"], "handoff")
         self.assertIn("reverted", line["arguments"]["summary"])
 
-    async def test_check_lists_the_four_servers(self) -> None:
+    async def test_check_lists_the_five_servers(self) -> None:
         # Item 13b: a rollback writes to its incident, on the monitoring server.
         # Item 14b: release tags and the weekly cleanup, on the git server.
+        # Item 15b: platform plans and applies, on the iac server.
+        policy = Policy.from_file(POLICY_FILE)
+        terraform = iac_stack(self.tmp, self.store, self.store_settings, policy=policy)
         stack = monitoring_stack(
             self.tmp,
             self.store,
@@ -587,6 +591,7 @@ class DeploymentAgentTests(StoreTestCase):
                 running_app(self.containers) as containers,
                 running_app(stack.server) as monitoring,
                 running_app(self.git) as git,
+                running_app(terraform.server) as iac,
             ):
                 with redirect_stdout(out):
                     code = await check_agent(
@@ -598,15 +603,18 @@ class DeploymentAgentTests(StoreTestCase):
                                 CONTAINERS: containers,
                                 MONITORING: monitoring,
                                 GIT: git,
+                                IAC: iac,
                             }
                         ),
                     )
         finally:
             await stack.service.aclose()
+            await terraform.client.aclose()
         self.assertEqual(code, 0, out.getvalue())
         self.assertIn("deploy_application", out.getvalue())
         self.assertIn("(approvals and audit notes)", out.getvalue())
         self.assertIn("(incident timelines, for rollbacks)", out.getvalue())
+        self.assertIn("(platform plans and approved applies)", out.getvalue())
         self.assertIn(
             "(release tags and the weekly cleanup; LM_OPS_CLEANUP_KEEP keeps nothing)",
             out.getvalue(),
