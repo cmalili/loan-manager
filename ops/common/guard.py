@@ -23,6 +23,7 @@ from collections.abc import Callable
 from ops.common import errors
 from ops.common.errors import ErrorCode, OpsError
 from ops.common.policy import Policy
+from ops.common.ratelimit import RateLimiter
 from ops.common.store import Store, StoreError
 
 BUDGET_LOCK = 7_000_002  # advisory lock id: budget checks one at a time
@@ -53,8 +54,16 @@ def _not_set_up(problem: str) -> OpsError:
 
 class WriteGuard:
     def __init__(
-        self, store: Store | None, server: str, policy: Callable[[], Policy]
+        self,
+        store: Store | None,
+        server: str,
+        policy: Callable[[], Policy],
+        *,
+        limiter: RateLimiter | None = None,
     ) -> None:
+        """`limiter`: how often anyone may call at all, reads included (item
+        16b); the access middleware asks it first."""
+        self.limiter = limiter
         self.store = store
         self.server = server
         self._policy = policy

@@ -27,6 +27,7 @@ class ErrorCode(str, enum.Enum):
     INVALID_INPUT = "INVALID_INPUT"
     NOT_FOUND = "NOT_FOUND"
     PERMISSION_DENIED = "PERMISSION_DENIED"
+    RATE_LIMITED = "RATE_LIMITED"
     UPSTREAM_UNAVAILABLE = "UPSTREAM_UNAVAILABLE"
     UPSTREAM_RATE_LIMITED = "UPSTREAM_RATE_LIMITED"
     UPSTREAM_AUTH_FAILED = "UPSTREAM_AUTH_FAILED"
@@ -49,6 +50,11 @@ _DEFAULTS: dict[ErrorCode, tuple[str, bool]] = {
         "This identity's role doesn't allow it. If it should, change ops/policy.yaml "
         "(reviewed in a pull request); the servers reload it without a restart.",
         False,
+    ),
+    ErrorCode.RATE_LIMITED: (
+        "The call was not run. Wait until retry_after_s has passed, then go on. If "
+        "you are repeating the same call, stop and report it.",
+        True,
     ),
     ErrorCode.UPSTREAM_UNAVAILABLE: (
         "Retry in a minute. The upstream service is unreachable or failing.",

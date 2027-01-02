@@ -5,6 +5,8 @@ permissions, contextual authorization) and MCP Server Design Patterns
 ("Security-Aware Discovery": a client sees only the tools, resources and
 prompts its role may use).
 
+- Before anything else, a call, resource read or prompt takes a token from the
+  caller's bucket (ops/common/ratelimit.py, item 16b); none left: RATE_LIMITED.
 - Lists (tools, resources, resource templates, prompts) are filtered by role.
 - A tool call outside the role's grants gets a PERMISSION_DENIED error result,
   and the tool never runs. A refused resource read or prompt gets a JSON-RPC
@@ -33,6 +35,10 @@ from ops.common.policy import Decision, Facts, Policy
 from ops.common.server import error_result
 
 FORBIDDEN = -32003  # JSON-RPC server-defined error: refused by policy
+LIMITED = -32004  # refused for now: too many calls (item 16b)
+
+# What takes a token from the caller's bucket, and the parameter that names it.
+_COUNTED = {"tools/call": "name", "resources/read": "uri", "prompts/get": "name"}
 
 
 def _get(item: Any, attr: str, key: str) -> Any:
@@ -95,6 +101,14 @@ class AccessMiddleware:
         policy = self._policy()
         who = self._identity()
         server = self._server
+
+        if method in _COUNTED and self._guard is not None and self._guard.limiter:
+            target = str(params.get(_COUNTED[method], ""))
+            refusal = await self._guard.limiter.check(who, target)
+            if refusal is not None:
+                if method == "tools/call":
+                    return error_result(refusal)
+                raise MCPError(code=LIMITED, message=refusal.to_json())
 
         if method == "tools/call":
             name = str(params.get("name", ""))

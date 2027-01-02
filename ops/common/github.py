@@ -9,12 +9,25 @@ Credentials (docs/ops/design.md, section 6):
 Every GitHub failure becomes an `OpsError` with a code an agent can act on.
 When GitHub itself seems down, the error includes what githubstatus.com
 reports ("Graceful Degradation": say what is known about the outage).
+
+Being a good client (item 16b, lesson: Performance Optimization and Monitoring):
+- Conditional requests. Each answer's ETag goes back with the next request for
+  the same thing. "Not modified" is faster, and GitHub doesn't count it
+  against the rate limit.
+- The rate limit. Every answer says how many requests are left. Once GitHub
+  says stop, nothing is sent until the time it named: more requests would only
+  make it worse, and callers get their cached answer or a clear error at once.
+- At most 10 requests at a time, over connections that stay open for a minute.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
-from collections.abc import Mapping
+from collections import OrderedDict
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -24,10 +37,24 @@ import jwt
 from ops import VERSION
 from ops.common.errors import ErrorCode, OpsError
 
+logger = logging.getLogger(__name__)
+
 API_URL = "https://api.github.com"
 API_VERSION = "2022-11-28"
 STATUS_URL = "https://www.githubstatus.com/api/v2/status.json"
 USER_AGENT = f"lm-ops/{VERSION} (+https://github.com/cmalili/loan-manager)"
+
+
+CONCURRENT_REQUESTS = 10
+LIMITS = httpx2.Limits(
+    max_connections=20, max_keepalive_connections=10, keepalive_expiry=60
+)
+# What the conditional-request memory may hold, over all answers.
+MAX_ETAG_BYTES = 32 * 1024 * 1024
+MAX_ETAG_BODY = 2 * 1024 * 1024
+# GitHub's advice when a secondary limit names no time.
+DEFAULT_PAUSE_S = 60
+LONGEST_PAUSE_S = 3600
 
 
 class GitHubAuth(Protocol):
@@ -77,6 +104,7 @@ class AppInstallationAuth:
         self._clock = clock
         self._installation_id: int | None = None
         self._tokens: dict[str, tuple[str, float]] = {}
+        self._asking: dict[str, asyncio.Lock] = {}
 
     def _app_jwt(self) -> str:
         now = int(self._clock())
@@ -85,14 +113,24 @@ class AppInstallationAuth:
         return jwt.encode(claims, self._private_key, algorithm="RS256")
 
     async def token(self, http: httpx2.AsyncClient, scope: str = "read") -> str:
-        cached = self._tokens.get(scope)
-        if cached and cached[1] - self._REFRESH_MARGIN_S > self._clock():
-            return cached[0]
+        if token := self._usable(scope):
+            return token
         if scope not in self._scopes:
             raise OpsError(
                 ErrorCode.INTERNAL,
                 f"No GitHub permissions configured for scope {scope!r}.",
             )
+        # Requests that start together wait for one new token.
+        async with self._asking.setdefault(scope, asyncio.Lock()):
+            return self._usable(scope) or await self._new_token(http, scope)
+
+    def _usable(self, scope: str) -> str | None:
+        cached = self._tokens.get(scope)
+        if cached and cached[1] - self._REFRESH_MARGIN_S > self._clock():
+            return cached[0]
+        return None
+
+    async def _new_token(self, http: httpx2.AsyncClient, scope: str) -> str:
         permissions = self._scopes[scope]
         headers = _headers(self._app_jwt())
         if self._installation_id is None:
@@ -129,6 +167,78 @@ class AppInstallationAuth:
         return data["token"]
 
 
+@dataclass
+class _Known:
+    """An answer GitHub gave before, for "only if it changed"."""
+
+    etag: str
+    content: bytes
+    headers: dict[str, str]
+
+    def response(self, request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200, headers=self.headers, content=self.content, request=request
+        )
+
+
+class Quota:
+    """What GitHub last said about this credential's rate limit."""
+
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self._clock = clock
+        self.limit: int | None = None
+        self.remaining: int | None = None
+        self.resets_at: float | None = None
+        self._paused_until = 0.0
+        self._warned_for: float | None = None
+
+    def note(self, response: httpx2.Response) -> None:
+        headers = response.headers
+        if headers.get("x-ratelimit-resource", "core") != "core":
+            return
+        try:
+            limit, remaining, resets_at = (
+                int(headers[f"x-ratelimit-{name}"])
+                for name in ("limit", "remaining", "reset")
+            )
+        except (KeyError, ValueError):
+            return
+        self.limit, self.remaining, self.resets_at = limit, remaining, resets_at
+        if remaining * 10 < limit and self._warned_for != resets_at:
+            self._warned_for = resets_at
+            logger.warning(
+                "GitHub's rate limit: %d of %d requests left until %s",
+                remaining,
+                limit,
+                time.strftime("%H:%M", time.localtime(resets_at)),
+            )
+        if remaining <= 0:
+            self.pause(resets_at - self._clock())
+
+    def pause(self, seconds: float) -> None:
+        until = self._clock() + min(max(seconds, 1), LONGEST_PAUSE_S)
+        if until > self._paused_until:
+            self._paused_until = until
+            logger.warning(
+                "GitHub said stop: nothing is sent until %s",
+                time.strftime("%H:%M:%S", time.localtime(until)),
+            )
+
+    def wait_s(self) -> int:
+        """Seconds until requests may go out again; 0 when they may."""
+        left = self._paused_until - self._clock()
+        return max(1, round(left)) if left > 0 else 0
+
+    def describe(self) -> dict[str, int | None]:
+        """For /healthz: numbers only."""
+        current = self.resets_at is not None and self.resets_at > self._clock()
+        return {
+            "limit": self.limit,
+            "remaining": self.remaining if current else self.limit,
+            "paused_s": self.wait_s(),
+        }
+
+
 class GitHubClient:
     """Calls to the REST API for one repository. Writes use the "write" token scope."""
 
@@ -141,10 +251,15 @@ class GitHubClient:
         api_url: str = API_URL,
         status_url: str = STATUS_URL,
         timeout_s: float = 10.0,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self.repo = repo
         self.auth = auth
-        self._http = http or httpx2.AsyncClient(timeout=timeout_s)
+        self.quota = Quota(clock)
+        self._http = http or httpx2.AsyncClient(timeout=timeout_s, limits=LIMITS)
+        self._slots = asyncio.Semaphore(CONCURRENT_REQUESTS)
+        self._known: OrderedDict[tuple[str, str, str], _Known] = OrderedDict()
+        self._known_bytes = 0
         self._api_url = api_url
         self._status_url = status_url
 
@@ -233,17 +348,30 @@ class GitHubClient:
         body: Mapping[str, Any] | None,
         scope: str,
     ) -> httpx2.Response:
+        if wait := self.quota.wait_s():
+            raise OpsError(
+                ErrorCode.UPSTREAM_RATE_LIMITED,
+                f"GitHub's rate limit was hit; nothing is sent for another {wait} s.",
+                retry_after_s=wait,
+            )
         token = await self.auth.token(self._http, scope)
         headers = _headers(token)
         headers["Accept"] = accept
+        request = self._http.build_request(
+            method,
+            f"{self._api_url}{path}",
+            params=params,
+            headers=headers,
+            json=body,
+        )
+        # Per scope: what a token may see is part of the answer.
+        key = (scope, accept, str(request.url))
+        known = self._known.get(key) if method == "GET" else None
+        if known is not None:
+            request.headers["If-None-Match"] = known.etag
         try:
-            response = await self._http.request(
-                method,
-                f"{self._api_url}{path}",
-                params=params,
-                headers=headers,
-                json=body,
-            )
+            async with self._slots:
+                response = await self._exchange(request)
         except httpx2.TimeoutException as err:
             raise await self._unavailable(
                 f"GitHub didn't answer in time ({type(err).__name__})."
@@ -252,9 +380,46 @@ class GitHubClient:
             raise await self._unavailable(
                 f"Can't reach GitHub ({type(err).__name__})."
             ) from err
+        self.quota.note(response)
+        if response.status_code == 304 and known is not None:
+            self._known.move_to_end(key)
+            return known.response(request)
         if response.status_code >= 400:
-            raise await self._error(response, path)
+            error = await self._error(response, path)
+            if error.code is ErrorCode.UPSTREAM_RATE_LIMITED:
+                self.quota.pause(error.retry_after_s or DEFAULT_PAUSE_S)
+            raise error
+        if method == "GET" and response.status_code == 200:
+            self._remember(key, response)
         return response
+
+    async def _exchange(self, request: httpx2.Request) -> httpx2.Response:
+        """Send it. A read is sent once more if the connection broke: GitHub
+        closes idle ones, sometimes just as the next request goes out."""
+        try:
+            return await self._http.send(request)
+        except (httpx2.RemoteProtocolError, httpx2.ReadError, httpx2.WriteError):
+            if request.method != "GET":
+                raise
+            return await self._http.send(request)
+
+    def _remember(self, key: tuple[str, str, str], response: httpx2.Response) -> None:
+        old = self._known.pop(key, None)
+        if old is not None:
+            self._known_bytes -= len(old.content)
+        etag, content = response.headers.get("etag"), response.content
+        if not etag or len(content) > MAX_ETAG_BODY:
+            return
+        kept = {
+            name: response.headers[name]
+            for name in ("content-type", "etag", "link")
+            if name in response.headers
+        }
+        self._known[key] = _Known(etag, content, kept)
+        self._known_bytes += len(content)
+        while self._known_bytes > MAX_ETAG_BYTES:
+            _, oldest = self._known.popitem(last=False)
+            self._known_bytes -= len(oldest.content)
 
     async def _unavailable(self, message: str) -> OpsError:
         status = await self.github_status()
@@ -316,9 +481,13 @@ def _retry_after(response: httpx2.Response) -> int | None:
         except ValueError:
             return None
     reset = response.headers.get("x-ratelimit-reset")
-    if reset and reset.isdigit():
-        return max(1, int(reset) - int(time.time()))
-    return None
+    # A secondary limit (too many at once) also carries the hour's reset time,
+    # which has nothing to do with it: that counts only when nothing is left.
+    if response.headers.get("x-ratelimit-remaining") in (None, "0"):
+        if reset and reset.isdigit():
+            return max(1, int(reset) - int(time.time()))
+        return None
+    return DEFAULT_PAUSE_S
 
 
 def _error_for(response: httpx2.Response, what: str) -> OpsError:

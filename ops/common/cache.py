@@ -5,10 +5,14 @@ Lessons: "Dynamic Resource Discovery" (cache discovery results with a TTL) and
 answer instead of a connection error). Every value comes back with a
 `Freshness` that says where it came from, so a tool's answer always tells the
 caller how old its data is. Stale data is never passed off as live.
+
+Callers that ask for the same missing value at the same time share one fetch
+(item 16b): ten agents woken by one event must not ask GitHub ten times.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable
@@ -80,17 +84,24 @@ class TTLCache:
         self._max_entries = max_entries
         self._max_stale_s = max_stale_s
         self._clock = clock
+        self._flights: dict[str, asyncio.Task[Any]] = {}
 
     def __len__(self) -> int:
         return len(self._entries)
 
     def invalidate(self, key: str) -> None:
-        """Forget a value that a write just made stale."""
+        """Forget a value that a write just made stale. A fetch that began
+        before the write may still be running: its answer isn't kept either."""
         self._entries.pop(key, None)
+        self._flights.pop(key, None)
 
     def put(self, key: str, value: Any) -> None:
         """Store a value fetched outside `get` (say, a fresh read before a write)."""
-        self._entries[key] = _Entry(value, self._clock())
+        self._flights.pop(key, None)  # an older fetch mustn't overwrite it
+        self._store(key, value, self._clock())
+
+    def _store(self, key: str, value: Any, at: float) -> None:
+        self._entries[key] = _Entry(value, at)
         self._entries.move_to_end(key)
         while len(self._entries) > self._max_entries:
             self._entries.popitem(last=False)
@@ -108,8 +119,14 @@ class TTLCache:
         if entry is not None and now - entry.fetched_at < ttl:  # type: ignore[operator]
             self._entries.move_to_end(key)
             return entry.value, Freshness("cache", entry.fetched_at)
+        flight = self._flights.get(key)
+        if flight is None:
+            flight = asyncio.create_task(self._fetch(key, fetch, now))
+            self._flights[key] = flight
+            flight.add_done_callback(lambda done: self._landed(key, done))
         try:
-            value = await fetch()
+            # Shielded: a caller that gives up doesn't take the others' answer away.
+            value, fetched_at = await asyncio.shield(flight)
         except OpsError as err:
             usable = entry is not None and now - entry.fetched_at <= self._max_stale_s
             if err.degradable and usable:
@@ -120,8 +137,18 @@ class TTLCache:
                 )
                 return entry.value, Freshness("stale", entry.fetched_at, note)
             raise
-        self._entries[key] = _Entry(value, now)
-        self._entries.move_to_end(key)
-        while len(self._entries) > self._max_entries:
-            self._entries.popitem(last=False)
-        return value, Freshness("live", now)
+        return value, Freshness("live", fetched_at)
+
+    async def _fetch(
+        self, key: str, fetch: Callable[[], Awaitable[T]], started: float
+    ) -> tuple[T, float]:
+        value = await fetch()
+        if self._flights.get(key) is asyncio.current_task():
+            self._store(key, value, started)
+        return value, started
+
+    def _landed(self, key: str, flight: asyncio.Task[Any]) -> None:
+        if self._flights.get(key) is flight:
+            del self._flights[key]
+        if not flight.cancelled():
+            flight.exception()  # seen, even if every caller gave up

@@ -6,7 +6,7 @@ The agents depend on five servers. Until this item, a server that stopped in the
 - a longer one costs nothing: calls to that server are refused at once, and the work waits in the queue until it's back;
 - after ten minutes your phone says so.
 
-Lessons: MCP Client Configuration and Connection Management, and Performance Optimization and Monitoring (graceful degradation). Design: [section 8](design.md#8-events-and-coordination), decisions D98 to D103. Code: `ops/agents/resilience.py`, `ops/agents/mcp.py`, `ops/agents/health.py`. The servers' side of item 16 (rate limits, conditional requests, latency figures and the load test) is 16b.
+Lessons: MCP Client Configuration and Connection Management, and Performance Optimization and Monitoring (graceful degradation). Design: [section 8](design.md#8-events-and-coordination), decisions D98 to D103. Code: `ops/agents/resilience.py`, `ops/agents/mcp.py`, `ops/agents/health.py`. The servers' side of item 16 (rate limits, conditional requests, latency figures and the load test) is in [`performance.md`](performance.md).
 
 ## What an agent does
 
@@ -16,6 +16,7 @@ Lessons: MCP Client Configuration and Connection Management, and Performance Opt
 | The connection breaks, or an HTTP 5xx comes back | Repeated, on a new connection | **Not repeated.** The error says it may have run, and the next look at the real state decides |
 | No answer in time | Repeated while time is left | Not repeated, the same way |
 | GitHub or Prometheus failed behind the server | Repeated, unless GitHub asks for a wait of more than 30 seconds | Not repeated |
+| Over its calls a minute (`RATE_LIMITED`, item 16b): it never ran | Repeated after the wait the server names | Repeated, the same way |
 | Refused: no permission, no approval, frozen, a rejected key | Not repeated: the same call would be refused again | Not repeated |
 
 - **Repeating:** up to 4 tries. The wait before each is random, up to 0.5, 1 and 2 seconds, so agents that failed together don't come back together.

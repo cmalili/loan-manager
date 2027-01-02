@@ -16,6 +16,8 @@ When the server is slow, restarting or gone (item 16a, ops/agents/resilience.py)
   is repeated only when nothing reached the server (the connection was
   refused). If an answer to a write got lost, the error says that it may have
   run, and the agent's next look at the real state decides.
+- A call over this identity's limit (RATE_LIMITED, item 16b) never ran, so it
+  goes out again, read or write, after the wait the server asked for.
 - The server's circuit breaker sees every result. While it's open, calls fail
   at once with SERVER_UNAVAILABLE.
 """
@@ -44,6 +46,7 @@ from ops.agents.resilience import (
     RetryPolicy,
     answer_limit,
     check_health,
+    connection_options,
     connections_dir,
     health_client,
     note_available,
@@ -277,6 +280,7 @@ class McpSession:
                 headers=self._headers,
                 timeout=self._timeout,
                 transport=self._transport,
+                **connection_options(self.url),
                 event_hooks={"response": [remember]},
             ) as http:
                 async with Client(
@@ -298,7 +302,7 @@ class McpSession:
         except CircuitOpen as err:
             raise self._unavailable(str(err), err.wait_s) from None
         if check_first:
-            async with health_client(self._transport) as http:
+            async with health_client(self._transport, url=self.url) as http:
                 health = await check_health(self.url, http)
             circuit = self._breaker.checked(health.ok, health.detail)
             if not health.ok:
@@ -378,9 +382,10 @@ class McpSession:
                     raise
             else:
                 note_available(self.url)
-                if not (repeat and _upstream_failed(result)):
+                # Over this identity's limit: refused before it ran. Or GitHub or
+                # Prometheus failed behind a server that works.
+                if not (_limited(result) or (repeat and _upstream_failed(result))):
                     return result
-                # GitHub or Prometheus failed behind a server that works.
                 wait = max(wait, float(result.data.get("retry_after_s") or 0))
                 if wait > self._retry.longest_wait_s or not self._may_repeat(
                     attempt, wait, give_up
@@ -521,6 +526,10 @@ def _outcome(result: Any) -> ToolOutcome:
         return ToolOutcome(True, result.structured_content)
     texts = [getattr(block, "text", "") for block in result.content]
     return ToolOutcome(True, {"text": "\n".join(texts)})
+
+
+def _limited(result: Any) -> bool:
+    return isinstance(result, ToolOutcome) and result.error_code == "RATE_LIMITED"
 
 
 def _upstream_failed(result: Any) -> bool:

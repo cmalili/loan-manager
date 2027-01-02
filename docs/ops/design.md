@@ -450,6 +450,8 @@ Budgets, set in item 7 as `limits` in `ops/policy.yaml` and counted by the serve
 
 When a server is slow or gone ([`resilience.md`](resilience.md), item 16a): reads are repeated with growing random waits, writes only if nothing was sent (D99); a circuit breaker per server, shared by all agents, refuses calls at once while the server keeps failing (D100); and Christopher gets a push after 10 minutes (D102).
 
+Every call, reads too, counts against 60 a minute per identity and server (`calls_per_minute`, item 16b, [`performance.md`](performance.md)): an agent in a loop gets `RATE_LIMITED`, and after five of those Christopher gets a push. Toward GitHub the servers share fetches, ask conditionally, send at most 10 requests at a time, and stop when GitHub says so (D104 to D107).
+
 There's also a cap on model spending (item 5): $3 over any 7 days for all agents together, and $0.50 per job; each call's worst case is reserved before it is made. The freeze switch, one command (`python -m ops.events freeze on`), stops every agent's writes at once: every server refuses every write tool with `FROZEN` before the budgets are even checked, and the dispatcher holds agent events until it's off. Guide: [`events.md`](events.md).
 
 Deploy with approval, as built in item 10b (a routine deploy skips steps 4 to 11: the model's release check, then step 12):
@@ -538,7 +540,7 @@ The setup of the `lmops` user is in [`lmops-setup.md`](lmops-setup.md). Christop
 
 Staging listens on 127.0.0.1:18000 (API) and 127.0.0.1:13000 (frontend), so it never clashes with local development on 8000 and 3000. The frontend image that CI publishes bakes in `http://localhost:18000/api/v1`.
 
-The MCP servers listen on 127.0.0.1 too, one port each: `cicd` 18101, `git` 18102, `monitoring` 18103, `containers` 18104, `iac` 18105. Each serves MCP at `/mcp` and a liveness check at `/healthz`.
+The MCP servers listen on 127.0.0.1 too, one port each: `cicd` 18101, `git` 18102, `monitoring` 18103, `containers` 18104, `iac` 18105. Each serves MCP at `/mcp` and a liveness check at `/healthz`, which also says how many requests GitHub still allows (item 16b).
 
 Prometheus is on 127.0.0.1:19090 and Grafana on 127.0.0.1:13001 (item 11a). The blackbox exporter, node_exporter with the CI and delivery metrics (`ops-metrics:9100`, item 11b) and the backend's metrics port (9100) aren't published: Prometheus reaches them over Docker networks (D48).
 
@@ -582,7 +584,7 @@ Trust boundaries:
 | T7 | Docker access becomes root on the laptop | A container mounts the host filesystem | Rootless Docker under `lmops`; only images by commit from GHCR; no generic container tool | 1, 10 |
 | T8 | Stolen agent key | Another process replays the deployment agent's key | A key per identity, hashed by servers, owner-only files, localhost only, rotation; every call audited | 4 |
 | T9 | Sensitive data leaves the laptop | A log tool hands secrets or borrower rows to the model | Fake data only; no rows, secrets or state; redaction; metrics labelled by route template, never by ID | 4, 9, 10, 11 |
-| T10 | Runaway loops or cost | Failed deploy, alert, rollback, alert, and so on; a flood of outside PRs | De-duplication, idempotency keys, budgets, weekly model cap, freeze switch | 7, 16 |
+| T10 | Runaway loops or cost | Failed deploy, alert, rollback, alert, and so on; a flood of outside PRs | De-duplication, idempotency keys, budgets, a limit on calls a minute (item 16b), weekly model cap, freeze switch | 7, 16 |
 | T11 | Spoofed events | A fake "master is green" event triggers a deploy | Webhook signatures verified; servers re-check facts with GitHub before acting | 7, 10 |
 | T12 | Untrusted code in CI | A fork's PR runs on a self-hosted runner | GitHub-hosted runners only; no `pull_request_target`; fork PRs get no secrets; actions pinned to commit SHAs | 2 |
 | T13 | Data loss from infrastructure changes | Terraform replaces the staging database volume | `prevent_destroy`; backups before migrations and applies; restore drills | 9, 10, 18 |
@@ -699,6 +701,14 @@ Item 19 adds a test for each mitigation that can be tested.
 | D101 | An event whose server is unavailable (the agent's exit code 75) is held for up to a day and its attempts don't count | Three tries in six minutes gave up on work only because a server was being updated | More attempts for every failure, also those that will never work |
 | D102 | The monitoring agent checks every server every 5 minutes and pushes once when one hasn't worked for 10 | Held work must not wait unseen, and nobody calls some servers for hours. A restart isn't worth a push | An alert rule in Prometheus (the servers have no metrics until item 17) |
 | D103 | The tool list isn't kept between jobs | Measured: listing takes 8 ms, starting an agent about 600. A stale list would hide new tools and check answers against old schemas | A file cache with a time limit |
+| D104 | Every GitHub read is conditional: the ETag and body of the last answer are kept in memory (32 MB at most), per address, format and token scope | Measured: "not modified" takes about half the time of a full answer and GitHub doesn't count it. It's always right, unlike a longer cache lifetime, which would also save requests but show old data | Longer lifetimes; webhooks that clear the cache |
+| D105 | Independent GitHub requests go out together, at most 10 at a time per server | The slowest tools spent their time waiting for one request after another. GitHub asks clients not to send too many at once | One GraphQL query per tool (a second API to secure and test) |
+| D106 | Callers that miss the same cached value at the same moment share one fetch; a write in the meantime discards it | One event can wake several agents, and ten of them made 60 requests where 6 would do | Locks around the cache, which would make other keys wait |
+| D107 | When GitHub says stop, the server sends nothing until the time it named | More requests only prolong the block. Cached answers, marked stale, go on working | Retrying with growing waits |
+| D108 | Long-running processes keep up to 4 store connections, without a pool library. A connection whose first statement fails is replaced | A new connection costs 7 ms, most of it the password check; the first statement is the test that it still works | `psycopg_pool` (a new dependency with background tasks for a few connections); testing each connection with an extra query |
+| D109 | A token bucket per identity and server in the ops store, 60 calls a minute, checked before the policy. Without the store it's counted in memory | It stops a loop within a second and leaves room for a job's burst. In the store, because two copies of a server must share it. Reads have to work without the store, so unlike the write budgets it doesn't fail closed | Only in memory (each copy would allow 60); a fixed window (120 calls around the turn of a minute) |
+| D110 | Latency figures come from the audit logs | Every call is there with its duration since item 4, so there is a "before" too, and nothing new runs in the servers. Prometheus metrics per tool come with item 17's alerts | A histogram in each server now |
+| D111 | The load test runs two versions of the real servers against a stand-in GitHub | The same network for both, no use of the real limit, and it can say stop on demand. The servers have no setting for GitHub's address, because one could send the token elsewhere; the test replaces it in its own process | Testing against GitHub; replaying recorded answers inside the process, which would leave HTTP out |
 
 Each decision gets an ADR in `docs/adr/` when its item is built.
 
@@ -738,7 +748,7 @@ Each decision gets an ADR in `docs/adr/` when its item is built.
 | Pipeline Monitoring and Alerting Integration | Section 4.4; items 11, 12 |
 | Automated Git Operations via MCP | Section 4.3; items 14a and 14b ([`git-operations.md`](git-operations.md), [`repo-health.md`](repo-health.md)) |
 | Infrastructure as Code with MCP Integration | Section 4.6; items 9, 15 |
-| Performance Optimization and Monitoring | Sections 8 and 9; item 16 |
+| Performance Optimization and Monitoring | Sections 8 and 9; item 16b ([`performance.md`](performance.md)) |
 | Production Deployment and Operational Excellence | Section 9; items 17, 18 |
 | Testing and Validation Strategies | Section 10; item 19 |
 

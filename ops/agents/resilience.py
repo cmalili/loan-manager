@@ -28,6 +28,7 @@ import logging
 import os
 import random
 import re
+import ssl
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -336,6 +337,8 @@ class Health:
     ok: bool
     ms: float
     detail: str
+    # What GitHub still allows this server (item 16b): limit, remaining, paused_s.
+    github: dict[str, int | None] | None = None
 
 
 def health_url(url: str) -> str:
@@ -343,26 +346,47 @@ def health_url(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}/healthz"
 
 
+def connection_options(url: str) -> dict[str, Any]:
+    """For a plain http server on this machine: no proxy, and no reading of the
+    certificate authorities, which took most of the time of opening a session
+    (item 16b). The empty context trusts nobody, so https would fail, not pass."""
+    parts = urlsplit(url)
+    if parts.scheme == "http" and parts.hostname in ("127.0.0.1", "::1", "localhost"):
+        return {
+            "verify": ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
+            "trust_env": False,
+        }
+    return {}
+
+
 def health_client(
     transport: httpx2.AsyncBaseTransport | None = None,
+    *,
+    url: str = "",
 ) -> httpx2.AsyncClient:
-    return httpx2.AsyncClient(timeout=HEALTH_TIMEOUT_S, transport=transport)
+    return httpx2.AsyncClient(
+        timeout=HEALTH_TIMEOUT_S, transport=transport, **connection_options(url)
+    )
 
 
 async def check_health(url: str, http: httpx2.AsyncClient) -> Health:
     """GET /healthz: no key, no upstream calls, an answer in 3 seconds or not healthy."""
     started = time.monotonic()
+    github = None
     try:
         response = await http.get(health_url(url))
         ok = response.status_code == 200
         detail = "ok" if ok else f"HTTP {response.status_code}"
+        if ok:
+            github = response.json().get("github")
     except httpx2.ConnectError:
         ok, detail = False, "nothing is listening"
     except httpx2.TimeoutException:
         ok, detail = False, f"no answer in {HEALTH_TIMEOUT_S:.0f} s"
     except Exception as err:  # noqa: BLE001 - whatever it is, that's not healthy
         ok, detail = False, type(err).__name__
-    return Health(ok, round((time.monotonic() - started) * 1000, 1), detail)
+    ms = round((time.monotonic() - started) * 1000, 1)
+    return Health(ok, ms, detail, github if isinstance(github, dict) else None)
 
 
 # ---- telling the dispatcher ------------------------------------------------------

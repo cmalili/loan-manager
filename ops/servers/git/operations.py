@@ -523,10 +523,8 @@ class GitOperations:
             if err.code is ErrorCode.NOT_FOUND:
                 return {}
             raise
-        graph: dict[str, tuple[str, ...]] = {}
-        for item in listing if isinstance(listing, list) else []:
-            if item.get("type") != "file" or not item.get("name", "").endswith(".py"):
-                continue
+
+        async def one(item: dict[str, Any]) -> tuple[str, tuple[str, ...]] | None:
             blob = item.get("sha") or f"{ref}:{item['path']}"
             if blob not in self._migrations:  # a blob never changes
                 text = await self.github.get_text(
@@ -534,10 +532,15 @@ class GitOperations:
                     {"ref": ref},
                 )
                 self._migrations[blob] = parse_migration(text)
-            parsed = self._migrations[blob]
-            if parsed is not None:
-                graph[parsed[0]] = parsed[1]
-        return graph
+            return self._migrations[blob]
+
+        files = [
+            item
+            for item in (listing if isinstance(listing, list) else [])
+            if item.get("type") == "file" and item.get("name", "").endswith(".py")
+        ]
+        parsed = await asyncio.gather(*(one(item) for item in files))
+        return {found[0]: found[1] for found in parsed if found is not None}
 
     async def check_conflicts(self, *, pr: int) -> ConflictReport:
         data, _ = await self.service._pr(pr, fresh=True)
@@ -555,9 +558,10 @@ class GitOperations:
         both = sorted(changed & on_base)
         conflicts: list[Conflict] = []
 
-        graph_base, graph_head = await asyncio.gather(
-            self._migration_graph(base_head), self._migration_graph(head)
-        )
+        # One after the other: the head's graph reuses every file it shares with the
+        # base's, and the files within each are read together.
+        graph_base = await self._migration_graph(base_head)
+        graph_head = await self._migration_graph(head)
         after = heads({**graph_base, **graph_head})
         if len(after) > 1:
             added = [
@@ -841,13 +845,13 @@ class GitOperations:
         closed: list[dict[str, Any]] | None = None,
     ) -> tuple[list[StaleBranch], int]:
         """Every stale branch (by name) and how many were kept."""
-        branches = await self._branches()
-        open_heads = {
-            p["head"]["ref"]
-            for p in (await self._open_pulls() if open_prs is None else open_prs)
-        }
-        if closed is None:
-            closed = await self._closed_pulls()
+        if open_prs is None or closed is None:
+            branches, open_prs, closed = await asyncio.gather(
+                self._branches(), self._open_pulls(), self._closed_pulls()
+            )
+        else:
+            branches = await self._branches()
+        open_heads = {p["head"]["ref"] for p in open_prs}
         merged = {
             (p["head"]["ref"], p["head"]["sha"]): p["number"]
             for p in closed
@@ -862,6 +866,21 @@ class GitOperations:
         now = self._clock()
         stale: list[StaleBranch] = []
         kept = 0
+        # Ask for the dates that decide at once; the loop below finds them known.
+        await asyncio.gather(
+            *(
+                self._commit_date(sha)
+                for sha in {
+                    b["commit"]["sha"]
+                    for b in branches
+                    if b["name"] != self.default_branch
+                    and not b.get("protected")
+                    and b["name"] not in open_heads
+                    and (b["name"], b["commit"]["sha"]) not in merged
+                    and (b["name"], b["commit"]["sha"]) not in finished_demos
+                }
+            )
+        )
         for branch in branches:
             name, sha = branch["name"], branch["commit"]["sha"]
             if (
@@ -966,8 +985,8 @@ class GitOperations:
         refs = sorted(
             refs, key=lambda r: _tag_order(r["ref"].removeprefix("refs/tags/"))
         )
-        found = []
-        for ref in refs[-MAX_TAGS:]:
+
+        async def one(ref: dict[str, Any]) -> tuple[str, str, str | None]:
             name = ref["ref"].removeprefix("refs/tags/")
             target = ref["object"]
             sha, when = target["sha"], None
@@ -981,8 +1000,9 @@ class GitOperations:
                         (tag.get("tagger") or {}).get("date"),
                     )
                 sha, when = self._tags[sha]
-            found.append((name, sha, when))
-        return found
+            return name, sha, when
+
+        return list(await asyncio.gather(*(one(ref) for ref in refs[-MAX_TAGS:])))
 
     async def create_release_tag(self, *, sha: str, actor: str | None) -> ReleaseTag:
         store = self._need_store()
@@ -1046,28 +1066,59 @@ class GitOperations:
     async def repo_health(self) -> RepoHealth:
         """Pull requests, merges, branches and releases, for the dashboard and the digest."""
         now = self._clock()
-        open_prs = await self._open_pulls()
-        closed = await self._closed_pulls()
-        stale, kept = await self._stale_scan(
-            days=STALE_DAYS, open_prs=open_prs, closed=closed
+        week, fortnight, month = now - 7 * 86400, now - 14 * 86400, now - 30 * 86400
+        open_prs, closed, commits, tags = await asyncio.gather(
+            self._open_pulls(),
+            self._closed_pulls(),
+            self.github.get_json(
+                f"/repos/{self.repo}/commits",
+                {"sha": self.default_branch, "since": _iso(week), "per_page": 100},
+            ),
+            self._staging_tag_details(),
         )
-
-        shown: list[OpenPullRequest] = []
         oldest_first = sorted(
             open_prs,
             key=lambda p: (
                 p.get("created_at") or p.get("updated_at") or "",
                 p["number"],
             ),
+        )[:MAX_OPEN_SHOWN]
+
+        async def conflicting_now(pr: dict[str, Any]) -> bool | None:
+            if pr.get("draft"):
+                return None
+            # GitHub's test merge comes only with the pull request itself.
+            detail = await self.github.get_json(
+                f"/repos/{self.repo}/pulls/{pr['number']}"
+            )
+            mergeable = detail.get("mergeable")
+            return None if mergeable is None else mergeable is False
+
+        async def release() -> tuple[str | None, str | None, int | None]:
+            if not tags:
+                return None, None, None
+            name, sha, when = tags[-1]
+            found, when = await asyncio.gather(
+                self.github.get_json(
+                    f"/repos/{self.repo}/compare/{sha}...{self.default_branch}"
+                ),
+                _now(when) if when else self._commit_date(sha),
+            )
+            ahead = found.get("status") in ("ahead", "identical")
+            return name, when, int(found.get("ahead_by") or 0) if ahead else None
+
+        (
+            (stale, kept),
+            merge_states,
+            (last_release, last_release_at, since_release),
+        ) = await asyncio.gather(
+            self._stale_scan(days=STALE_DAYS, open_prs=open_prs, closed=closed),
+            asyncio.gather(*(conflicting_now(pr) for pr in oldest_first)),
+            release(),
         )
-        for pr in oldest_first[:MAX_OPEN_SHOWN]:
-            conflicts = None
-            if not pr.get("draft"):  # GitHub's test merge, read one PR at a time
-                detail = await self.github.get_json(
-                    f"/repos/{self.repo}/pulls/{pr['number']}"
-                )
-                mergeable = detail.get("mergeable")
-                conflicts = None if mergeable is None else mergeable is False
+
+        shown: list[OpenPullRequest] = []
+        for pr, conflicts in zip(oldest_first, merge_states, strict=True):
             opened = _parse(pr.get("created_at") or pr.get("updated_at")) or now
             shown.append(
                 OpenPullRequest(
@@ -1099,30 +1150,12 @@ class GitOperations:
             for p in closed
             if (stamp := _parse(p.get("merged_at")))
         ]
-        week, fortnight, month = now - 7 * 86400, now - 14 * 86400, now - 30 * 86400
         durations = [m - c for m, c in merged_at if m >= month and c is not None]
         time_to_merge = {
             name: value
             for name, percent in (("p50", 50), ("p90", 90))
             if (value := _nearest_rank(durations, percent)) is not None
         }
-
-        commits = await self.github.get_json(
-            f"/repos/{self.repo}/commits",
-            {"sha": self.default_branch, "since": _iso(week), "per_page": 100},
-        )
-
-        tags = await self._staging_tag_details()
-        last_release = last_release_at = None
-        since_release = None
-        if tags:
-            name, sha, when = tags[-1]
-            last_release, last_release_at = name, when or await self._commit_date(sha)
-            found = await self.github.get_json(
-                f"/repos/{self.repo}/compare/{sha}...{self.default_branch}"
-            )
-            if found.get("status") in ("ahead", "identical"):
-                since_release = int(found.get("ahead_by") or 0)
 
         kinds = {"merged": 0, "demo": 0, "quiet": 0}
         quiet: list[str] = []
@@ -1158,6 +1191,11 @@ class GitOperations:
         )
         health.summary = _health_summary(health)
         return health
+
+
+async def _now(value: str) -> str:
+    """A value that's already known, where the other branch has to ask."""
+    return value
 
 
 def _health_summary(h: RepoHealth) -> str:

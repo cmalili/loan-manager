@@ -15,8 +15,14 @@ version: 1
 # servers count writes in the ops store and refuse the ones over budget
 # (BUDGET_EXHAUSTED). The freeze switch refuses every write, whatever the
 # budget (FROZEN).
+#
+# calls_per_minute is for every call, reads too, per identity and server (item
+# 16b). A job may use a minute's worth at once; after that, calls over the
+# average are refused (RATE_LIMITED) with the seconds to wait. An agent at work
+# stays well under it; one in a loop doesn't. A role may have its own number.
 limits:
   writes_per_hour: 50
+  calls_per_minute: 60
 
 # Approvals (item 8, docs/ops/approvals.md). Christopher approves in GitHub, in
 # the environment below; the server that does the work checks the approval

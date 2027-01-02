@@ -17,7 +17,8 @@ The ops layer of Loan Manager: MCP servers, agents and tools that operate CI and
 | `../docs/ops/git-operations.md` | Branches, commits, pull requests, conflict checks, merges, branch cleanup and release tags on the `git` server (item 14a) |
 | `../docs/ops/repo-health.md` | The agents' release tags and weekly branch cleanup, repository health on the dashboard and in the digest (item 14b) |
 | `../docs/ops/runbooks/` | Staging runbooks, served by the containers server for incidents ([incident powers](../docs/ops/incident-powers.md)); the incident agent works incidents with them ([staging incidents](../docs/ops/staging-incidents.md)) |
-| `metrics/` | The metrics exporter: CI and delivery metrics written as files for Prometheus ([guide](../docs/ops/pipeline-metrics.md)) |
+| `metrics/` | The metrics exporter: CI and delivery metrics written as files for Prometheus ([guide](../docs/ops/pipeline-metrics.md)); each tool's latency from the audit logs in `latency.py` ([guide](../docs/ops/performance.md)) |
+| `bench/` | The load test: two versions of the servers side by side, against a stand-in GitHub ([guide](../docs/ops/performance.md)) |
 | `console/bridge.py` | Connects the Claude desktop app (the operator console) to a server |
 | `console/call.py` | Calls a server as any identity, from the command line (testing access rules) |
 | `tests/` | Unit and protocol tests; fixtures recorded from real CI runs |
