@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx2
+from starlette.responses import JSONResponse
 
 from ops.agents.config import AgentSettings
 from ops.agents.monitoring import (
@@ -91,6 +92,11 @@ class Router(httpx2.AsyncBaseTransport):
         if request.url.port in self.down:
             raise httpx2.ConnectError("connection refused", request=request)
         return await self.transports[request.url.port].handle_async_request(request)
+
+
+async def healthy(scope: Any, receive: Any, send: Any) -> None:
+    """A server of which only /healthz matters."""
+    await JSONResponse({"status": "ok"})(scope, receive, send)
 
 
 def groups_answer(
@@ -482,6 +488,62 @@ class MonitoringAgentTests(StoreTestCase):
             report.errors[0].startswith("list_approvals: SERVER_DOWN"), report.errors
         )
 
+    async def test_a_server_that_stays_down_gets_one_push_and_one_when_its_back(
+        self,
+    ) -> None:
+        """Item 16a. Only cicd and monitoring run in this test; git, containers
+        and iac count as up through their health checks."""
+        up = {port: httpx2.ASGITransport(app=healthy) for port in (18102, 18104, IAC)}
+        folder = self.tmp / "connections"
+        start = time.time()
+
+        async def cycle(minute: int, down: set[int] | None = None) -> Report:
+            async with (
+                running_app(self.cicd) as cicd,
+                running_app(self.monitoring) as monitoring,
+            ):
+                router = Router({CICD: cicd, MONITORING: monitoring}, down)
+                router.transports |= up
+                return await handle(
+                    self.settings,
+                    use_ai=False,
+                    ledger=self.ledger,
+                    transport=router,
+                    clock=lambda: start + minute * 60,
+                    connections=folder,
+                )
+
+        # Everything works; then one failed look, as in a restart.
+        self.assertEqual((await cycle(0)).servers, [])
+        self.assertEqual((await cycle(5, {18104})).servers, [])
+        self.assertEqual((await cycle(10)).servers, [])
+        # containers stops for good. Nobody calls it, so only the looks count.
+        for minute in (20, 25):
+            self.assertEqual((await cycle(minute, {18104})).servers, [])
+        report = await cycle(30, {18104})
+        self.assertEqual((report.servers, report.errors), (["containers down"], []))
+        self.assertIn("servers: containers down", report.summary)
+        for minute in (35, 40, 45):
+            self.assertEqual((await cycle(minute, {18104})).servers, [])
+        (push,) = self.ntfy.messages
+        self.assertIn("The containers server isn't working", push["title"])
+        self.assertIn(
+            "It has failed for 10 min (nothing is listening)", push["message"]
+        )
+        self.assertEqual(push["priority"], 4)
+
+        # One good look isn't "works again" yet: a second one is, or a real answer.
+        self.assertEqual((await cycle(50)).servers, [])
+        report = await cycle(55)
+        self.assertEqual((report.servers, report.errors), (["containers back"], []))
+        self.assertEqual((await cycle(60)).servers, [])
+        self.assertEqual(len(self.ntfy.messages), 2)
+        self.assertIn("works again", self.ntfy.messages[1]["title"])
+        # A new outage is a new push.
+        for minute in (70, 75, 80):
+            report = await cycle(minute, {18104})
+        self.assertEqual(report.servers, ["containers down"])
+
     async def test_a_failed_push_is_an_error_and_goes_out_next_run(self) -> None:
         self.backend_down()
         self.ntfy.down = True
@@ -618,6 +680,7 @@ class MonitoringAgentTests(StoreTestCase):
         self.assertIn("(trigger_pipeline feature/x)", digest["message"])
         # No iac server in this test: the line says so, and the digest goes out.
         self.assertIn("Drift: unknown (", digest["message"])
+        self.assertIn("Servers failing: git (0 min)", digest["message"])
         self.assertEqual(first.digest, f"digest:{today.date().isoformat()}")
         self.assertEqual((await self.agent(settings=morning)).digest, None)
         self.assertEqual(len(self.ntfy.messages), 1)

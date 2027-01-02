@@ -32,6 +32,7 @@ flowchart LR
 | Every alert of a push has stopped | The first run after | A `Resolved:` push (at most priority 3), and a status entry on the incident: "Cleared by 08:41 UTC". The incident stays open; resolving it is the incident agent's job (item 13b, [guide](staging-incidents.md)) or Christopher's |
 | An agent asked for an approval | The first run after the request | `Approval needed: Deploy of commit abc1234 waits for you` (priority 4); tapping it opens the approval run in GitHub. One reminder if it still waits after 4 hours. His own console's requests get none: he made them |
 | A security alert in an audit log (5 refusals or rejected keys by one identity within 5 minutes, item 4) | The first run after | `Security: Rejected keys: unknown on monitoring` (priority 4), with where to look |
+| One of the five servers hasn't worked for 10 minutes (item 16a, [guide](resilience.md)) | The first run after | `The containers server isn't working` (priority 4), once per outage, and a `Resolved:` push when it works again. Not for the monitoring server itself: then the run fails, and Healthchecks.io emails |
 | Once a day | The first run after 8:00 (local time) | `Digest: lm-ops on Mon Dec 21` (priority 3): medium and low alerts firing, open incidents, approvals waiting, what was sent in the last day, delivery numbers |
 | A critical alert was pushed while GitHub failed | A later run, while it still fires | The incident opens then, without a second push. Not if one was already opened for that outage, so an incident Christopher closes by hand stays closed |
 | The run itself failed, or runs stopped | At once (failed) or after 15 minutes (stopped) | Healthchecks.io's email: the check is down, with the run's summary |
@@ -48,6 +49,7 @@ The agent keeps no state of its own. What it has sent is the monitoring server's
 | `resolved:<the same>` | The push saying they cleared |
 | `approval:apr-46a127ae504d`, `approval:apr-46a127ae504d:reminder` | The approval push and its reminder |
 | `security:monitoring:2026-12-22T07:03:16.190Z` | One security alert line |
+| `server-down:containers@1767229200`, `server-back:containers@1767229200` | One outage of a server, named with the time it began, and its end |
 | `digest:2026-12-21` | That day's digest |
 
 Each run reads the last 7 days of the record. An alert whose start time is in a key has been told; if it stops and fires again, its new start time makes a new key and a new push. The server de-dupes too: the agent asks it to send each of these keys at most once a week (the digest's once in two days), and the monitor's budget of 30 writes an hour caps everything else (D58, item 7).
@@ -215,7 +217,7 @@ INC="--url http://127.0.0.1:18103/mcp --key-file $HOME/.config/lm-ops/keys/incid
 | The dispatcher won't start: `LM_OPS_EVENTS_HEALTHCHECKS_URL_FILE ... readable by other users` | `chmod 600 ~/.config/lm-ops/healthchecks.url` |
 | `... should hold the check's ping URL` | The file must hold only the URL, `https://hc-ping.com/...`; save it again (step 6) |
 | Healthchecks shows the check down with `error: check_alert_status: ...` | Prometheus isn't answering (`docker ps --filter name=lmops-prometheus`) |
-| `error: list_approvals: SERVER_DOWN` | The cicd server isn't running; alerts still go out, approvals wait until it's back |
+| `error: list_approvals: SERVER_DOWN` or `SERVER_UNAVAILABLE` | The cicd server isn't running; alerts still go out, approvals wait until it's back |
 | Down with `paused: the freeze switch is on` | Expected while frozen: `python -m ops.events freeze off` |
 | A push you expected didn't come | `$M --dry-run` says what the agent sees; `get_notifications` (console) says what was sent. Pending alerts, medium ones and your own approval requests aren't pushed |
 

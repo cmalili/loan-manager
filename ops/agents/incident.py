@@ -43,6 +43,7 @@ from ops.agents.mcp import (
     correlation_id,
 )
 from ops.agents.model import function_tool
+from ops.agents.resilience import exit_code
 from ops.agents.runtime import Limits, run_tool_loop
 from ops.agents.spend import SpendLedger, usd
 from ops.common.keys import read_key_file
@@ -482,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.json
                 else incident_staging.render(staged)
             )
-            return 1 if (staged.error or staged.retry) else 0
+            return exit_code(1 if (staged.error or staged.retry) else 0)
         report = asyncio.run(
             handle(
                 settings,
@@ -497,14 +498,15 @@ def main(argv: list[str] | None = None) -> int:
         print(err, file=sys.stderr)
         return 2
     except SessionError as err:
-        print(f"{err.code}: {err.message}\nFix: {err.remediation}", file=sys.stderr)
-        return 2
+        # One line: the dispatcher keeps the last one as the event's outcome.
+        print(f"{err.code}: {err.message} {err.remediation}", file=sys.stderr)
+        return exit_code(2)
     print(
         json.dumps(asdict(report), indent=2, default=str)
         if args.json
         else render(report)
     )
-    return 1 if report.error else 0
+    return exit_code(1 if report.error else 0)
 
 
 if __name__ == "__main__":
