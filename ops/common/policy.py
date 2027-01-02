@@ -45,6 +45,8 @@ READ_TAG = "@read"
 # The server that knows the fact provides it; until then the condition denies.
 CONDITIONS = frozenset({"freeze_off", "master_green", "incident_open"})
 
+DEFAULT_CALLS_PER_MINUTE = 60
+MAX_CALLS_PER_MINUTE = 6000
 MAX_WRITES_PER_HOUR = 1000
 _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 _NAME = re.compile(r"^[a-z][a-z0-9_-]{1,63}$")
@@ -86,6 +88,7 @@ class Policy:
         self._resolved: dict[str, dict[str, dict[str, list[Grant]]]] = {}
         self._writes_per_hour: dict[str, int] = {}
         self.all_writes_per_hour = 0
+        self._calls_per_minute: dict[str, int] = {}
         self.approvals = ApprovalSettings()
         self._load(data, source)
 
@@ -118,7 +121,10 @@ class Policy:
         }
         if unknown_top:
             fail(f"unknown keys {sorted(unknown_top)}")
-        self.all_writes_per_hour = self._limit(data.get("limits"), "`limits`", fail)
+        self.all_writes_per_hour, calls = self._limits(
+            data.get("limits"), "`limits`", fail
+        )
+        default_calls = DEFAULT_CALLS_PER_MINUTE if calls is None else calls
         self.approvals = self._approvals(data.get("approvals"), fail)
         roles = data.get("roles")
         if not isinstance(roles, dict) or not roles:
@@ -131,9 +137,10 @@ class Policy:
             unknown = set(body) - {"description", "inherits", "grants", "limits"}
             if unknown:
                 fail(f"role {role}: unknown keys {sorted(unknown)}")
-            self._writes_per_hour[role] = self._limit(
+            self._writes_per_hour[role], calls = self._limits(
                 body.get("limits"), f"role {role}: `limits`", fail
             )
+            self._calls_per_minute[role] = default_calls if calls is None else calls
             inherits = body.get("inherits", [])
             if not isinstance(inherits, list) or any(
                 parent not in roles for parent in inherits
@@ -187,22 +194,28 @@ class Policy:
         return ApprovalSettings(threshold, hours, tuple(approvers), environment)
 
     @staticmethod
-    def _limit(limits: Any, where: str, fail: Callable[[str], None]) -> int:
-        """`writes_per_hour` from a limits mapping; absent means no writes."""
+    def _limits(
+        limits: Any, where: str, fail: Callable[[str], None]
+    ) -> tuple[int, int | None]:
+        """(`writes_per_hour`, `calls_per_minute`) from a limits mapping. Absent
+        means no writes, and the default number of calls (None)."""
         if limits is None:
-            return 0
-        if not isinstance(limits, dict) or set(limits) - {"writes_per_hour"}:
-            fail(f"{where} must be a mapping with `writes_per_hour`")
-        value = limits.get("writes_per_hour", 0)
-        if (
-            not isinstance(value, int)
-            or isinstance(value, bool)
-            or not 0 <= value <= MAX_WRITES_PER_HOUR
-        ):
-            fail(
-                f"{where}: writes_per_hour must be a whole number from 0 to {MAX_WRITES_PER_HOUR}"
-            )
-        return value
+            return 0, None
+        bounds = {
+            "writes_per_hour": (0, MAX_WRITES_PER_HOUR),
+            "calls_per_minute": (1, MAX_CALLS_PER_MINUTE),
+        }
+        if not isinstance(limits, dict) or set(limits) - set(bounds):
+            fail(f"{where} must be a mapping with {' or '.join(map(repr, bounds))}")
+        for name, value in limits.items():
+            low, high = bounds[name]
+            if (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or not low <= value <= high
+            ):
+                fail(f"{where}: {name} must be a whole number from {low} to {high}")
+        return limits.get("writes_per_hour", 0), limits.get("calls_per_minute")
 
     @staticmethod
     def _parse_grants(
@@ -298,6 +311,11 @@ class Policy:
         """The identity's hourly write budget (its role's); 0 means no writes."""
         role = self.role_of(identity)
         return self._writes_per_hour.get(role, 0) if role else 0
+
+    def calls_per_minute(self, identity: str | None) -> int:
+        """How many calls a minute the identity may make on each server."""
+        role = self.role_of(identity)
+        return self._calls_per_minute.get(role or "", DEFAULT_CALLS_PER_MINUTE)
 
     def _matching(
         self, role: str, server: str, kind: str, name: str, read_only: bool

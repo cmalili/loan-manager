@@ -20,7 +20,8 @@ The dispatcher starts it every 5 minutes (event monitor_staging). Each run:
 3. Approvals waiting for Christopher (cicd's list_approvals) get a push, and a
    reminder after LM_OPS_MONITOR_REMIND_AFTER_H hours. His own console's
    requests don't: he made them.
-4. Security alerts in the audit logs (bursts of refusals or rejected keys).
+4. Security alerts in the audit logs (bursts of refusals, rejected keys or
+   calls over the limit).
 5. The servers themselves (item 16a): one that hasn't worked for 10 minutes
    gets a push, and another when it's back. This agent needs the monitoring
    server to say anything; when that one is down, the run fails and
@@ -95,6 +96,12 @@ WEEK_MIN = 7 * 24 * 60  # a key covering an alert or an approval is sent once
 MAX_KEY = 200  # send_alert's key length
 MAX_RESOLVED = 5  # per run
 SERVER_DOWN_AFTER_S = 600  # a restart or an update isn't worth a push
+# A security alert's name begins with its kind: what to call it, and what it may mean.
+_ALERTS = (
+    ("refused", ("Refused calls", "A confused or manipulated agent")),
+    ("rate_limited", ("Too many calls", "An agent in a loop (item 16b)")),
+    ("", ("Rejected keys", "Someone guessing keys, or an expired one")),
+)
 MAX_SECURITY = 3  # per run; the rest come next run
 CONSOLE = "operator-console"
 _PREFIX = re.compile(r"^(Critical|High|Medium|Low|Resolved|Security|Digest|Test): ")
@@ -677,18 +684,17 @@ class Cycle:
             self.report.security.append(
                 f"{alert['alert']} by {alert['identity']} on {alert['server']}"
             )
-            what = (
-                "Refused calls"
-                if alert["alert"].startswith("refused")
-                else "Rejected keys"
+            what, why = next(
+                (words for kind, words in _ALERTS if alert["alert"].startswith(kind)),
+                _ALERTS[-1][1],
             )
             await self.notify(
                 severity="high",
                 kind="security",
                 title=f"{what}: {alert['identity']} on {alert['server']}"[:120],
                 message=(
-                    f"{alert['count']} in {alert['window_s']} s at {alert['at']}. A confused or "
-                    "manipulated agent, or someone guessing keys: check the server's audit log "
+                    f"{alert['count']} in {alert['window_s']} s at {alert['at']}. {why}: "
+                    "check the server's audit log "
                     f"(~/.local/state/lm-ops/audit/{alert['server']}.jsonl)."
                 ),
                 key=key,

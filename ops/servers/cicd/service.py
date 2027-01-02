@@ -476,13 +476,16 @@ class CicdService:
             params["branch"] = name
         runs, fresh = await self._runs(params, workflow)
         freshness.append(fresh)
-        summaries = []
-        for run in runs[:limit]:
-            jobs = None
-            if include_jobs:
-                jobs, jobs_fresh = await self._jobs(run)
-                freshness.append(jobs_fresh)
-            summaries.append(self._run_summary(run, jobs))
+        runs = runs[:limit]
+        job_lists: list[Any] = [None] * len(runs)
+        if include_jobs:
+            found = await asyncio.gather(*(self._jobs(run) for run in runs))
+            job_lists = [jobs for jobs, _ in found]
+            freshness.extend(jobs_fresh for _, jobs_fresh in found)
+        summaries = [
+            self._run_summary(run, jobs)
+            for run, jobs in zip(runs, job_lists, strict=True)
+        ]
         if target.kind == "branch" and summaries:
             target.head_sha = summaries[0].commit_sha
         return PipelineStatus(

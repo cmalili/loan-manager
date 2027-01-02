@@ -80,6 +80,8 @@ flowchart LR
 | operator, poller | 0 (they have no write grants) |
 | all identities together | 50 |
 
+Apart from the budgets, every call counts against a limit per minute ([guide](performance.md#the-call-limit)).
+
 A write over budget is refused with `BUDGET_EXHAUSTED` and `retry_after_s`. If the store can't be reached, every write is refused and reads go on (fail closed). A server that starts without the store says so at startup and in `--check`.
 
 **Client configuration.** Each agent's env file is its MCP client configuration: identity, key file, one endpoint per server (`LM_OPS_CICD_URL`, `LM_OPS_GIT_URL`) and, new in this item, how long to wait for one answer (`LM_OPS_CICD_TIMEOUT_S`, `LM_OPS_GIT_TIMEOUT_S`, default 120 seconds). One connection per server per job carries the agent's key and the job's correlation ID. Retries and circuit breakers come in item 16.

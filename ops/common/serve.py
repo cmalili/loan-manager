@@ -6,6 +6,7 @@ builds its MCP server differ. `run_server` does the rest:
 - `--env-file` settings (LM_OPS_* variables override them), checked at startup;
 - identities and policy from files no other user can write, reloaded on change;
 - one audit log per server, with security alerts on bursts of refusals;
+- a limit on each identity's calls a minute (item 16b);
 - stateless streamable HTTP (decision D14), on the loopback address only.
 """
 
@@ -27,9 +28,12 @@ from ops.common.auth import Identity, KeyVerifier, expiring, load_identities
 from ops.common.github import AppInstallationAuth, GitHubAuth, StaticTokenAuth
 from ops.common.guard import WriteGuard
 from ops.common.policy import Policy
+from ops.common.ratelimit import RateLimiter
 from ops.common.reloading import ReloadingFile, check_trusted_file
 from ops.common.settings import ConfigError, ServerSettings, load_env
 from ops.common.store import Store, StoreSettings, status_line
+
+KEPT_STORE_CONNECTIONS = 4
 
 
 def describe_access(identities: Iterable[Identity], policy: Policy) -> list[str]:
@@ -105,7 +109,11 @@ def run_server(
         logging.getLogger("httpx2").setLevel(logging.WARNING)
     for note in describe_access(identities.values(), policy):
         logging.warning(note)
-    store = Store(settings.store or StoreSettings(), application=f"lm-ops-{name}")
+    store = Store(
+        settings.store or StoreSettings(),
+        application=f"lm-ops-{name}",
+        keep=0 if args.check else KEPT_STORE_CONNECTIONS,
+    )
     if args.check:
         names = sorted({identity.name for identity in identities.values()})
         roles = ", ".join(
@@ -166,7 +174,12 @@ def run_server(
         audit=audit,
         policy=policy_file.get,
         monitor=monitor,
-        guard=WriteGuard(store, name, policy_file.get),
+        guard=WriteGuard(
+            store,
+            name,
+            policy_file.get,
+            limiter=RateLimiter(store, name, policy_file.get),
+        ),
         base_url=settings.base_url,
     )
     # Stateless: no session lives in this process, so any copy of the server can

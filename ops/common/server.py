@@ -22,11 +22,22 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import CallToolResult, TextContent
 from pydantic import ValidationError
 
+from ops import VERSION
 from ops.common.errors import ErrorCode, OpsError, from_validation_error
+from ops.common.github import GitHubClient
 
 logger = logging.getLogger(__name__)
 
 F = TypeVar("F", bound=Callable[..., Any])
+
+
+def health(server: str, github: GitHubClient | None) -> dict[str, Any]:
+    """What /healthz answers: no secrets, no upstream calls. `github` says how
+    many requests GitHub still allows, as of its last answer (item 16b)."""
+    answer: dict[str, Any] = {"status": "ok", "server": server, "version": VERSION}
+    if github is not None:
+        answer["github"] = github.quota.describe()
+    return answer
 
 
 def _causes(exc: BaseException) -> Iterator[BaseException]:

@@ -31,7 +31,7 @@ from ops.common.auth import KeyVerifier, current_identity
 from ops.common.guard import WriteGuard
 from ops.common.inputs import Reason
 from ops.common.policy import Policy
-from ops.common.server import OpsMCPServer
+from ops.common.server import OpsMCPServer, health
 from ops.servers.monitoring.models import (
     AlertStatus,
     DeliveryMetrics,
@@ -649,8 +649,6 @@ def build_server(
 
     @server.custom_route("/healthz", methods=["GET"])
     async def healthz(request: Request) -> JSONResponse:
-        return JSONResponse(
-            {"status": "ok", "server": "monitoring", "version": VERSION}
-        )
+        return JSONResponse(health("monitoring", service.incident_repo.github))
 
     return server

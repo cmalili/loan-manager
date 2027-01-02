@@ -1371,7 +1371,7 @@ class MonitoringService:
         return files
 
     async def security_alerts(self, *, since_minutes: int) -> SecurityAlertList:
-        """The audit logs' security_alert lines (bursts of refusals or rejected keys)."""
+        """The audit logs' security_alert lines (bursts of refusals, rejected keys, calls over the limit)."""
         now = self._clock()
         since = now - since_minutes * 60
 

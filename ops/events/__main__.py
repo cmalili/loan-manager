@@ -42,8 +42,8 @@ def _settings(env_file: Path | None) -> EventsSettings:
     return load_events_settings(load_env(env_file, os.environ))
 
 
-def _store(settings: EventsSettings, application: str) -> Store:
-    return Store(settings.store, application=f"lm-ops-{application}")
+def _store(settings: EventsSettings, application: str, *, keep: int = 0) -> Store:
+    return Store(settings.store, application=f"lm-ops-{application}", keep=keep)
 
 
 def _when(value: datetime | None) -> str:
@@ -195,7 +195,7 @@ def cmd_receiver(settings: EventsSettings) -> int:
     except (ValueError, OSError) as err:
         print(err, file=sys.stderr)
         return 2
-    store = _store(settings, "receiver")
+    store = _store(settings, "receiver", keep=2)
     if problem := store.setup_problem():
         print(f"Ops store: {problem}", file=sys.stderr)
         return 2
@@ -222,7 +222,7 @@ def cmd_receiver(settings: EventsSettings) -> int:
 async def cmd_dispatcher(settings: EventsSettings) -> int:
     from ops.events.dispatcher import Dispatcher
 
-    store = _store(settings, "dispatcher")
+    store = _store(settings, "dispatcher", keep=2)
     await store.require_schema()
     dispatcher = Dispatcher(
         settings, store, AuditLog(settings.audit_dir, "events-dispatcher")
@@ -240,7 +240,10 @@ async def cmd_dispatcher(settings: EventsSettings) -> int:
         handlers,
         settings.poll_every_s,
     )
-    await dispatcher.run()
+    try:
+        await dispatcher.run()
+    finally:
+        await store.aclose()
     return 0
 
 

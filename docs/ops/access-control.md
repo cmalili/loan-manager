@@ -80,6 +80,8 @@ All roles inherit `ci-reader` (pipeline status, workflow definitions, release do
 
 **Write budgets and the freeze switch (item 7).** Before any write runs, the server checks two things in the ops store, whatever the grants say: the freeze switch (on: every write is refused with `FROZEN`), then the hourly budgets in `ops/policy.yaml`. Each role's `limits: {writes_per_hour: N}` caps its identities, and the top-level `limits` caps all identities together (50). A role without a limit may not write at all, and limits aren't inherited. A write over budget is refused with `BUDGET_EXHAUSTED` and the seconds until one fits. If the store can't be reached, writes are refused and reads go on (fail closed). Refused writes never run and aren't counted. In the audit log a freeze refusal is `outcome: refused` with `error_code: FROZEN`; unlike a policy refusal, it doesn't count toward a security alert. Details in [`events.md`](events.md).
 
+**Calls a minute (item 16b).** Before the grants are even looked at, every tool call, resource read and prompt takes a token from the caller's bucket: 60 a minute per identity and server (`calls_per_minute` under `limits`). Over that, the answer is `RATE_LIMITED` with the seconds to wait, and nothing ran. Guide: [`performance.md`](performance.md#the-call-limit).
+
 **Changing the policy.** Edit `ops/policy.yaml` in a pull request. A running server notices the change within a second and applies it, no restart needed. A change that doesn't parse or validate is rejected, the last good version stays in force, and the rejection is written to the audit log. To roll back, revert the commit. Every audit line carries `policy_version` (the first 12 characters of the file's SHA-256), so you can tell which rules decided each call.
 
 ## Keys

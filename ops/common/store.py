@@ -14,14 +14,17 @@ It runs as a container under `lmops` (docs/ops/events.md) and listens on
   LM_OPS_STORE_USER           default lmops_ops
   LM_OPS_STORE_PASSWORD_FILE  default ~/.config/lm-ops/ops-store.password (mode 600)
 
-Each operation opens its own short connection: traffic is a few writes a
-minute, and nothing has to notice a dropped connection or a restarted
-database. A process that can't reach the store keeps reading but refuses
+The servers keep up to 4 connections open between operations (`keep`, item
+16b): a new one costs about 7 ms with the password check, a kept one 0.3. If the
+database restarted meanwhile, the first thing sent on a kept connection fails
+and a new one takes its place. Short-lived commands open one per operation.
+ A process that can't reach the store keeps reading but refuses
 writes (fail closed, ops/common/guard.py).
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -31,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 
 from ops.common.settings import private_file_problem
@@ -238,6 +242,22 @@ SCHEMA: list[tuple[int, str]] = [
         CREATE INDEX platform_plans_recent ON platform_plans (created_at DESC);
         """,
     ),
+    (
+        9,
+        """
+        -- Item 16b: one token bucket per identity and server, for the calls a
+        -- minute in ops/policy.yaml. Unlogged: cheap to update on every call,
+        -- and after a crash everyone simply starts with a full bucket.
+        CREATE UNLOGGED TABLE rate_buckets (
+            identity text             NOT NULL,
+            server   text             NOT NULL,
+            tokens   double precision NOT NULL,
+            allowed  boolean          NOT NULL,
+            at       timestamptz      NOT NULL,
+            PRIMARY KEY (identity, server)
+        );
+        """,
+    ),
 ]
 LATEST = SCHEMA[-1][0]
 
@@ -294,9 +314,20 @@ class FreezeState:
 
 
 class Store:
-    def __init__(self, settings: StoreSettings, *, application: str = "lm-ops") -> None:
+    def __init__(
+        self,
+        settings: StoreSettings,
+        *,
+        application: str = "lm-ops",
+        keep: int = 0,
+    ) -> None:
+        """`keep`: connections to hold open between operations (long-running
+        processes only; whoever sets it calls `aclose` when it's done)."""
         self.settings = settings
         self.application = application
+        self.keep = keep
+        self._idle: list[psycopg.AsyncConnection[Any]] = []
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def setup_problem(self) -> str | None:
         """Why the store can't be used at all (no password file), or None."""
@@ -318,8 +349,65 @@ class Store:
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[psycopg.AsyncCursor[Any]]:
         """One connection and one transaction; committed unless the block raises."""
+        conn, transaction = await self._begin()
         try:
-            conn = await psycopg.AsyncConnection.connect(
+            try:
+                async with conn.cursor() as cur:
+                    yield cur
+            except BaseException as err:
+                await transaction.__aexit__(type(err), err, err.__traceback__)
+                raise
+            await transaction.__aexit__(None, None, None)
+        except psycopg.Error as err:
+            raise StoreError(f"ops store error: {type(err).__name__}: {err}") from err
+        finally:
+            await self._done_with(conn)
+
+    async def _begin(self) -> tuple[psycopg.AsyncConnection[Any], Any]:
+        """A connection with an open transaction. A kept connection whose BEGIN
+        fails is gone (the database restarted); nothing ran on it, so another
+        one is as good."""
+        while (conn := self._kept()) is not None:
+            transaction = conn.transaction()
+            try:
+                await transaction.__aenter__()
+                return conn, transaction
+            except psycopg.Error:
+                await conn.close()
+        conn = await self._connect()
+        transaction = conn.transaction()
+        try:
+            await transaction.__aenter__()
+        except psycopg.Error as err:
+            await conn.close()
+            raise StoreError(f"ops store error: {type(err).__name__}: {err}") from err
+        return conn, transaction
+
+    async def statement(self, query: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        """One statement on its own, in a single round trip; returns its row.
+        Only for a statement that may run twice: it's sent again if a kept
+        connection turns out to be gone."""
+        while True:
+            conn = self._kept()
+            fresh = conn is None
+            if conn is None:
+                conn = await self._connect()
+            try:
+                cur = await conn.execute(query, params)  # type: ignore[arg-type]
+                row = await cur.fetchone()
+                assert row is not None
+                return row
+            except psycopg.Error as err:
+                if fresh or not conn.closed:
+                    raise StoreError(
+                        f"ops store error: {type(err).__name__}: {err}"
+                    ) from err
+            finally:
+                await self._done_with(conn)
+
+    async def _connect(self) -> psycopg.AsyncConnection[Any]:
+        try:
+            return await psycopg.AsyncConnection.connect(
                 host=self.settings.host,
                 port=self.settings.port,
                 dbname=self.settings.dbname,
@@ -328,20 +416,31 @@ class Store:
                 connect_timeout=CONNECT_TIMEOUT_S,
                 application_name=self.application[:60],
                 row_factory=dict_row,
+                autocommit=True,  # `transaction` opens each one explicitly
             )
         except psycopg.Error as err:
             raise StoreError(
                 f"can't reach the ops store at {self.settings.describe()} "
                 f"({type(err).__name__})"
             ) from err
-        try:
-            async with conn.transaction():
-                async with conn.cursor() as cur:
-                    yield cur
-        except psycopg.Error as err:
-            raise StoreError(f"ops store error: {type(err).__name__}: {err}") from err
-        finally:
+
+    def _kept(self) -> psycopg.AsyncConnection[Any] | None:
+        if self._loop is not asyncio.get_running_loop():
+            self._idle, self._loop = [], asyncio.get_running_loop()
+        return self._idle.pop() if self._idle else None
+
+    async def _done_with(self, conn: psycopg.AsyncConnection[Any]) -> None:
+        clean = (
+            not conn.closed and conn.info.transaction_status is TransactionStatus.IDLE
+        )
+        if clean and len(self._idle) < self.keep:
+            self._idle.append(conn)
+        else:
             await conn.close()
+
+    async def aclose(self) -> None:
+        while self._idle:
+            await self._idle.pop().close()
 
     # ---- schema ------------------------------------------------------------
 

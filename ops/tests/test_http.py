@@ -107,7 +107,11 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         async with running_app(self.server) as app, http_client(app) as http:
             response = await http.get("/healthz")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(set(response.json()), {"status", "server", "version"})
+        answer = response.json()
+        github = answer.pop("github")  # how many requests are left, only numbers
+        self.assertEqual(set(github), {"limit", "remaining", "paused_s"})
+        self.assertTrue(all(v is None or isinstance(v, int) for v in github.values()))
+        self.assertEqual(set(answer), {"status", "server", "version"})
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ from ops.common.inputs import (
     WorkflowFile,
 )
 from ops.common.policy import Policy
-from ops.common.server import OpsMCPServer, resource_errors
+from ops.common.server import OpsMCPServer, health, resource_errors
 from ops.servers.cicd.approvals import ApprovalService
 from ops.servers.cicd.models import (
     ActionResult,
@@ -564,6 +564,6 @@ def build_server(
     @server.custom_route("/healthz", methods=["GET"])
     async def healthz(request: Request) -> JSONResponse:
         # Liveness only, no secrets and no upstream calls. Not behind the key check.
-        return JSONResponse({"status": "ok", "server": "cicd", "version": VERSION})
+        return JSONResponse(health("cicd", service.github))
 
     return server

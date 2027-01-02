@@ -44,7 +44,7 @@ from ops.common.errors import ErrorCode, OpsError
 from ops.common.guard import WriteGuard
 from ops.common.inputs import BranchName, GitRef, HeadSha, PrNumber, Reason, RepoPath
 from ops.common.policy import Policy
-from ops.common.server import OpsMCPServer, resource_errors
+from ops.common.server import OpsMCPServer, health, resource_errors
 from ops.scanners.rules import RULES
 from ops.servers.git.models import (
     BranchCreated,
@@ -678,6 +678,6 @@ def build_server(
 
     @server.custom_route("/healthz", methods=["GET"])
     async def healthz(request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "server": "git", "version": VERSION})
+        return JSONResponse(health("git", service.github))
 
     return server

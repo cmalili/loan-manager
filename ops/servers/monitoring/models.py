@@ -235,7 +235,9 @@ class NotificationList(BaseModel):
 class SecurityAlert(BaseModel):
     at: str
     server: str = Field(description="The server whose audit log recorded it")
-    alert: str = Field(description="refused_burst or rejected_key_burst")
+    alert: str = Field(
+        description="refused_burst, rate_limited_burst or authentication_rejected_burst"
+    )
     identity: str = Field(description="Who was refused, or unknown for a rejected key")
     count: int
     window_s: int

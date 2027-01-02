@@ -26,6 +26,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from ops.agents.resilience import (
     CLOSED,
@@ -63,6 +64,12 @@ class ServerState:
         return max(0.0, now - since)
 
 
+def _any(urls: dict[str, str]) -> str:
+    """One address, if all servers are on the same host (one client for all)."""
+    hosts = {urlsplit(url).hostname for url in urls.values()}
+    return next(iter(urls.values()), "") if len(hosts) == 1 else ""
+
+
 async def look_at(
     urls: dict[str, str],
     *,
@@ -84,7 +91,7 @@ async def look_at(
             breaker.worked()  # healthy twice in a row, and no failed call between
         return ServerState(name, health, breaker.read())
 
-    async with health_client(transport) as http:
+    async with health_client(transport, url=_any(urls)) as http:
         return list(await asyncio.gather(*(one(n, u) for n, u in urls.items())))
 
 
@@ -98,7 +105,7 @@ async def view(urls: dict[str, str], folder: Path) -> list[ServerState]:
             CircuitBreaker(url, folder=folder).read(),
         )
 
-    async with health_client() as http:
+    async with health_client(url=_any(urls)) as http:
         return list(await asyncio.gather(*(one(n, u) for n, u in urls.items())))
 
 
@@ -112,10 +119,19 @@ def _length(seconds: float) -> str:
     return f"{seconds / 60:.0f} min" if seconds < 5400 else f"{seconds / 3600:.1f} h"
 
 
+def _github_left(quota: dict[str, int | None] | None) -> str:
+    """Requests GitHub still allows the server this hour, as of its last answer."""
+    if not quota or quota.get("limit") is None:
+        return "-"  # it hasn't asked GitHub anything yet
+    if quota.get("paused_s"):
+        return f"paused {quota['paused_s']} s"
+    return f"{quota.get('remaining')}/{quota['limit']}"
+
+
 def render(states: list[ServerState], now: float) -> str:
     header = (
         f"{'server':<11} {'answers':<25} {'circuit':<10} {'failures':>8}  "
-        f"{'down since':<10}  {'next check':<10}  note"
+        f"{'down since':<10}  {'next check':<10}  {'GitHub left':<13}  note"
     )
     lines = [header, "-" * len(header)]
     for state in states:
@@ -141,7 +157,8 @@ def render(states: list[ServerState], now: float) -> str:
         shown = circuit.state.upper() if circuit.state != CLOSED else CLOSED
         lines.append(
             f"{state.name:<11} {answers:<25} {shown:<10} {circuit.failures:>8}  "
-            f"{_clock_time(circuit.down_since):<10}  {next_check:<10}  {note}".rstrip()
+            f"{_clock_time(circuit.down_since):<10}  {next_check:<10}  "
+            f"{_github_left(state.health.github):<13}  {note}".rstrip()
         )
     return "\n".join(lines)
 

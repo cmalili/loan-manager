@@ -9,8 +9,8 @@ Lesson: Security and Access Control in MCP, "Comprehensive Audit Logging".
   write of a new day, the previous day's file is gzipped as
   `<server>-YYYY-MM-DD.jsonl.gz`; archives past the retention period
   (90 days by default) are deleted.
-- Real-time monitoring: a burst of refusals or rejected keys writes a
-  `security_alert` line and a warning in the server log (item 12 turns these
+- Real-time monitoring: a burst of refusals, rejected keys or calls over the
+  limit (an agent in a loop) writes a `security_alert` line and a warning in the server log (item 12 turns these
   into notifications).
 
 Writes are synchronous on purpose: at this volume an audit line costs well
@@ -38,7 +38,7 @@ from typing import Any
 from mcp.shared.exceptions import MCPError
 
 from ops.common import errors
-from ops.common.access import FORBIDDEN
+from ops.common.access import FORBIDDEN, LIMITED
 from ops.common.auth import current_identity
 from ops.common.policy import Policy
 from ops.common.redact import redact
@@ -225,14 +225,21 @@ def _source(request: Any) -> str | None:
 
 
 # Codes that mean "the server refused to run the tool": by policy, while the
-# freeze switch is on (item 7), or for want of Christopher's approval (item 8).
+# freeze switch is on (item 7), for want of Christopher's approval (item 8), or
+# because the caller made too many calls (item 16b).
 _REFUSALS = frozenset(
     {
         errors.ErrorCode.PERMISSION_DENIED.value,
         errors.ErrorCode.FROZEN.value,
         errors.ErrorCode.APPROVAL_REQUIRED.value,
+        errors.ErrorCode.RATE_LIMITED.value,
     }
 )
+# Refusals worth an alert when they come in bursts. A freeze refuses everyone.
+_SUSPICIOUS = {
+    errors.ErrorCode.PERMISSION_DENIED.value: "refused",
+    errors.ErrorCode.RATE_LIMITED.value: "rate_limited",
+}
 
 
 def _outcome(result: Any) -> tuple[str, str | None]:
@@ -285,13 +292,12 @@ class AuditMiddleware:
             outcome, code = _outcome(result)
             return result
         except MCPError as exc:
-            refused = exc.error.code == FORBIDDEN
-            outcome = "refused" if refused else "error"
-            code = (
-                errors.ErrorCode.PERMISSION_DENIED.value
-                if refused
-                else f"JSONRPC_{exc.error.code}"
-            )
+            refusals = {
+                FORBIDDEN: errors.ErrorCode.PERMISSION_DENIED.value,
+                LIMITED: errors.ErrorCode.RATE_LIMITED.value,
+            }
+            outcome = "refused" if exc.error.code in refusals else "error"
+            code = refusals.get(exc.error.code, f"JSONRPC_{exc.error.code}")
             raise
         except Exception as exc:
             outcome, code = "error", type(exc).__name__
@@ -314,11 +320,10 @@ class AuditMiddleware:
                     "duration_ms": round((time.monotonic() - started) * 1000, 1),
                 }
             )
-            # Only policy refusals suggest misuse; a freeze refuses everyone.
             if (
                 outcome == "refused"
-                and code == errors.ErrorCode.PERMISSION_DENIED.value
+                and code in _SUSPICIOUS
                 and self._monitor is not None
             ):
-                self._monitor.record("refused", who)
+                self._monitor.record(_SUSPICIOUS[code], who)
             errors.correlation_id.reset(token)

@@ -32,7 +32,7 @@ from ops.common.errors import ErrorCode, OpsError
 from ops.common.guard import WriteGuard
 from ops.common.inputs import Reason
 from ops.common.policy import Policy
-from ops.common.server import OpsMCPServer
+from ops.common.server import OpsMCPServer, health
 from ops.servers.iac.models import (
     ApplyStarted,
     DriftReport,
@@ -242,6 +242,6 @@ def build_server(
 
     @server.custom_route("/healthz", methods=["GET"])
     async def healthz(request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "server": "iac", "version": VERSION})
+        return JSONResponse(health("iac", service.github))
 
     return server
